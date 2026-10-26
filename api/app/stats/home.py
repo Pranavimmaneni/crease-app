@@ -98,6 +98,48 @@ def venue_card(conn: Connection, f: Filters) -> dict:
     }
 
 
+# Featured players for Home and the Players tab (PRD default list, approved by Pranav for M3).
+FEATURED = [669, 3374, 1323, 1238, 1677, 3410]  # Suryakumar, Kohli, Dhoni, Bumrah, Rashid Khan, Russell
+
+
+def featured(conn: Connection, f: Filters) -> dict:
+    """Each featured player with one headline stat: strike rate for a batter, economy for a bowler.
+
+    A player is a batter if he has faced more balls than he has bowled (all competitions, all seasons).
+    """
+    rows = conn.execute(
+        f"""
+        SELECT p.player_id, p.full_name,
+               (SELECT COALESCE(SUM(balls_faced), 0) FROM mv_batter_phase WHERE batter_id = p.player_id)
+                   AS career_faced,
+               (SELECT COALESCE(SUM(legal_balls), 0) FROM mv_bowler_phase WHERE bowler_id = p.player_id)
+                   AS career_bowled,
+               (SELECT COALESCE(SUM(runs), 0) FROM mv_batter_phase
+                WHERE batter_id = p.player_id AND {Filters.where()}) AS runs,
+               (SELECT COALESCE(SUM(balls_faced), 0) FROM mv_batter_phase
+                WHERE batter_id = p.player_id AND {Filters.where()}) AS balls_faced,
+               (SELECT COALESCE(SUM(runs_conceded), 0) FROM mv_bowler_phase
+                WHERE bowler_id = p.player_id AND {Filters.where()}) AS runs_conceded,
+               (SELECT COALESCE(SUM(legal_balls), 0) FROM mv_bowler_phase
+                WHERE bowler_id = p.player_id AND {Filters.where()}) AS legal_balls
+        FROM players p WHERE p.player_id = ANY(%(ids)s)
+        """,
+        {"ids": FEATURED, **f.params()},
+    ).fetchall()
+    by_id = {r["player_id"]: r for r in rows}
+    out = []
+    for pid in FEATURED:
+        r = by_id[pid]
+        if r["career_faced"] >= r["career_bowled"]:
+            stat = {"role": "batter", "stat": "SR", "value": rates.strike_rate(r["runs"], r["balls_faced"]),
+                    "balls": r["balls_faced"]}
+        else:
+            stat = {"role": "bowler", "stat": "ECON", "value": rates.economy(r["runs_conceded"], r["legal_balls"]),
+                    "balls": r["legal_balls"]}
+        out.append({"player_id": pid, "full_name": r["full_name"], **stat})
+    return {"filters": f.label(), "players": out}
+
+
 def cards(conn: Connection, f: Filters) -> dict:
     return {"filters": f.label(),
             "cards": [form_card(conn, f), weak_spot_card(conn, f), bowler_edge_card(conn, f), venue_card(conn, f)]}

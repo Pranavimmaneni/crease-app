@@ -1,7 +1,76 @@
-/* Tailwind and the Crease theme are added in M3 (see docs/design.md). */
-body {
-  margin: 0;
-  background: #0b0d12;
-  color: #f4f5f7;
-  font-family: system-ui, sans-serif;
+@import "tailwindcss";
+
+/* Crease colors and type (docs/design.md). */
+@theme {
+  --color-ink: #0b0d12;
+  --color-surface: #161922;
+  --color-line: #22262f;
+  --color-line-strong: #3a3f4b;
+  --color-blue: #2457ff;
+  --color-volt: #d4ff3a;
+  --color-purple: #6a3bf5;
+  --color-green: #0b7a55;
+  --color-amber: #ffb703;
+  --color-orange: #ff6b1a;
+  --color-four-blue: #7f9bff;
+  --color-muted: #a9afbd;
+  --color-paper: #f4f5f7;
+  --color-red: #e52c2c;
+
+  --font-sans: "Archivo", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  --breakpoint-sm: 640px;
+  --breakpoint-lg: 1024px;
+}
+
+@layer base {
+  html {
+    background: var(--color-ink);
+    color: var(--color-paper);
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    font-size: 15px;
+    overflow-x: hidden;
+  }
+  /* A grid item must not grow past the screen because of a wide table or chart inside it. */
+  .grid > * {
+    min-width: 0;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-volt);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /* Display type: names, big numbers, headings. */
+  .display {
+    font-style: italic;
+    font-weight: 900;
+    font-stretch: 62%;
+    line-height: 0.9;
+    letter-spacing: -0.01em;
+  }
+  /* Labels: small, wide, uppercase. */
+  .label {
+    font-weight: 800;
+    font-stretch: 125%;
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  .hero-cut {
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 28px), calc(100% - 28px) 100%, 0 100%);
+  }
+  .scroll-x {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .scroll-x::-webkit-scrollbar {
+    display: none;
+  }
 }

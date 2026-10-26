@@ -45,6 +45,11 @@ def home_cards(f: Filters = Depends(get_filters), conn: Connection = Depends(get
     return home.cards(conn, f)
 
 
+@router.get("/featured")
+def featured_players(f: Filters = Depends(get_filters), conn: Connection = Depends(get_conn)) -> dict:
+    return home.featured(conn, f)
+
+
 @router.get("/players/{player_id}")
 def player(player_id: int, conn: Connection = Depends(get_conn)) -> dict:
     return _player_or_404(conn, player_id)

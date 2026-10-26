@@ -29,7 +29,8 @@ The data is not in this repo. It sits next to it in `../crease-data/master/` (`c
 | Rebuild the views and re-run checks | `api/.venv/Scripts/python.exe db/load.py views checks report` |
 | API | `cd api && .venv/Scripts/python.exe -m uvicorn app.main:app --reload` |
 | API tests | `cd api && .venv/Scripts/python.exe -m pytest` |
-| Web | `cd web && npm run dev` |
+| Web | `cd web && npm run dev` (proxies /api to port 8000) |
+| Page tests (390 px and 1440 px) | `cd web && npx playwright test` (starts both servers if needed) |
 
 `db/load.py` runs `schema.sql`, `schema_additions.sql`, `roles.sql`, the CSV load (`load.sql`), `views.sql` and `checks.sql` in that order. Then it checks the test fixtures, the login roles and the database size. It stops without changes if the schema or data is already there.
 
@@ -41,6 +42,7 @@ Every stat endpoint takes the filters `?comp=IPL&from=2021&to=2024` (comp: T20I,
 | `GET /api/meta` | Competitions and season ranges (filter chips) |
 | `GET /api/search?q=` | Players (names and nicknames), teams, venues |
 | `GET /api/home` | The 4 popular stat cards |
+| `GET /api/featured` | Featured players with one headline stat (SR or economy) |
 | `GET /api/players/{id}` | Player header: name, hand, style, teams, years |
 | `GET /api/players/{id}/batting` | Batter: summary, phases, bowling groups, weakest group, last 10 innings |
 | `GET /api/players/{id}/batting/wagon` | Wagon wheel: fours and sixes, runs by zone |

@@ -7,7 +7,7 @@ pytestmark = needs_db
 
 
 @pytest.mark.parametrize("url", [
-    "/api/meta", "/api/home", "/api/venues", "/api/venues/64", "/api/players/669",
+    "/api/meta", "/api/home", "/api/featured", "/api/venues", "/api/venues/64", "/api/players/669",
     "/api/players/669/batting", "/api/players/669/batting/wagon", "/api/players/669/batting/pitch-map",
     "/api/players/1238/bowling", "/api/players/1238/bowling/pitch-map", "/api/players/1238/bowling/vs-batters",
     "/api/matchups/3374",

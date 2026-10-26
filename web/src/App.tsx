@@ -1,4 +1,45 @@
-// Crease web app. Pages are built in M3 (see docs/PRD.md).
+// Routes. Filters ride along in the query string on every page.
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import Layout from './components/Layout'
+import { Page } from './components/ui'
+import Home from './pages/Home'
+import Matchups from './pages/Matchups'
+import Player from './pages/Player'
+import Players from './pages/Players'
+import Venue from './pages/Venue'
+import Venues from './pages/Venues'
+
+const DEFAULT_MATCHUP = 3374 // Virat Kohli, the first featured batter with the most balls
+
+function MatchupsHome() {
+  const { search } = useLocation()
+  return <Navigate to={`/matchups/${DEFAULT_MATCHUP}${search}`} replace />
+}
+
+function NotFound() {
+  return (
+    <Page className="py-10">
+      <h1 className="display text-[48px] uppercase">Not found</h1>
+      <p className="mt-2 text-muted">This page does not exist.</p>
+    </Page>
+  )
+}
+
 export default function App() {
-  return <main>Crease</main>
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route element={<Layout />}>
+          <Route index element={<Home />} />
+          <Route path="players" element={<Players />} />
+          <Route path="players/:id" element={<Player />} />
+          <Route path="matchups" element={<MatchupsHome />} />
+          <Route path="matchups/:id" element={<Matchups />} />
+          <Route path="venues" element={<Venues />} />
+          <Route path="venues/:id" element={<Venue />} />
+          <Route path="*" element={<NotFound />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
+  )
 }
