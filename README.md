@@ -32,3 +32,22 @@ The data is not in this repo. It sits next to it in `../crease-data/master/` (`c
 | Web | `cd web && npm run dev` |
 
 `db/load.py` runs `schema.sql`, `schema_additions.sql`, `roles.sql`, the CSV load (`load.sql`), `views.sql` and `checks.sql` in that order. Then it checks the test fixtures, the login roles and the database size. It stops without changes if the schema or data is already there.
+
+## API (M2)
+Every stat endpoint takes the filters `?comp=IPL&from=2021&to=2024` (comp: T20I, IPL, SMAT, BBL, CPL, VB). No filter means all competitions and seasons. A rate is `null` when its divisor is 0; the UI shows "–".
+
+| Endpoint | Page |
+| --- | --- |
+| `GET /api/meta` | Competitions and season ranges (filter chips) |
+| `GET /api/search?q=` | Players (names and nicknames), teams, venues |
+| `GET /api/home` | The 4 popular stat cards |
+| `GET /api/players/{id}` | Player header: name, hand, style, teams, years |
+| `GET /api/players/{id}/batting` | Batter: summary, phases, bowling groups, weakest group, last 10 innings |
+| `GET /api/players/{id}/batting/wagon` | Wagon wheel: fours and sixes, runs by zone |
+| `GET /api/players/{id}/batting/pitch-map` | Batter strike rate by length and line |
+| `GET /api/players/{id}/bowling` | Bowler: summary, phases, vs left- and right-handers |
+| `GET /api/players/{id}/bowling/pitch-map?hand=R\|L` | Bowler economy by length and line, wickets by length |
+| `GET /api/players/{id}/bowling/vs-batters` | Bowler head to head vs batters |
+| `GET /api/matchups/{batter_id}` | Heat grid (group x phase), weakest spot, head to head vs bowlers |
+| `GET /api/venues` | Venues grouped by competition |
+| `GET /api/venues/{id}` | Venue: chase win %, first innings, pace vs spin, run rate by phase, faster/slower here |

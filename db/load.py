@@ -6,6 +6,7 @@ Runs the steps in this order, as the owner role in DATABASE_URL_ADMIN (from .env
   roles      db/roles.sql, then sets the passwords of crease_api and crease_ask
   data       COPY of the 13 CSV files listed in db/load.sql, then ANALYZE
   views      db/views.sql
+  seed       db/seed_aliases.sql (player nicknames)
   checks     db/checks.sql (13 checks + a pipeline_runs row)
   report     test fixtures, view consistency checks and database size
 
@@ -33,7 +34,7 @@ from fixtures import run_all
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = ROOT / "db"
-STEPS = ["schema", "additions", "roles", "data", "views", "checks", "report"]
+STEPS = ["schema", "additions", "roles", "data", "views", "seed", "checks", "report"]
 LOGIN_ROLES = {"DATABASE_URL_APP": "crease_api", "DATABASE_URL_ASK": "crease_ask"}
 
 
@@ -128,6 +129,10 @@ def step_data(conn, env):
 
 def step_views(conn, env):
     run_sql_file(conn, "views.sql")
+
+
+def step_seed(conn, env):
+    run_sql_file(conn, "seed_aliases.sql")
 
 
 def step_checks(conn, env):
