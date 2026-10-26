@@ -1,5 +1,5 @@
--- Crease · Phase 1 schema (13 cricket tables + 5 app tables) · PostgreSQL 16
--- Built from the master datasets (22 Oct 2026). Tested: schema + load on PostgreSQL 16.
+-- Crease · Phase 1 schema (13 cricket tables + 5 app tables) · PostgreSQL 18
+-- Built from the master datasets (22 Oct 2026). Tested: schema + load on PostgreSQL 16 and 18 (Neon runs 18).
 CREATE EXTENSION IF NOT EXISTS pg_trgm;   -- fuzzy player-name search
 
 -- Load order: competitions, teams, venues, venue_aliases, bowling_styles, players, matches,

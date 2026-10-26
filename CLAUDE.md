@@ -27,7 +27,7 @@ docs/
 ## Data
 - Clean data is NOT in this repo. It is in the sister folder `../crease-data/master/` (`csv/` for COPY, `parquet/` for pandas). 13 tables, 1,222,887 deliveries.
 - Never commit data files, `.env` or keys. Add them to `.gitignore`.
-- Database: PostgreSQL 16 on Neon. Connection strings come from `.env` (see `.env.example`).
+- Database: PostgreSQL 18 on Neon. Connection strings come from `.env` (see `.env.example`).
 - For quick local checks without Postgres, DuckDB can query the Parquet files directly.
 
 ## Cricket rules (get these right; tests must cover them)

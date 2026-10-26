@@ -63,7 +63,7 @@ Every page has a phone layout (390 px) and a desktop layout (1440 px). See `docs
 
 ## Data and database
 
-PostgreSQL 16 on Neon, with pg_trgm. 13 cricket tables + app tables, about 343 MB with indexes before the views. Schema: `db/schema.sql`. Data: `../crease-data/master/` (CSV and Parquet).
+PostgreSQL 18 on Neon, with pg_trgm. 13 cricket tables + app tables, about 343 MB with indexes before the views. Schema: `db/schema.sql`. Data: `../crease-data/master/` (CSV and Parquet).
 
 **Cricket tables (read-only to the app):** competitions (6), teams (138), venues (200), venue_aliases (315), bowling_styles (28), players (4,663), matches (5,282), match_players (116,957), innings (10,585), deliveries (1,222,887), wickets (64,989), ball_locations (665,796), commentary (50,063).
 
@@ -138,7 +138,7 @@ One responsive web app talks to one API. The API holds all keys and is the only 
 ```mermaid
 flowchart LR
   B[Phone or desktop<br/>React + Vite PWA] -- /api via Vercel rewrite --> API[FastAPI on Render]
-  API <-- SQL --> DB[(Neon PostgreSQL 16)]
+  API <-- SQL --> DB[(Neon PostgreSQL 18)]
   API -- prompt --> G[Gemini]
   G -- JSON --> API
   V[Vercel] -- app files --> B
@@ -151,7 +151,7 @@ flowchart LR
 | Frontend host | Vercel (static + `/api` rewrite) | Proposed |
 | API | FastAPI (Python 3.12), psycopg 3, Pydantic | Decided |
 | API host | Render free (sleeps after 15 min, about 1 min to wake) | Proposed |
-| Database | PostgreSQL 16 on Neon free (1 GB per project; sleeps after 5 min) | Decided |
+| Database | PostgreSQL 18 on Neon free (1 GB per project; sleeps after 5 min) | Decided |
 | Model | Gemini through the google-genai SDK | Decided |
 | SQL check | sqlglot | Proposed |
 | Passwords | Argon2id (argon2-cffi) | Decided |

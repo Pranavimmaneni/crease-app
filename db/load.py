@@ -15,6 +15,7 @@ Run from the repo root:
 
 Passwords: if DATABASE_URL_APP or DATABASE_URL_ASK in .env still says PASSWORD, the roles step makes a
 strong random password and writes the full URL into .env. The password is never printed.
+Neon rejects weak passwords. Add --new-passwords to the roles step to replace both with random ones.
 """
 import argparse
 import re
@@ -80,7 +81,8 @@ def step_roles(conn, env):
     for key, role in LOGIN_ROLES.items():
         current = env.get(key) or ""
         parts = urlsplit(current)
-        if current and parts.username == role and parts.password and parts.password != "PASSWORD":
+        keep = current and parts.username == role and parts.password and parts.password != "PASSWORD"
+        if keep and not env["_new_passwords"]:
             password = parts.password
             print(f"  {role}: password taken from {key} in .env")
         else:
@@ -92,7 +94,11 @@ def step_roles(conn, env):
             else:
                 env_text += f"\n{line}\n"
             print(f"  {role}: new random password, full URL written to {key} in .env")
-        conn.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(sql.Identifier(role), sql.Literal(password)))
+        try:
+            conn.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(sql.Identifier(role), sql.Literal(password)))
+        except psycopg.Error as error:
+            sys.exit(f"Could not set the {role} password: {error}\n"
+                     "Neon rejects weak passwords. Run again with: db/load.py roles --new-passwords")
     env["_file"].write_text(env_text, encoding="utf-8")
 
 
@@ -181,10 +187,12 @@ def main():
     parser = argparse.ArgumentParser(description="Load Crease into PostgreSQL.")
     parser.add_argument("steps", nargs="*", choices=STEPS, help="steps to run (default: all, in order)")
     parser.add_argument("--env-file", type=Path, default=ROOT / ".env", help="default: .env in the repo root")
+    parser.add_argument("--new-passwords", action="store_true",
+                        help="roles step: make new random passwords for crease_api and crease_ask and write them to .env")
     args = parser.parse_args()
     steps = [s for s in STEPS if s in (args.steps or STEPS)]
 
-    env = dict(dotenv_values(args.env_file), _file=args.env_file)
+    env = dict(dotenv_values(args.env_file), _file=args.env_file, _new_passwords=args.new_passwords)
     url = env.get("DATABASE_URL_ADMIN") or ""
     if not url or "OWNER:PASSWORD" in url:
         sys.exit("Fill in DATABASE_URL_ADMIN in .env first (Neon owner role, direct host).")
