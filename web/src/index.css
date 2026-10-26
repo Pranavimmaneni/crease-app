@@ -1,0 +1,7 @@
+/* Tailwind and the Crease theme are added in M3 (see docs/design.md). */
+body {
+  margin: 0;
+  background: #0b0d12;
+  color: #f4f5f7;
+  font-family: system-ui, sans-serif;
+}

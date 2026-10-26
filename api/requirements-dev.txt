@@ -1,0 +1,7 @@
+-r requirements.txt
+pytest==9.1.1
+httpx==0.28.1
+# Local checks on the Parquet files (no Postgres needed)
+duckdb==2.0.0
+pandas==3.1.0
+pyarrow==26.0.0

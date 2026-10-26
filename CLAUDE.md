@@ -1,0 +1,73 @@
+# Crease – Claude Code rules
+
+Crease is a men's T20 cricket stats app. Phase 1 = a mobile-first web app (PWA) with stat pages and a text-to-SQL "Ask" feature. Rutgers class project, Fall 2026. Owner: Pranav Immaneni.
+
+Read these first, in this order:
+1. `docs/PRD.md` – what to build and when it is done.
+2. `docs/design.md` – colors, type, layout rules. Mockup images are in `docs/mockups/`.
+3. `db/schema.sql` and `docs/DATA_DICTIONARY.md` – the database.
+
+## Writing style
+- Write all docs, comments and messages to Pranav in simple English: short sentences, active voice.
+- Lead with the result. Number steps. At most 5 items in a list. End a report with one next step.
+- Do not invent numbers. A stat in the UI, a test or a doc comes from a query on the real data.
+
+## Repo layout (create it in M1–M3)
+```
+api/        FastAPI app (Python 3.12)
+  app/routers/   pages.py, ask.py, auth.py, admin.py
+  app/ask/       pipeline.py, prompt.py, sqlcheck.py, templates.py, answer.py
+  tests/
+web/        React + Vite + TypeScript + Tailwind, vite-plugin-pwa
+db/         schema.sql, schema_additions.sql, roles.sql, views.sql, load.sql, checks.sql, seed_examples.sql
+eval/       ask_questions.csv (30 questions + expected SQL), run_eval.py
+docs/
+```
+
+## Data
+- Clean data is NOT in this repo. It is in the sister folder `../crease-data/master/` (`csv/` for COPY, `parquet/` for pandas). 13 tables, 1,222,887 deliveries.
+- Never commit data files, `.env` or keys. Add them to `.gitignore`.
+- Database: PostgreSQL 16 on Neon. Connection strings come from `.env` (see `.env.example`).
+- For quick local checks without Postgres, DuckDB can query the Parquet files directly.
+
+## Cricket rules (get these right; tests must cover them)
+- Super overs: leave them out of all stats (`innings.is_super_over`; 478 balls).
+- Phases: 1 = overs 1–6, 2 = overs 7–15, 3 = overs 16–20. Use the `phase` column.
+- Balls faced (batter) = deliveries with `wides = 0`. No-balls count as balls faced. Strike rate = runs_batter × 100 / balls faced.
+- Legal balls (bowler) = `is_legal` (no wide, no no-ball). Runs conceded = runs_batter + wides + noballs (not byes, not leg-byes). Economy = runs conceded × 6 / legal balls.
+- Dot ball: batter = `wides = 0 AND runs_batter = 0`; bowler = legal ball with 0 runs conceded.
+- Batter outs: join `wickets.player_out_id` (not the striker: 2,241 dismissals are the non-striker). "retired hurt" and "retired not out" are not outs.
+- Bowler wickets: `wickets.bowler_credited = true`.
+- Batting average = runs / outs (show "–" when outs = 0). Bowling average = runs conceded / wickets.
+- Bowling groups (for matchups and "weakest group"): right-arm pace, left-arm pace, off-spin, leg-spin, left-arm orthodox, left-arm wrist-spin, Unknown. Map the 28 `bowling_styles` rows to these in a seed table and show Pranav the map.
+- Weakest group = lowest strike rate among groups with at least 60 balls.
+- Venue: chase win % = chasing wins / matches with a result (no ties, no results). First-innings average leaves out D/L and no-result matches.
+- Low sample: heat grid and tables warn under 30 balls; pitch-map dots are dashed under 15 balls.
+- Pitch map counts legal balls. It uses `ball_locations.pitch_length` and `pitch_line`. Wagon wheel uses `wagon_x`, `wagon_y`. Coverage is uneven (SMAT has none). Always show "from N balls with location data" and an empty state at 0.
+- Same-name players exist (10 duplicate full names). Always work with `player_id`.
+- Test fixtures are in `docs/PRD.md` ("Test fixtures"). Only those numbers are checked; other mockup numbers are illustrative.
+
+## Ask safety rules (never break these)
+- Only signed-in users with quota left can reach the model. Guests get saved answers and templates only.
+- Model SQL must pass `sqlcheck.py` (rules in PRD, Ask step 5): one SELECT, CTE and UNION allowed, cricket tables and `mv_*` only, function allowlist, no catalogs, add `LIMIT 200`.
+- Run model SQL as login role `crease_ask` on the direct (non-pooler) Neon host, inside `BEGIN READ ONLY; SET LOCAL statement_timeout = '5s'`, then roll back.
+- Never send data rows to the model. Treat model output as untrusted: render the answer sentence as plain text; fill only placeholders that match result columns.
+- Never build SQL by string-joining user text. Page endpoints use bound parameters.
+- Log every Ask request in `query_log`.
+
+## How to work
+- Build one milestone at a time (M1 to M6 in `docs/PRD.md`). At the end of each milestone: run the tests, show Pranav what works, and stop for a check.
+- The schema additions listed in the PRD are approved. Ask before any other schema change, a paid service, a deploy, or a delete.
+- If an input from "Inputs needed from Pranav" (PRD) is missing, stop and ask. Do not invent it.
+- This is a Windows PC. Use Git Bash or PowerShell syntax that works there. If `psql` is not installed, write `db/load.py` (psycopg COPY) instead of asking Pranav to install it.
+- Keep the Crease design. Match the mockups in `docs/mockups/`. Phone first (390 px), then desktop (1440 px).
+- Commit after each working step with a clear message.
+
+## Commands (fill in as you create them)
+- Python env: `api/.venv` (Python 3.12, made with `uv`). Install: `uv pip install --python api/.venv/Scripts/python.exe -r api/requirements-dev.txt`
+- API: `cd api && .venv/Scripts/python.exe -m uvicorn app.main:app --reload`
+- Web: `cd web && npm run dev`
+- Tests: `cd api && .venv/Scripts/python.exe -m pytest` · `cd web && npx playwright test`
+- Check views on Parquet (no Postgres): `api/.venv/Scripts/python.exe db/verify_duckdb.py`
+- Load data (repo root, owner role): `api/.venv/Scripts/python.exe db/load.py` runs schema.sql → schema_additions.sql → roles.sql → load.sql (COPY) → views.sql → checks.sql → fixture/role/size report. Pick steps by name, e.g. `db/load.py views checks report`.
+- Bowling-group seed rows are at the top of `db/views.sql` (they need `bowling_styles` loaded first).

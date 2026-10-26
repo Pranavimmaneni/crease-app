@@ -1,0 +1,14 @@
+check,result,detail
+"deliveries >= 1,000,000 rows",PASS,"1,222,887"
+delivery_id unique,PASS,
+"every delivery has batter, bowler and non-striker ids",PASS,"{'batter_id': 0, 'bowler_id': 0, 'non_striker_id': 0}"
+every match has a venue and two teams,PASS,
+runs_total = runs_batter + runs_extras,PASS,
+runs_extras = sum of extra columns,PASS,
+ball_in_over is 1..6 (7 only where the umpire allowed a 7-ball over),PASS,21 balls numbered 7
+is_wicket rows = deliveries with a wicket row,PASS,
+"wicket (delivery_id, wicket_no) unique",PASS,
+every innings has deliveries,PASS,0 empty innings
+winner is one of the two teams,PASS,
+match_players has no missing player ids,PASS,
+ball_locations 1:1 with deliveries,PASS,

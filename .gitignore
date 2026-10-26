@@ -1,0 +1,20 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Data (lives in ../crease-data, never in this repo)
+*.parquet
+*.csv
+!docs/checks.csv
+!eval/*.csv
+*.duckdb
+
+# Python
+__pycache__/
+.venv/
+.pytest_cache/
+
+# Node
+node_modules/
+dist/
