@@ -2,6 +2,7 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import Layout from './components/Layout'
 import { Page } from './components/ui'
+import Ask from './pages/Ask'
 import Home from './pages/Home'
 import Matchups from './pages/Matchups'
 import Player from './pages/Player'
@@ -31,6 +32,7 @@ export default function App() {
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<Home />} />
+          <Route path="ask" element={<Ask />} />
           <Route path="players" element={<Players />} />
           <Route path="players/:id" element={<Player />} />
           <Route path="matchups" element={<MatchupsHome />} />

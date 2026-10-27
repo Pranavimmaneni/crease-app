@@ -100,3 +100,16 @@ test('filters live in the URL so a link can be shared', async ({ page }) => {
   await page.reload()
   await expect(page.getByRole('button', { name: 'IPL', exact: true })).toHaveAttribute('aria-pressed', 'true')
 })
+
+test('a home chip asks a popular question and shows the answer with its SQL', async ({ page }) => {
+  // A template answer: logged with status ok, so it does not land in the admin review queue.
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Chasing at Wankhede' }).click()
+  await expect(page).toHaveURL(/\/ask\?q=Chasing/)
+  await expect(page.getByText('Popular question · no login needed')).toBeVisible()
+  await expect(page.getByText(/Chasing sides won \d+ of \d+ results at Wankhede Stadium/)).toBeVisible()
+  await expect(page.getByText('How we got this · read-only')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Wrong answer? Tell us' })).toBeVisible()
+  await noSidewaysScroll(page)
+  await shot(page, 'ask')
+})

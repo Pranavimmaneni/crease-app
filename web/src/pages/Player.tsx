@@ -66,7 +66,7 @@ export default function Player() {
               </div>
             )}
             <Link
-              to={`/?ask=${encodeURIComponent(`${p.full_name} `)}`}
+              to={`/ask?draft=${encodeURIComponent(`${p.full_name} `)}`}
               className="display flex h-11 items-center bg-white px-4 text-[20px] text-blue uppercase"
             >
               Ask about him

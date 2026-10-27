@@ -1,1 +1,355 @@
-# Ask: pipeline. Built in M4 (see docs/PRD.md, Ask pipeline).
+"""The Ask pipeline (docs/PRD.md, "Ask pipeline").
+
+1. Reuse ($0): a saved answer (ask_cache) or a template. Anyone, no quota.
+2. Quota: only a signed-in user with quota left reaches the model. One transaction with a per-user advisory
+   lock counts today's model rows and inserts this one, so the 11th question is blocked even when two
+   requests arrive at once. A model row counts even if it fails; the retry does not count again.
+3-4. Prompt and model call. 5. sqlcheck. 6. Run as crease_ask (read-only, 5 s); on an error, retry once.
+7. Answer: fill only result-column placeholders; plain text. Save a good answer in ask_cache.
+Every request is logged in query_log.
+
+App writes go through `conn` (crease_api). Pass a connection inside a transaction to test without
+leaving rows behind: the pipeline's own transactions then become savepoints.
+"""
+import hashlib
+import time
+from dataclasses import asdict, dataclass, field
+
+from psycopg import Connection
+from psycopg.types.json import Jsonb
+
+from app.ask import answer, examples, prompt, runner, sqlcheck, templates
+from app.ask.model import Model, ModelError
+from app.ask.names import Parsed, match_names, normalize
+from app.config import settings
+
+QUOTA_LOCK = 4242  # advisory-lock namespace for the per-user quota
+BREAKDOWN_MAX_BALLS = 600  # the per-ball strip; above this only the counts are sent
+
+
+@dataclass
+class AskResult:
+    question: str
+    route: str  # 'saved', 'template', 'model', or 'none' when nothing could answer
+    status: str  # 'ok', 'no_rows', 'failed', 'time_limit', 'refused', 'sign_in', 'quota'
+    query_id: int | None = None
+    title: str = ""
+    sentence: str = ""
+    big_value: str | None = None
+    big_label: str = ""
+    big_column: str | None = None
+    compare_column: str | None = None
+    compare_value: str | None = None
+    compare_label: str = ""
+    columns: list[str] = field(default_factory=list)
+    rows: list[list] = field(default_factory=list)
+    row_count: int = 0
+    sql: str | None = None
+    ms: int = 0
+    message: str = ""
+    breakdown: dict | None = None
+    quota_left: int | None = None
+    model: str | None = None
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def body_hash(question: str) -> str:
+    return hashlib.sha256(normalize(question).encode("utf-8")).hexdigest()
+
+
+def visitor_hash(visitor_id: str) -> str:
+    salt = settings().get("VISITOR_SALT") or ""
+    return hashlib.sha256(f"{salt}:{visitor_id}".encode("utf-8")).hexdigest()
+
+
+def daily_limit() -> int:
+    return int(settings().get("DAILY_NEW_QUESTIONS") or 10)
+
+
+def quota_timezone() -> str:
+    return settings().get("QUOTA_TIMEZONE") or "America/New_York"
+
+
+# ---------------------------------------------------------------- logging
+
+def _question_text_id(conn: Connection, question: str) -> int:
+    with conn.transaction():
+        return conn.execute(
+            """
+            INSERT INTO question_texts (body, body_hash) VALUES (%(body)s, %(hash)s)
+            ON CONFLICT (body_hash) DO UPDATE SET body = question_texts.body
+            RETURNING question_text_id
+            """,
+            {"body": question.strip()[:500], "hash": body_hash(question)},
+        ).fetchone()["question_text_id"]
+
+
+def _log(conn: Connection, qt_id: int, visitor: str, user_id: int | None, route: str, status: str,
+         sql: str | None = None, error: str | None = None, rows: int | None = None, ms: int | None = None) -> int:
+    with conn.transaction():
+        return conn.execute(
+            """
+            INSERT INTO query_log (question_text_id, visitor_hash, user_id, route, sql_text, status, error_text,
+                                   rows_returned, latency_ms)
+            VALUES (%(qt)s, %(visitor)s, %(user)s, %(route)s, %(sql)s, %(status)s, %(error)s, %(rows)s, %(ms)s)
+            RETURNING query_id
+            """,
+            {"qt": qt_id, "visitor": visitor, "user": user_id, "route": route, "sql": sql, "status": status,
+             "error": error, "rows": rows, "ms": ms},
+        ).fetchone()["query_id"]
+
+
+def _finish(conn: Connection, query_id: int, status: str, sql: str | None, error: str | None,
+            rows: int | None, ms: int) -> None:
+    with conn.transaction():
+        conn.execute(
+            """
+            UPDATE query_log SET status = %(status)s, sql_text = %(sql)s, error_text = %(error)s,
+                   rows_returned = %(rows)s, latency_ms = %(ms)s
+            WHERE query_id = %(id)s
+            """,
+            {"status": status, "sql": sql, "error": error, "rows": rows, "ms": ms, "id": query_id},
+        )
+
+
+# ---------------------------------------------------------------- quota
+
+def quota_used(conn: Connection, user_id: int) -> int:
+    return conn.execute(
+        """
+        SELECT COUNT(*) AS n FROM query_log
+        WHERE user_id = %(user)s AND route = 'model'
+          AND (created_at AT TIME ZONE %(tz)s)::date = (now() AT TIME ZONE %(tz)s)::date
+        """,
+        {"user": user_id, "tz": quota_timezone()},
+    ).fetchone()["n"]
+
+
+def reserve(conn: Connection, user_id: int, qt_id: int, visitor: str) -> tuple[int | None, int]:
+    """Take one of today's model questions. Returns (query_id or None when the quota is used up, questions left)."""
+    limit = daily_limit()
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(%(ns)s, %(user)s)", {"ns": QUOTA_LOCK, "user": user_id})
+        used = quota_used(conn, user_id)
+        if used >= limit:
+            return None, 0
+        # query_log.status has no 'pending'; the row says 'failed' until the answer is in.
+        query_id = conn.execute(
+            """
+            INSERT INTO query_log (question_text_id, visitor_hash, user_id, route, status, error_text)
+            VALUES (%(qt)s, %(visitor)s, %(user)s, 'model', 'failed', 'in progress')
+            RETURNING query_id
+            """,
+            {"qt": qt_id, "visitor": visitor, "user": user_id},
+        ).fetchone()["query_id"]
+    return query_id, limit - used - 1
+
+
+# ---------------------------------------------------------------- helpers
+
+def _roles(conn: Connection, parsed: Parsed) -> dict[int, str]:
+    """'batter' or 'bowler' for each matched player, by career balls faced vs bowled."""
+    ids = [m.id for m in parsed.players]
+    if not ids:
+        return {}
+    rows = conn.execute(
+        """
+        SELECT p.player_id,
+               (SELECT COALESCE(SUM(balls_faced), 0) FROM mv_batter_phase WHERE batter_id = p.player_id) AS faced,
+               (SELECT COALESCE(SUM(legal_balls), 0) FROM mv_bowler_phase WHERE bowler_id = p.player_id) AS bowled
+        FROM players p WHERE p.player_id = ANY(%(ids)s)
+        """,
+        {"ids": ids},
+    ).fetchall()
+    return {r["player_id"]: "batter" if r["faced"] >= r["bowled"] else "bowler" for r in rows}
+
+
+def _breakdown(t: templates.Template, parsed: Parsed) -> dict | None:
+    """Every ball the batter faced under the question's filters: dot, 1 to 3, four, six, out."""
+    if not t.breakdown:
+        return None
+    result = runner.run(templates.BREAKDOWN, templates.breakdown_params(t, parsed))
+    if result.status not in ("ok", "no_rows"):
+        return None
+    codes = []
+    for innings_id, runs, four, six, out in result.rows:
+        codes.append("W" if out else "6" if six else "4" if four else "1" if runs > 0 else "0")
+    counts = {"dot": codes.count("0"), "ones_to_threes": codes.count("1"), "four": codes.count("4"),
+              "six": codes.count("6"), "out": codes.count("W")}
+    return {
+        "balls": len(codes),
+        "innings": len({row[0] for row in result.rows}),
+        "counts": counts,
+        "sequence": "".join(codes) if len(codes) <= BREAKDOWN_MAX_BALLS else None,
+    }
+
+
+def _answer_from(result: AskResult, run: runner.RunResult, template: str, big: str | None, big_label: str,
+                 compare: str | None = None, compare_label: str = "") -> None:
+    built = answer.build(template, big, big_label, run.columns, run.rows)
+    result.sentence, result.big_value, result.big_label = built.sentence, built.big_value, built.big_label
+    result.big_column = big
+    result.columns, result.rows, result.row_count = built.columns, built.rows, built.row_count
+    if compare and run.rows and compare in run.columns:
+        result.compare_value = answer._text(run.rows[0][run.columns.index(compare)], compare)
+        result.compare_label = compare_label
+        result.compare_column = compare
+
+
+@dataclass
+class ModelAttempt:
+    output: dict = field(default_factory=dict)
+    sql: str | None = None  # the checked SQL, or the last refused SQL
+    run: runner.RunResult | None = None
+    error: str | None = None
+    refused: bool = False  # the model said the question is not for Ask
+    model_error: str | None = None
+    calls: int = 0
+
+
+def model_sql(conn: Connection | None, parsed: Parsed, model: Model) -> ModelAttempt:
+    """Prompt the model, check its SQL and run it. One retry with the error. Used by ask() and the eval."""
+    text = prompt.build(parsed, examples.pick(conn, parsed.question))
+    attempt = ModelAttempt()
+    for n in range(2):
+        try:
+            attempt.calls += 1
+            attempt.output = model.generate(text if n == 0 else prompt.build_retry(text, attempt.sql or "",
+                                                                                  attempt.error or ""))
+        except ModelError as failure:
+            attempt.model_error = str(failure)
+            return attempt
+        if attempt.output.get("refuse"):
+            attempt.refused = True
+            return attempt
+        attempt.sql = str(attempt.output.get("sql") or "")
+        checked = sqlcheck.check(attempt.sql)
+        if not checked.ok:
+            attempt.error, attempt.run = f"the SQL was refused: {checked.reason}", None
+            continue
+        attempt.sql = checked.sql
+        attempt.run = runner.run(attempt.sql)
+        if attempt.run.status in ("ok", "no_rows"):
+            attempt.error = None
+            break
+        attempt.error = attempt.run.error
+    return attempt
+
+
+# ---------------------------------------------------------------- main
+
+def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str, model: Model | None) -> AskResult:
+    started = time.monotonic()
+    question = question.strip()
+    result = AskResult(question=question, route="none", status="refused", title=question)
+    visitor = visitor_hash(visitor_id)
+    qt_id = _question_text_id(conn, question)
+    elapsed = lambda: int((time.monotonic() - started) * 1000)  # noqa: E731
+
+    # 1a. Saved answer
+    cached = conn.execute("SELECT * FROM ask_cache WHERE body_hash = %(h)s", {"h": body_hash(question)}).fetchone()
+    if cached:
+        checked = sqlcheck.check(cached["sql_text"])
+        run = runner.run(checked.sql) if checked.ok else None
+        if run and run.status in ("ok", "no_rows"):
+            shape = cached["result_shape"] or {}
+            result.route, result.status, result.sql = "saved", run.status, checked.sql
+            try:
+                _answer_from(result, run, cached["answer_template"] or "", shape.get("big_number"), shape.get("unit", ""))
+            except answer.AnswerError:
+                result.sentence = ""
+            with conn.transaction():
+                conn.execute("UPDATE ask_cache SET hits = hits + 1 WHERE body_hash = %(h)s", {"h": cached["body_hash"]})
+            result.ms = elapsed()
+            result.query_id = _log(conn, qt_id, visitor, user_id, "saved", run.status, checked.sql, None,
+                                   len(run.rows), result.ms)
+            return result
+
+    # 1b. Template
+    parsed = match_names(conn, question)
+    template = templates.match(parsed, _roles(conn, parsed))
+    if template:
+        run = runner.run(template.sql, template.params)
+        result.route, result.title, result.sql = "template", template.title, runner.show_sql(template.sql, template.params)
+        result.status = run.status
+        if run.status in ("ok", "no_rows"):
+            _answer_from(result, run, template.sentence, template.big, template.big_label,
+                         template.compare, template.compare_label)
+            if result.big_value in (None, "–"):
+                result.status, result.sentence = "no_rows", "No balls or matches fit this question."
+            result.breakdown = _breakdown(template, parsed) if result.status == "ok" else None
+        else:
+            result.message = run.error or ""
+        result.ms = elapsed()
+        result.query_id = _log(conn, qt_id, visitor, user_id, "template", result.status, result.sql, run.error,
+                               len(run.rows), result.ms)
+        return result
+
+    # 2. Only a signed-in user with quota left reaches the model.
+    if user_id is None or model is None:
+        result.status = "sign_in"
+        result.message = "This is a new question. Sign in to ask it (10 new questions a day, free)."
+        result.query_id = _log(conn, qt_id, visitor, None, "template", "refused", None,
+                               "new question from a guest: no saved answer or template", 0, elapsed())
+        return result
+    query_id, left = reserve(conn, user_id, qt_id, visitor)
+    result.quota_left = left
+    if query_id is None:
+        result.status = "quota"
+        result.message = f"You have used today's {daily_limit()} new questions. They come back at midnight New York time."
+        result.query_id = _log(conn, qt_id, visitor, user_id, "template", "refused", None, "daily quota used", 0,
+                               elapsed())
+        return result
+    result.query_id, result.route, result.model = query_id, "model", model.name
+
+    # 3-6. Prompt, model, check, run. One retry on a check failure or a run error.
+    attempt = model_sql(conn, parsed, model)
+    output, sql, run, error = attempt.output, attempt.sql, attempt.run, attempt.error
+    if attempt.model_error:
+        result.status, result.message = "failed", "Ask could not reach the model. Please try again."
+        _finish(conn, query_id, "failed", None, attempt.model_error, None, elapsed())
+        result.ms = elapsed()
+        return result
+    if attempt.refused:
+        result.status = "refused"
+        result.message = "Ask only answers men's T20 cricket stats questions." if not output.get("reason") \
+            else f"Ask could not answer this: {str(output['reason'])[:200]}"
+        _finish(conn, query_id, "refused", None, str(output.get("reason"))[:500], None, elapsed())
+        result.ms = elapsed()
+        return result
+
+    if run is None or run.status not in ("ok", "no_rows"):
+        status = run.status if run else "refused"
+        result.status, result.sql = status, sql if run else None
+        result.message = "Ask could not answer this one. An admin will look at it."
+        _finish(conn, query_id, status, sql, error, None, elapsed())
+        result.ms = elapsed()
+        return result
+
+    # 7. Answer from the result columns only.
+    result.sql = sql
+    try:
+        _answer_from(result, run, str(output.get("answer_template") or ""), output.get("big_number") or None,
+                     str(output.get("unit") or ""))
+    except answer.AnswerError as failure:
+        result.status, result.message = "refused", "Ask could not write a safe answer for this one."
+        _finish(conn, query_id, "refused", sql, str(failure), len(run.rows), elapsed())
+        result.ms = elapsed()
+        return result
+    result.status = run.status
+    result.ms = elapsed()
+    _finish(conn, query_id, run.status, sql, None, len(run.rows), result.ms)
+    if run.status == "ok":
+        with conn.transaction():
+            conn.execute(
+                """
+                INSERT INTO ask_cache (body_hash, sql_text, answer_template, result_shape, source)
+                VALUES (%(h)s, %(sql)s, %(tpl)s, %(shape)s, 'model') ON CONFLICT (body_hash) DO NOTHING
+                """,
+                {"h": body_hash(question), "sql": sql, "tpl": output.get("answer_template"),
+                 "shape": Jsonb({"big_number": output.get("big_number"), "unit": output.get("unit"),
+                                      "columns": run.columns})},
+            )
+    return result

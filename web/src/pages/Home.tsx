@@ -1,12 +1,11 @@
 // Home (F1): Ask box, 3 chips, competition filter, 4 popular stat cards, featured players.
-import { useState, type FormEvent } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { query, useApi, type Card, type Featured } from '../lib/api'
 import { useFilters, withFilters } from '../lib/filters'
 import { econ, num, sr } from '../lib/format'
 import { Empty, ErrorBox, FilterBar, Loading, Page, SectionTitle } from '../components/ui'
+import { AskForm } from './Ask'
 
-const CHIPS = ['Fastest at the death', 'Who gets Kohli out?', 'Chasing at Wankhede']
 
 const CARD_STYLE: Record<Card['kind'], { bg: string; kicker: string; stripe: string }> = {
   form: { bg: 'bg-volt text-ink', kicker: 'Form', stripe: 'bg-ink' },
@@ -44,48 +43,6 @@ function StatCard({ card }: { card: Card }) {
   )
 }
 
-function AskBox() {
-  const [params] = useSearchParams()
-  const [text, setText] = useState(params.get('ask') ?? '')
-  const [note, setNote] = useState('')
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    setNote('Ask is being built (milestone M4). For now, open a player, matchup or venue page.')
-  }
-  return (
-    <div>
-      <form onSubmit={submit} className="flex h-14 max-w-[680px]" role="search" aria-label="Ask a question">
-        <input
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="Who scores fastest at the death?"
-          aria-label="Ask a cricket question"
-          className="min-w-0 flex-1 bg-white px-4 text-[15px] text-ink placeholder:text-[#6b7280] focus:outline-none"
-        />
-        <button type="submit" className="display w-24 bg-volt text-[22px] text-ink uppercase lg:w-28 lg:text-[26px]">
-          Ask
-        </button>
-      </form>
-      <div className="mt-3 flex flex-wrap gap-2">
-        {CHIPS.map((chip) => (
-          <button
-            key={chip}
-            onClick={() => setText(chip)}
-            className="min-h-11 border border-line-strong px-3 text-[13px] font-semibold text-paper hover:border-paper"
-          >
-            {chip}
-          </button>
-        ))}
-      </div>
-      {note && (
-        <p role="status" className="mt-3 text-sm text-volt">
-          {note}
-        </p>
-      )}
-    </div>
-  )
-}
-
 export default function Home() {
   const [filters] = useFilters()
   const cards = useApi<{ cards: Card[] }>(`/api/home${query(filters)}`)
@@ -109,7 +66,7 @@ export default function Home() {
             Men's T20 cricket, ball by ball: T20Is, IPL, SMAT, BBL, CPL and the T20 Blast.
           </p>
           <div className="mt-6 lg:mt-8">
-            <AskBox />
+            <AskForm />
           </div>
           <div className="mt-6">
             <FilterBar />

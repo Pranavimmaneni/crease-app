@@ -34,6 +34,47 @@ export function getJson<T>(path: string): Promise<T> {
   return request as Promise<T>
 }
 
+/** POST with the CSRF header the API requires. Never cached. */
+export async function postJson<T>(path: string, body?: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'crease' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!response.ok) throw new Error(`Request failed (${response.status})`)
+  return response.json() as Promise<T>
+}
+
+export interface AskResult {
+  question: string
+  route: 'saved' | 'template' | 'model' | 'none'
+  status: 'ok' | 'no_rows' | 'failed' | 'time_limit' | 'refused' | 'sign_in' | 'quota'
+  query_id: number | null
+  title: string
+  sentence: string
+  big_value: string | null
+  big_label: string
+  big_column: string | null
+  compare_column: string | null
+  compare_value: string | null
+  compare_label: string
+  columns: string[]
+  rows: (string | number | null)[][]
+  row_count: number
+  sql: string | null
+  ms: number
+  message: string
+  breakdown: {
+    balls: number
+    innings: number
+    counts: { dot: number; ones_to_threes: number; four: number; six: number; out: number }
+    sequence: string | null
+  } | null
+  quota_left: number | null
+  model: string | null
+}
+
 export interface Loaded<T> {
   data?: T
   error?: string

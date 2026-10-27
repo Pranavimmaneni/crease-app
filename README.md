@@ -53,3 +53,15 @@ Every stat endpoint takes the filters `?comp=IPL&from=2021&to=2024` (comp: T20I,
 | `GET /api/matchups/{batter_id}` | Heat grid (group x phase), weakest spot, head to head vs bowlers |
 | `GET /api/venues` | Venues grouped by competition |
 | `GET /api/venues/{id}` | Venue: chase win %, first innings, pace vs spin, run rate by phase, faster/slower here |
+
+## Ask (M4)
+`POST /api/ask {"question": "..."}` with the header `X-Requested-With: crease`. `POST /api/ask/{query_id}/flag` marks a wrong answer.
+
+1. **Free routes first:** a saved answer (`ask_cache`), then one of the 10 templates (`api/app/ask/templates.py`). Guests get only these.
+2. **Model route:** a signed-in user with quota left (sign-in arrives in M5). Prompt (`prompt.py`) → Gemini JSON (`model.py`) → `sqlcheck.py` → run as `crease_ask`, read-only, 5 s (`runner.py`) → answer from result columns only (`answer.py`). One retry on an error.
+3. **Every request** is logged in `query_log`.
+
+| Task | Command |
+| --- | --- |
+| Eval (30 questions, 2 models) | `api/.venv/Scripts/python.exe eval/run_eval.py --models gemini-3.5-flash-lite gemini-3.1-flash-lite` |
+| Live Gemini checks (non-cricket refusal) | `cd api && RUN_LIVE=1 .venv/Scripts/python.exe -m pytest tests/test_ask_live.py` |
