@@ -3,6 +3,8 @@
 Men's T20 cricket stats as a mobile-first web app (PWA), with a plain-English "Ask" box.
 Rutgers class project, Fall 2026. Owner: Pranav Immaneni.
 
+Live: https://crease-ashy.vercel.app (app, Vercel) · API: https://crease-api-9xrw.onrender.com (Render, free plan: wakes in about 1 minute).
+
 What to build: `docs/PRD.md`. Look and layout: `docs/design.md` and `docs/mockups/`. Database: `db/schema.sql` and `docs/DATA_DICTIONARY.md`.
 
 ## Folders
