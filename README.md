@@ -91,6 +91,6 @@ The web app installs on Android and iPhone (manifest, icons, service worker). St
 Deploy (one origin: Vercel serves the app and rewrites `/api/*` to Render, so the session cookie works on iPhone Safari):
 1. **GitHub:** push this repo (private is fine). `.env` and data files are gitignored.
 2. **Render (API):** New → Blueprint → this repo. It reads `render.yaml`. Type the 4 secrets from `.env`: `DATABASE_URL_APP`, `DATABASE_URL_ASK`, `GEMINI_API_KEY`, `VISITOR_SALT`. Check `https://<render-host>/api/health`.
-3. **Vercel rewrite:** put the Render host into `web/vercel.json` (replace `RENDER_HOST`), commit and push.
+3. **Vercel rewrite:** `web/vercel.json` sends `/api/*` to the Render host (`crease-api-9xrw.onrender.com`). Change it there if the Render service is ever re-created.
 4. **Vercel (web):** New Project → this repo → Root Directory `web` → Deploy.
 5. **Check:** run the smoke test on the Vercel URL, then install the app on an Android phone and an iPhone ("Add to Home Screen").

@@ -22,9 +22,10 @@ def call(base: str, path: str, body: dict | None = None, headers: dict | None = 
     try:
         with urllib.request.urlopen(request, timeout=90) as response:
             text = response.read().decode()
-            status, head = response.status, dict(response.headers)
+            status, headers = response.status, response.headers
     except urllib.error.HTTPError as error:
-        text, status, head = error.read().decode(), error.code, dict(error.headers)
+        text, status, headers = error.read().decode(), error.code, error.headers
+    head = {name.lower(): value for name, value in headers.items()}  # proxies change header case (Set-Cookie)
     try:
         return status, json.loads(text), head
     except json.JSONDecodeError:
