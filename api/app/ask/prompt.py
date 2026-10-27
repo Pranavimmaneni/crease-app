@@ -20,6 +20,7 @@ Reply with JSON only: {"refuse": bool, "reason": str, "sql": str, "answer_templa
 - Batter balls faced = deliveries with wides = 0 (no-balls count). Bowler legal balls = is_legal. Runs conceded = runs_batter + wides + noballs.
 - Batter outs: wickets.player_out_id (the non-striker can be out). 'retired hurt' and 'retired not out' are not outs. Bowler wickets: wickets.bowler_credited.
 - Phases: 1 = powerplay (overs 1-6), 2 = middle (7-15), 3 = death (16-20). Use the phase column.
+  In mv_innings_totals there is no phase column: a phase uses runs_p1/balls_p1, runs_p2/balls_p2 or runs_p3/balls_p3.
 - Average first-innings score = SUM(first_inns_runs) / SUM(first_inns_count) from mv_venue_season (it leaves out no-result and D/L matches).
 - Chase win % = SUM(chase_wins) * 100.0 / SUM(results) from mv_venue_season.
 - Innings scores (fifties, hundreds, ducks, highest score) need one row per batter innings: SUM(runs_batter) from deliveries GROUP BY innings_id. A duck = out in that innings with 0 runs (he may have faced no ball, so start from his dismissals).
@@ -49,22 +50,22 @@ SCHEMA = {
     "match_players": "match_players(match_id, player_id, team_id)",
 }
 
-# Words that pull in a table. players and competitions are always in.
+# Words that pull in a table. A word matches at its start, so "bowl" also catches "bowling" and "bowler".
+# players, competitions and the two main stats views are always in: leaving one out made the model refuse.
+ALWAYS = ["players", "competitions", "mv_batter_phase", "bowling_groups", "mv_bowler_phase"]
 TABLE_WORDS = [
-    (r"\b(strike rate|runs|score|sixes|fours|boundar|bat|average|against|vs)\b", ["mv_batter_phase", "bowling_groups"]),
-    (r"\b(economy|wicket|bowl|dot|spell|maiden)\b", ["mv_bowler_phase"]),
-    (r"\b(length|line|yorker|bouncer|short ball|full toss|good length)\b", ["mv_pitch_map"]),
-    (r"\b(venue|ground|stadium|at |chas|toss|first innings|total|par)\b", ["mv_venue_season", "mv_batter_venue", "venues"]),
-    (r"\b(innings|total|powerplay score|run rate|team|chase|highest|lowest)\b", ["mv_innings_totals", "teams"]),
-    (r"\b(match|matches|won|win|toss|final|player of the match|captain)\b", ["matches", "teams"]),
-    (r"\b(dismiss|out|caught|bowled|lbw|stumped|run out|head to head|faced|over \d|ball by ball|in a row|hundred|fifty|century)\b",
-     ["deliveries", "innings", "wickets"]),
+    (r"\b(length|line|yorker|bouncer|short ball|full toss|good length)", ["mv_pitch_map"]),
+    (r"\b(venue|ground|stadium|at |chas|toss|first innings|total|par\b)", ["mv_venue_season", "mv_batter_venue", "venues"]),
+    (r"\b(innings|total|powerplay score|run rate|team|chas|highest|lowest)", ["mv_innings_totals", "teams"]),
+    (r"\b(match|won\b|win|toss|final|player of the match|captain)", ["matches", "teams"]),
+    (r"\b(dismiss|out\b|caught|bowled|lbw|stump|run out|head to head|faced|over \d|ball by ball|in a row|hundred|"
+     r"fifty|fifties|centur|duck|highest score|best score)", ["deliveries", "innings", "wickets"]),
 ]
 
 
 def tables_for(p: Parsed) -> list[str]:
     text = normalize(p.question)
-    chosen = ["players", "competitions"]
+    chosen = list(ALWAYS)
     for pattern, tables in TABLE_WORDS:
         if re.search(pattern, text):
             chosen += tables
@@ -72,8 +73,8 @@ def tables_for(p: Parsed) -> list[str]:
         chosen += ["mv_venue_season", "mv_batter_venue", "venues"]
     if p.teams:
         chosen += ["teams", "matches"]
-    if len(chosen) == 2:
-        chosen += ["mv_batter_phase", "mv_bowler_phase", "deliveries", "innings", "wickets"]
+    if len(chosen) == len(ALWAYS):
+        chosen += ["deliveries", "innings", "wickets"]
     return list(dict.fromkeys(chosen))
 
 
