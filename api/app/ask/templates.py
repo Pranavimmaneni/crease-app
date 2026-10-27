@@ -62,6 +62,12 @@ def _has(text: str, pattern: str) -> bool:
     return re.search(pattern, text) is not None
 
 
+# Words that ask for something the "most sixes" template does not count: a rate, or a total that is not
+# one season. Such questions go to the model instead of getting a wrong template answer.
+RATE_WORDS = r"\b(per|every|rate|ratio|percent|percentage|average|avg|how often|frequency|fastest|quickest)\b|%"
+NOT_ONE_SEASON = r"\b(innings|match|matches|game|games|career|ever|all time|history|overall|total|in a row)\b"
+
+
 # ---------------------------------------------------------------- SQL
 
 BATTER_VS_GROUP = f"""
@@ -159,7 +165,7 @@ WHERE venue_id = %(vid)s AND {Filters.where()}
 MOST_SIXES = f"""
 SELECT p.full_name AS player, x.batter_id AS player_id, c.short_name AS competition, x.season, x.sixes, x.balls
 FROM (SELECT batter_id, competition_id, season, SUM(sixes) AS sixes, SUM(balls_faced) AS balls
-      FROM mv_batter_phase WHERE {Filters.where()}
+      FROM mv_batter_phase WHERE {Filters.where()} AND {PHASE.format(a='')}
       GROUP BY batter_id, competition_id, season) x
 JOIN players p ON p.player_id = x.batter_id
 JOIN competitions c ON c.competition_id = x.competition_id
@@ -314,7 +320,7 @@ def match(p: Parsed, roles: dict[int, str] | None = None) -> Template | None:
     min_balls = p.min_balls or DEFAULT_MIN_BALLS
     if not players and not venues:
         # 9. Most sixes in a season
-        if _has(text, r"\bmost sixes\b"):
+        if _has(text, r"\bmost sixes\b") and not _has(text, RATE_WORDS) and not _has(text, NOT_ONE_SEASON):
             return Template(
                 9, "most_sixes", MOST_SIXES, base,
                 big="sixes", big_label="sixes",

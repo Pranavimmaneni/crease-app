@@ -25,6 +25,7 @@ Reply with JSON only: {"refuse": bool, "reason": str, "sql": str, "answer_templa
 - Innings scores (fifties, hundreds, ducks, highest score) need one row per batter innings: SUM(runs_batter) from deliveries GROUP BY innings_id. A duck = out in that innings with 0 runs (he may have faced no ball, so start from his dismissals).
 - Round rates with round(x, 1) for strike rate and average, round(x, 2) for economy. Give columns short snake_case names.
 - For "best", "most" or "top" questions, set a sensible minimum of balls (say 100) and ORDER BY with LIMIT 20.
+- "Per ball", "per over", "per innings", "how often", "rate" or "percentage" asks for a ratio, not a total. Rank by the ratio (sixes per ball = SUM(sixes) * 1.0 / SUM(balls_faced)), keep the minimum of balls, and return the counts too. The big_number is the ratio.
 - Put names in the result (join players.full_name) so the answer can use them.
 - answer_template: one plain sentence that uses {column_name} placeholders for result columns of the first row only. No other braces.
 - big_number: the result column that holds the main number. unit: a few words, like "strike rate" or "runs per over"."""

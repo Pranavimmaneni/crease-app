@@ -248,8 +248,15 @@ def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str
     qt_id = _question_text_id(conn, question)
     elapsed = lambda: int((time.monotonic() - started) * 1000)  # noqa: E731
 
-    # 1a. Saved answer
-    cached = conn.execute("SELECT * FROM ask_cache WHERE body_hash = %(h)s", {"h": body_hash(question)}).fetchone()
+    # 1a. Saved answer. One flagged as wrong is not served until an admin fixes or dismisses the flag.
+    cached = conn.execute(
+        """
+        SELECT * FROM ask_cache c WHERE c.body_hash = %(h)s
+          AND NOT EXISTS (SELECT 1 FROM query_log q WHERE q.question_text_id = %(qt)s
+                          AND q.flagged_wrong AND q.review_status = 'open')
+        """,
+        {"h": body_hash(question), "qt": qt_id},
+    ).fetchone()
     if cached:
         checked = sqlcheck.check(cached["sql_text"])
         run = runner.run(checked.sql) if checked.ok else None
@@ -346,7 +353,11 @@ def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str
             conn.execute(
                 """
                 INSERT INTO ask_cache (body_hash, sql_text, answer_template, result_shape, source)
-                VALUES (%(h)s, %(sql)s, %(tpl)s, %(shape)s, 'model') ON CONFLICT (body_hash) DO NOTHING
+                VALUES (%(h)s, %(sql)s, %(tpl)s, %(shape)s, 'model')
+                ON CONFLICT (body_hash) DO UPDATE  -- replaces a flagged model answer, never an admin's
+                   SET sql_text = EXCLUDED.sql_text, answer_template = EXCLUDED.answer_template,
+                       result_shape = EXCLUDED.result_shape, created_at = now()
+                   WHERE ask_cache.source = 'model'
                 """,
                 {"h": body_hash(question), "sql": sql, "tpl": output.get("answer_template"),
                  "shape": Jsonb({"big_number": output.get("big_number"), "unit": output.get("unit"),

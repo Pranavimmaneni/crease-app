@@ -71,6 +71,15 @@ SEED = [
                     "WHERE m.bowler_id = 3410 AND m.batter_hand = 'L' GROUP BY p.full_name",
     },
     {
+        "question": "Which batter hits a four most often per ball at the death in the BBL?",
+        "sql_text": "SELECT p.full_name, SUM(m.fours) AS fours, SUM(m.balls_faced) AS balls, "
+                    "ROUND(SUM(m.fours) * 100.0 / NULLIF(SUM(m.balls_faced), 0), 1) AS fours_per_100_balls, "
+                    "ROUND(SUM(m.balls_faced) * 1.0 / NULLIF(SUM(m.fours), 0), 1) AS balls_per_four "
+                    "FROM mv_batter_phase m JOIN players p ON p.player_id = m.batter_id "
+                    "WHERE m.competition_id = 4 AND m.phase = 3 GROUP BY p.player_id, p.full_name "
+                    "HAVING SUM(m.balls_faced) >= 100 ORDER BY fours_per_100_balls DESC LIMIT 20",
+    },
+    {
         "question": "What is the economy of yorkers in the IPL?",
         "sql_text": "SELECT SUM(legal_balls) AS balls, ROUND(SUM(runs_conceded) * 6.0 / NULLIF(SUM(legal_balls), 0), 2) "
                     "AS economy FROM mv_pitch_map WHERE pitch_length = 'YORKER' AND competition_id = 2",

@@ -143,3 +143,17 @@ def test_eleventh_new_question_is_blocked(conn, user_id):
     r = pipeline.ask(conn, "Another new question about Suryakumar Yadav", user_id=user_id, visitor_id="v1",
                      model=model)
     assert r.status == "quota" and model.prompts == []
+
+
+def test_flagged_saved_answer_is_not_served_and_gets_replaced(conn, user_id):
+    question = "How many runs has Suryakumar Yadav scored in all T20 put together?"
+    first = pipeline.ask(conn, question, user_id=user_id, visitor_id="v1",
+                         model=FakeModel(output(template="{player} has {runs} runs (old).")))
+    conn.execute("UPDATE query_log SET flagged_wrong = true WHERE query_id = %(id)s", {"id": first.query_id})
+    model = FakeModel(output(template="{player} has {runs} runs (new)."))
+    again = pipeline.ask(conn, question, user_id=user_id, visitor_id="v1", model=model)
+    assert again.route == "model" and len(model.prompts) == 1  # the flagged saved answer was skipped
+    assert again.sentence.endswith("(new).")
+    saved = conn.execute("SELECT answer_template FROM ask_cache WHERE body_hash = %(h)s",
+                         {"h": pipeline.body_hash(question)}).fetchone()
+    assert saved["answer_template"].endswith("(new).")
