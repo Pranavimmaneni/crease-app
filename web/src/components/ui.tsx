@@ -112,9 +112,12 @@ export function Loading({ label = 'Loading' }: { label?: string }) {
 }
 
 export function ErrorBox({ message }: { message: string }) {
+  const offline = typeof navigator !== 'undefined' && !navigator.onLine
   return (
     <div role="alert" className="my-6 border border-orange p-4 text-sm text-orange">
-      Could not load this. {message}. Check that the API is running, then reload.
+      {offline
+        ? "You're offline, and this page was not saved on this phone yet. Connect and try again."
+        : `Could not load this (${message}). The server may be waking up: wait a minute, then reload.`}
     </div>
   )
 }

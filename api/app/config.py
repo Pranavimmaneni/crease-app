@@ -1,4 +1,5 @@
-"""Settings from the .env file in the repo root."""
+"""Settings: the .env file in the repo root (local), then environment variables (Render), which win."""
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -9,4 +10,4 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @lru_cache
 def settings() -> dict:
-    return dotenv_values(ROOT / ".env")
+    return {**dotenv_values(ROOT / ".env"), **os.environ}

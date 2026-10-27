@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { useState, type FormEvent } from 'react'
 import { useFilters, withFilters } from '../lib/filters'
 import { AccountLink, QuotaBar } from './Account'
+import { OfflineBanner } from './Offline'
 
 const TABS = [
   { to: '/', label: 'Home', end: true },
@@ -102,6 +103,7 @@ export default function Layout() {
         </div>
       </header>
 
+      <OfflineBanner />
       {(section === '/' || section === '/ask') && <QuotaBar />}
 
       <main id="main" className="pb-24 lg:pb-16">

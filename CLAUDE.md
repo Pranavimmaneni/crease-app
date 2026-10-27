@@ -73,4 +73,6 @@ docs/
 - Bowling-group seed rows are at the top of `db/views.sql` (they need `bowling_styles` loaded first).
 - Admin account: `api/.venv/Scripts/python.exe api/scripts/create_admin.py` (password typed twice, never stored in files). Reset a password: `api/scripts/reset_password.py EMAIL`.
 - Playwright makes and removes its own `e2e-*@crease.test` accounts (`web/e2e/e2e_users.py`). Restart the API if a rerun hits the sign-in limit.
+- PWA test (production build): `cd web && npx playwright test -c playwright.pwa.config.ts`. Smoke test a site: `api/.venv/Scripts/python.exe api/scripts/smoke_test.py URL`.
+- Deploy: `render.yaml` (API on Render) and `web/vercel.json` (app on Vercel, rewrites `/api/*` to Render). Steps in README "PWA and deploy".
 - Ask eval: `api/.venv/Scripts/python.exe eval/run_eval.py --models gemini-3.5-flash-lite gemini-3.1-flash-lite` (free Gemini plan: about 15 calls a minute, so it pauses 4.5 s between questions).

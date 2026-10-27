@@ -1,0 +1,29 @@
+# Render Blueprint for the Crease API (docs/PRD.md, M6). Free plan: sleeps after 15 minutes, about 1 minute to wake.
+# Secrets (sync: false) are typed into the Render dashboard once. The owner URL (DATABASE_URL_ADMIN) never goes here.
+services:
+  - type: web
+    name: crease-api
+    runtime: python
+    plan: free
+    region: virginia  # next to Neon (us-east-1)
+    rootDir: api
+    buildCommand: pip install -r requirements.txt
+    # --proxy-headers: the real visitor IP (rate limits) and https (Secure cookies) come from the proxy headers.
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL_APP   # crease_api, direct Neon host
+        sync: false
+      - key: DATABASE_URL_ASK   # crease_ask, direct Neon host (not -pooler)
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: VISITOR_SALT
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: DAILY_NEW_QUESTIONS
+        value: "10"
+      - key: QUOTA_TIMEZONE
+        value: America/New_York

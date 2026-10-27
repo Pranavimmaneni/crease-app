@@ -26,6 +26,8 @@ export default function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setError('')
+    // Checked here too, so a typo does not use one of the 5 sign-ups an hour.
+    if (isSignUp && password.length < 8) return setError('Use at least 8 characters.')
     setBusy(true)
     try {
       if (isSignUp) await signUp(email, password)

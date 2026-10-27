@@ -78,3 +78,19 @@ Every stat endpoint takes the filters `?comp=IPL&from=2021&to=2024` (comp: T20I,
 | Reset a user's password | `api/.venv/Scripts/python.exe api/scripts/reset_password.py someone@example.com` |
 
 The Playwright tests make their own `e2e-*@crease.test` accounts (`web/e2e/e2e_users.py`) and remove them at the end.
+
+## PWA and deploy (M6)
+The web app installs on Android and iPhone (manifest, icons, service worker). Stat pages you opened work offline; Ask and sign-in need a connection. The service worker is off in `npm run dev`: run `npm run build` and `npm run preview` to try it.
+
+| Task | Command |
+| --- | --- |
+| Offline test on the production build | `cd web && npx playwright test -c playwright.pwa.config.ts` |
+| Remake the icons | `cd web && node scripts/make-icons.mjs` |
+| Smoke test a running site | `api/.venv/Scripts/python.exe api/scripts/smoke_test.py https://YOUR-SITE.vercel.app` |
+
+Deploy (one origin: Vercel serves the app and rewrites `/api/*` to Render, so the session cookie works on iPhone Safari):
+1. **GitHub:** push this repo (private is fine). `.env` and data files are gitignored.
+2. **Render (API):** New → Blueprint → this repo. It reads `render.yaml`. Type the 4 secrets from `.env`: `DATABASE_URL_APP`, `DATABASE_URL_ASK`, `GEMINI_API_KEY`, `VISITOR_SALT`. Check `https://<render-host>/api/health`.
+3. **Vercel rewrite:** put the Render host into `web/vercel.json` (replace `RENDER_HOST`), commit and push.
+4. **Vercel (web):** New Project → this repo → Root Directory `web` → Deploy.
+5. **Check:** run the smoke test on the Vercel URL, then install the app on an Android phone and an iPhone ("Add to Home Screen").
