@@ -1,0 +1,88 @@
+"""Test accounts for the Playwright tests. Run by e2e/global-setup.ts and e2e/global-teardown.ts.
+
+    api/.venv/Scripts/python.exe web/e2e/e2e_users.py setup     make the e2e admin and user with new random passwords,
+                                                                and one failed "e2e review:" question to review
+    api/.venv/Scripts/python.exe web/e2e/e2e_users.py cleanup   remove every e2e-*@crease.test account
+
+Setup also writes a session for each account straight into the database, so most tests skip the
+sign-in form and its limit of 10 tries per 15 minutes. Passwords and session tokens go only into
+web/e2e/.users.json (gitignored). Cleanup removes only what the tests made:
+the e2e accounts with their sessions, log rows and approved examples, and the "e2e review:" questions with
+their saved answers. It connects as the owner (DATABASE_URL_ADMIN).
+"""
+import json
+import secrets
+import sys
+from pathlib import Path
+
+import psycopg
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "api"))
+sys.path.insert(0, str(ROOT / "api" / "scripts"))
+
+from app.config import settings  # noqa: E402
+from app import accounts  # noqa: E402
+from app.ask.pipeline import body_hash  # noqa: E402
+from create_admin import set_password  # noqa: E402
+
+USERS_FILE = Path(__file__).with_name(".users.json")
+ADMIN_EMAIL = "e2e-admin@crease.test"
+USER_EMAIL = "e2e-user@crease.test"
+PATTERN = "e2e-%@crease.test"
+REVIEW_QUESTION = "e2e review: how many sixes has Andre Russell hit in T20s?"
+
+
+def setup() -> None:
+    password, user_password = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
+    with psycopg.connect(settings()["DATABASE_URL_ADMIN"]) as conn:
+        set_password(conn, ADMIN_EMAIL, password, make_admin=True)
+        with conn.transaction():
+            conn.execute(
+                "INSERT INTO users (email, password_hash) VALUES (%(e)s, %(h)s) "
+                "ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash",
+                {"e": USER_EMAIL, "h": accounts.hash_password(user_password)},
+            )
+            admin_id = conn.execute("SELECT user_id FROM users WHERE email = %(e)s", {"e": ADMIN_EMAIL}).fetchone()[0]
+            qt = conn.execute(
+                "INSERT INTO question_texts (body, body_hash) VALUES (%(b)s, %(h)s) "
+                "ON CONFLICT (body_hash) DO UPDATE SET body = EXCLUDED.body RETURNING question_text_id",
+                {"b": REVIEW_QUESTION, "h": body_hash(REVIEW_QUESTION)},
+            ).fetchone()[0]
+            conn.execute(
+                "INSERT INTO query_log (question_text_id, visitor_hash, user_id, route, sql_text, status, error_text, "
+                "created_at) VALUES (%(qt)s, 'e2e', %(u)s, 'model', 'SELECT SUM(sixes) FROM player_sixes', 'failed', "
+                "'relation \"player_sixes\" does not exist', now() - interval '5 minutes')",
+                {"qt": qt, "u": admin_id},
+            )
+        tokens = {}
+        with conn.transaction():
+            for role, email in (("admin", ADMIN_EMAIL), ("user", USER_EMAIL)):
+                tokens[role] = secrets.token_urlsafe(32)
+                conn.execute(
+                    "INSERT INTO sessions (token_hash, user_id) SELECT %(h)s, user_id FROM users WHERE email = %(e)s",
+                    {"h": accounts._token_hash(tokens[role]), "e": email},
+                )
+    USERS_FILE.write_text(json.dumps({
+        "admin": {"email": ADMIN_EMAIL, "password": password, "session": tokens["admin"]},
+        "user": {"email": USER_EMAIL, "password": user_password, "session": tokens["user"]},
+    }), encoding="utf-8")
+
+
+def cleanup() -> None:
+    with psycopg.connect(settings()["DATABASE_URL_ADMIN"]) as conn, conn.transaction():
+        ids = [r[0] for r in conn.execute("SELECT user_id FROM users WHERE email LIKE %(p)s", {"p": PATTERN})]
+        if ids:
+            conn.execute("DELETE FROM nl_sql_examples WHERE approved_by = ANY(%(ids)s)", {"ids": ids})
+            conn.execute("UPDATE query_log SET reviewed_by = NULL WHERE reviewed_by = ANY(%(ids)s)", {"ids": ids})
+            conn.execute("DELETE FROM query_log WHERE user_id = ANY(%(ids)s)", {"ids": ids})
+            conn.execute("DELETE FROM users WHERE user_id = ANY(%(ids)s)", {"ids": ids})  # sessions cascade
+        conn.execute("DELETE FROM ask_cache WHERE body_hash IN "
+                     "(SELECT body_hash FROM question_texts WHERE body LIKE 'e2e review:%%')")
+        conn.execute("DELETE FROM question_texts t WHERE body LIKE 'e2e review:%%' "
+                     "AND NOT EXISTS (SELECT 1 FROM query_log q WHERE q.question_text_id = t.question_text_id)")
+    USERS_FILE.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    {"setup": setup, "cleanup": cleanup}[sys.argv[1]]()

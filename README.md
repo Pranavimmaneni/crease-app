@@ -58,10 +58,23 @@ Every stat endpoint takes the filters `?comp=IPL&from=2021&to=2024` (comp: T20I,
 `POST /api/ask {"question": "..."}` with the header `X-Requested-With: crease`. `POST /api/ask/{query_id}/flag` marks a wrong answer.
 
 1. **Free routes first:** a saved answer (`ask_cache`), then one of the 10 templates (`api/app/ask/templates.py`). Guests get only these.
-2. **Model route:** a signed-in user with quota left (sign-in arrives in M5). Prompt (`prompt.py`) → Gemini JSON (`model.py`) → `sqlcheck.py` → run as `crease_ask`, read-only, 5 s (`runner.py`) → answer from result columns only (`answer.py`). One retry on an error.
+2. **Model route:** a signed-in user with quota left (10 a day, reset at midnight New York time). Prompt (`prompt.py`) → Gemini JSON (`model.py`) → `sqlcheck.py` → run as `crease_ask`, read-only, 5 s (`runner.py`) → answer from result columns only (`answer.py`). One retry on an error.
 3. **Every request** is logged in `query_log`.
 
 | Task | Command |
 | --- | --- |
 | Eval (30 questions, 2 models) | `api/.venv/Scripts/python.exe eval/run_eval.py --models gemini-3.5-flash-lite gemini-3.1-flash-lite` |
 | Live Gemini checks (non-cricket refusal) | `cd api && RUN_LIVE=1 .venv/Scripts/python.exe -m pytest tests/test_ask_live.py` |
+
+## Accounts and admin (M5)
+1. **Accounts:** `POST /api/auth/signup`, `/signin`, `/signout` (all need `X-Requested-With: crease`), `GET /api/auth/me` (user and quota), `GET /api/auth/history` (my last 50 questions). Passwords use Argon2id. The session is a random token in an HttpOnly, SameSite=Lax cookie (`crease_session`); the database keeps only its sha256. Sessions last 30 days.
+2. **Limits per IP (in memory):** sign-up 5 an hour, sign-in 10 per 15 minutes, guest Ask 30 a minute. Restart the API to reset them.
+3. **Admin:** `GET /api/admin/health`, `GET /api/admin/review?kind=all|failed|no_rows|time_limit|flagged|refused`, `POST /api/admin/review/{id}/test|approve|dismiss`. Approving adds the SQL to `nl_sql_examples`, saves it in `ask_cache` (source `admin`) and marks the question fixed. Admin SQL passes the same `sqlcheck.py` and runs as `crease_ask`.
+4. **Pages:** `/signin`, `/signup`, `/account`, `/admin`.
+
+| Task | Command (repo root) |
+| --- | --- |
+| Make the first admin (asks for the password twice; uses `ADMIN_EMAIL` from `.env`) | `api/.venv/Scripts/python.exe api/scripts/create_admin.py` |
+| Reset a user's password | `api/.venv/Scripts/python.exe api/scripts/reset_password.py someone@example.com` |
+
+The Playwright tests make their own `e2e-*@crease.test` accounts (`web/e2e/e2e_users.py`) and remove them at the end.

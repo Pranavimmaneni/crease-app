@@ -34,6 +34,27 @@ export function getJson<T>(path: string): Promise<T> {
   return request as Promise<T>
 }
 
+/** An API error. `message` is the API's own plain-English reason when it gave one. */
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function readJson<T>(response: Response): Promise<T> {
+  if (response.ok) return response.json() as Promise<T>
+  let detail = ''
+  try {
+    const body = await response.json()
+    if (typeof body?.detail === 'string') detail = body.detail
+  } catch {
+    // not JSON
+  }
+  throw new ApiError(response.status, detail || `Request failed (${response.status})`)
+}
+
 /** POST with the CSRF header the API requires. Never cached. */
 export async function postJson<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
@@ -42,8 +63,13 @@ export async function postJson<T>(path: string, body?: unknown): Promise<T> {
     headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'crease' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-  if (!response.ok) throw new Error(`Request failed (${response.status})`)
-  return response.json() as Promise<T>
+  return readJson<T>(response)
+}
+
+/** GET that is never cached: account and admin data change while you look at them. */
+export async function getFresh<T>(path: string): Promise<T> {
+  const response = await fetch(path, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+  return readJson<T>(response)
 }
 
 export interface AskResult {
@@ -332,4 +358,84 @@ export interface Venue {
   min_balls: number
   score_faster: FasterSlower[]
   slow_down: FasterSlower[]
+}
+
+// ---------- accounts and admin (M5)
+
+export interface Me {
+  user: { email: string; role: 'user' | 'admin' } | null
+  quota: { used: number; limit: number; left: number } | null
+}
+
+export interface HistoryItem {
+  query_id: number
+  question: string
+  route: 'saved' | 'template' | 'model'
+  status: string
+  created_at: string
+}
+
+export interface CompHealth {
+  comp: Comp
+  name: string
+  matches: number
+  balls: number
+  with_location: number
+  with_commentary: number
+}
+
+export interface PipelineRun {
+  run_id: number
+  source: string
+  started_at: string
+  finished_at: string | null
+  matches_added: number | null
+  deliveries_added: number | null
+  checks_passed: number | null
+  checks_total: number | null
+  status: 'running' | 'pass' | 'fail'
+}
+
+export interface Health {
+  by_competition: CompHealth[]
+  total: { matches: number; balls: number; with_location: number; with_commentary: number }
+  competitions: number
+  checks: { check_no: number; name: string; result: 'PASS' | 'FAIL'; detail: string | null }[]
+  last_run: PipelineRun | null
+  runs: PipelineRun[]
+  ask_today: { asked: number; new_questions: number; saved: number; template: number; failed: number; flagged: number }
+}
+
+export type ReviewKind = 'all' | 'failed' | 'no_rows' | 'time_limit' | 'flagged' | 'refused'
+
+export interface ReviewItem {
+  query_id: number
+  created_at: string
+  route: 'saved' | 'template' | 'model'
+  status: 'ok' | 'no_rows' | 'failed' | 'time_limit' | 'refused'
+  flagged_wrong: boolean
+  sql_text: string | null
+  error_text: string | null
+  rows_returned: number | null
+  latency_ms: number | null
+  signed_in: boolean
+  question: string
+  saved_template: string | null
+  saved_shape: { big_number?: string | null; unit?: string | null } | null
+  saved_source: string | null
+}
+
+export interface Review {
+  kind: ReviewKind
+  counts: Record<ReviewKind, number>
+  items: ReviewItem[]
+}
+
+export interface SqlTest {
+  sql: string
+  status: 'ok' | 'no_rows'
+  columns: string[]
+  rows: (string | number | null)[][]
+  row_count: number
+  ms: number
 }

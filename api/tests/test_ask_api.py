@@ -33,7 +33,7 @@ def test_guest_gets_a_template_answer(client, made):
 
 
 def test_guest_new_question_asks_to_sign_in(client, made):
-    body = client.post("/api/ask", json={"question": "Which wicketkeeper has the most stumpings?"},
+    body = client.post("/api/ask", json={"question": "Test only: which keeper has the most stumpings off wides in the Blast?"},
                        headers=HEADERS).json()
     made.append(body["query_id"])
     assert body["status"] == "sign_in" and body["route"] == "none"

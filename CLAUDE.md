@@ -71,4 +71,6 @@ docs/
 - Check views on Parquet (no Postgres): `api/.venv/Scripts/python.exe db/verify_duckdb.py`
 - Load data (repo root, owner role): `api/.venv/Scripts/python.exe db/load.py` runs schema.sql → schema_additions.sql → roles.sql → load.sql (COPY) → views.sql → checks.sql → fixture/role/size report. Pick steps by name, e.g. `db/load.py views checks report`.
 - Bowling-group seed rows are at the top of `db/views.sql` (they need `bowling_styles` loaded first).
+- Admin account: `api/.venv/Scripts/python.exe api/scripts/create_admin.py` (password typed twice, never stored in files). Reset a password: `api/scripts/reset_password.py EMAIL`.
+- Playwright makes and removes its own `e2e-*@crease.test` accounts (`web/e2e/e2e_users.py`). Restart the API if a rerun hits the sign-in limit.
 - Ask eval: `api/.venv/Scripts/python.exe eval/run_eval.py --models gemini-3.5-flash-lite gemini-3.1-flash-lite` (free Gemini plan: about 15 calls a minute, so it pauses 4.5 s between questions).

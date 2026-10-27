@@ -1,8 +1,9 @@
 // Ask answer page (F7): big number + one sentence + result table (up to 20 rows) + the SQL used.
 // The answer sentence is model output: it is shown as plain text, never as HTML.
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { postJson, type AskResult } from '../lib/api'
+import { useAuth } from '../lib/auth'
 import { num } from '../lib/format'
 import { Empty, Loading, Page } from '../components/ui'
 
@@ -236,15 +237,19 @@ export default function Ask() {
   const [result, setResult] = useState<AskResult | null>(null)
   const [error, setError] = useState('')
   const asked = useRef('')
+  const { refresh } = useAuth()
   useEffect(() => {
     if (question.trim().length < 3 || asked.current === question) return
     asked.current = question // React dev mode runs effects twice; ask once
     setResult(null)
     setError('')
     postJson<AskResult>('/api/ask', { question })
-      .then(setResult)
+      .then((answer) => {
+        setResult(answer)
+        if (answer.route === 'model' || answer.status === 'quota') refresh() // the quota bar changed
+      })
       .catch((e: Error) => setError(e.message))
-  }, [question])
+  }, [question, refresh])
   return (
     <>
       <Page className="py-4">
@@ -270,9 +275,23 @@ export default function Ask() {
             </p>
             <p className="mt-2 text-[17px]">{result.message || 'Ask could not answer this one.'}</p>
             {result.status === 'sign_in' && (
-              <p className="mt-2 text-sm text-muted">
-                Sign-in arrives in the next update. Until then, try one of the popular questions: {CHIPS.join(', ')}.
-              </p>
+              <>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Link
+                    to={`/signin?next=${encodeURIComponent(`/ask?q=${encodeURIComponent(question)}`)}`}
+                    className="display flex h-12 items-center bg-volt px-5 text-[22px] text-ink uppercase"
+                  >
+                    Sign in
+                  </Link>
+                  <Link
+                    to={`/signup?next=${encodeURIComponent(`/ask?q=${encodeURIComponent(question)}`)}`}
+                    className="label flex h-12 items-center border border-line-strong px-4 text-[12px] hover:border-paper"
+                  >
+                    Create a free account
+                  </Link>
+                </div>
+                <p className="mt-3 text-sm text-muted">Or try a popular question: {CHIPS.join(', ')}.</p>
+              </>
             )}
           </div>
         </Page>

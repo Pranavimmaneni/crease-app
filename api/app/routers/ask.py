@@ -2,27 +2,25 @@
 
 POST requests need the header X-Requested-With: crease (CSRF rule, docs/PRD.md "Non-functional").
 A random visitor cookie identifies a browser; only its salted hash is stored (query_log.visitor_hash).
-Signed-in users arrive in M5. Until then everyone is a guest: saved answers and templates only.
+Guests get saved answers and templates only (30 asks a minute per IP). Signed-in users can also send
+new questions to the model, 10 a day.
 """
 import secrets
 from functools import lru_cache
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from psycopg import Connection
 from pydantic import BaseModel, Field
 
+from app import accounts
+from app.accounts import User, current_user, require_csrf_header
 from app.ask import pipeline
 from app.ask.model import Gemini, Model
 from app.db import get_conn
 
 router = APIRouter(prefix="/api/ask")
 VISITOR_COOKIE = "crease_visitor"
-
-
-def require_csrf_header(x_requested_with: str | None = Header(None)) -> None:
-    if x_requested_with != "crease":
-        raise HTTPException(status_code=403, detail="Missing X-Requested-With header")
 
 
 def visitor_id(request: Request, response: Response) -> str:
@@ -33,11 +31,6 @@ def visitor_id(request: Request, response: Response) -> str:
     response.set_cookie(VISITOR_COOKIE, new, max_age=60 * 60 * 24 * 365, httponly=True, samesite="lax",
                         secure=request.url.scheme == "https")
     return new
-
-
-def current_user_id() -> int | None:
-    """The signed-in user. Sessions come in M5; until then every request is a guest."""
-    return None
 
 
 @lru_cache
@@ -54,10 +47,13 @@ class AskBody(BaseModel):
 
 
 @router.post("", dependencies=[Depends(require_csrf_header)])
-def ask(body: AskBody, visitor: str = Depends(visitor_id), user_id: int | None = Depends(current_user_id),
-        model: Model = Depends(get_model), conn: Connection = Depends(get_conn)) -> dict:
-    result = pipeline.ask(conn, body.question, user_id=user_id, visitor_id=visitor,
-                          model=model if user_id is not None else None)
+def ask(body: AskBody, request: Request, visitor: str = Depends(visitor_id),
+        user: User | None = Depends(current_user), model: Model = Depends(get_model),
+        conn: Connection = Depends(get_conn)) -> dict:
+    if user is None:
+        accounts.check_limit(accounts.GUEST_ASK_LIMIT, request)
+    result = pipeline.ask(conn, body.question, user_id=user.user_id if user else None, visitor_id=visitor,
+                          model=model if user else None)
     return jsonable_encoder(result.to_dict())
 
 

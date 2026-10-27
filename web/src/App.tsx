@@ -1,12 +1,16 @@
 // Routes. Filters ride along in the query string on every page.
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import Layout from './components/Layout'
+import { AuthProvider } from './lib/auth'
+import Account from './pages/Account'
+import Admin from './pages/Admin'
 import { Page } from './components/ui'
 import Ask from './pages/Ask'
 import Home from './pages/Home'
 import Matchups from './pages/Matchups'
 import Player from './pages/Player'
 import Players from './pages/Players'
+import SignIn from './pages/SignIn'
 import Venue from './pages/Venue'
 import Venues from './pages/Venues'
 
@@ -28,8 +32,12 @@ function NotFound() {
 
 export default function App() {
   return (
+    <AuthProvider>
     <BrowserRouter>
       <Routes>
+        <Route path="signin" element={<SignIn mode="signin" />} />
+        <Route path="signup" element={<SignIn mode="signup" />} />
+        <Route path="admin" element={<Admin />} />
         <Route element={<Layout />}>
           <Route index element={<Home />} />
           <Route path="ask" element={<Ask />} />
@@ -39,9 +47,11 @@ export default function App() {
           <Route path="matchups/:id" element={<Matchups />} />
           <Route path="venues" element={<Venues />} />
           <Route path="venues/:id" element={<Venue />} />
+          <Route path="account" element={<Account />} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>
     </BrowserRouter>
+    </AuthProvider>
   )
 }

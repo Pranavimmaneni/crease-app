@@ -4,6 +4,8 @@ import { defineConfig } from '@playwright/test'
 // Needs the API (port 8000) and the web dev server (port 5173). Both start here if not running.
 export default defineConfig({
   testDir: './e2e',
+  globalSetup: './e2e/global-setup.ts', // e2e accounts; removed again in global-teardown.ts
+  globalTeardown: './e2e/global-teardown.ts',
   timeout: 60_000,
   expect: { timeout: 15_000 },
   use: { baseURL: 'http://localhost:5173' },

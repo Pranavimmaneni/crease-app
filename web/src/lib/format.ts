@@ -41,3 +41,14 @@ export function plural(n: number, word: string): string {
 }
 
 export const HAND = { R: 'Right-hand bat', L: 'Left-hand bat' } as const
+
+/** Date and time in New York, where the daily quota resets: "Oct 26, 3:05 PM". */
+export function nyTime(iso: string): string {
+  return new Date(iso).toLocaleString('en-US', {
+    timeZone: 'America/New_York',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}

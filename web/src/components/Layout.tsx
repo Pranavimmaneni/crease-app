@@ -2,6 +2,7 @@
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useState, type FormEvent } from 'react'
 import { useFilters, withFilters } from '../lib/filters'
+import { AccountLink, QuotaBar } from './Account'
 
 const TABS = [
   { to: '/', label: 'Home', end: true },
@@ -69,9 +70,12 @@ export default function Layout() {
       {/* Phone and tablet top bar */}
       <header className="flex h-16 items-center justify-between px-4 lg:hidden">
         <Logo />
-        <Link to="/players" aria-label="Search" className="flex h-11 w-11 items-center justify-center text-paper">
-          <SearchIcon />
-        </Link>
+        <div className="flex items-center gap-1">
+          <Link to="/players" aria-label="Search" className="flex h-11 w-11 items-center justify-center text-paper">
+            <SearchIcon />
+          </Link>
+          <AccountLink />
+        </div>
       </header>
 
       {/* Desktop top nav */}
@@ -92,8 +96,13 @@ export default function Layout() {
               </NavLink>
             ))}
           </nav>
+          <div className="ml-auto">
+            <AccountLink desktop />
+          </div>
         </div>
       </header>
+
+      {(section === '/' || section === '/ask') && <QuotaBar />}
 
       <main id="main" className="pb-24 lg:pb-16">
         <Outlet />

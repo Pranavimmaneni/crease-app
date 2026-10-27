@@ -28,3 +28,44 @@ def one(db, sql, params=None):
     """First column of the first row."""
     row = db.execute(sql, params or {}).fetchone()
     return None if row is None else next(iter(row.values()))
+
+
+@pytest.fixture
+def tx_client():
+    """A client whose API writes all happen in one transaction that is rolled back at the end.
+
+    Users, sessions, logs and approvals made by the test never stay in the database. The rate limits are
+    reset first, so tests do not trip each other. The connection is on `tx_client.conn`.
+    """
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from app import accounts
+    from app.db import get_conn
+
+    conn = psycopg.connect(settings()["DATABASE_URL_APP"], row_factory=dict_row)
+    conn.execute("SELECT 1")  # open the outer transaction now, so the API's own transactions become savepoints
+
+    def same_connection():
+        yield conn
+
+    for limit in (accounts.SIGN_UP_LIMIT, accounts.SIGN_IN_LIMIT, accounts.GUEST_ASK_LIMIT):
+        limit.reset()
+    app.dependency_overrides[get_conn] = same_connection
+    c = TestClient(app)
+    c.conn = conn
+    try:
+        yield c
+    finally:
+        app.dependency_overrides.pop(get_conn, None)
+        conn.rollback()
+        conn.close()
+
+
+def make_user(conn, email, password="test-password-1", role="user"):
+    from app import accounts
+
+    return conn.execute(
+        "INSERT INTO users (email, password_hash, role) VALUES (%(e)s, %(h)s, %(r)s) RETURNING user_id",
+        {"e": email, "h": accounts.hash_password(password), "r": role},
+    ).fetchone()["user_id"]
