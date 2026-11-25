@@ -10,3 +10,6 @@ argon2-cffi==25.1.0
 anthropic==2.14.0
 # Warehouse: DuckDB in dev and as the offline fallback (PRD v2 section 5)
 duckdb==2.0.0
+# Lean text index: query embeddings with the local bge-small ONNX model (same versions as the data side)
+fastembed==0.9.1
+onnxruntime==1.32.0

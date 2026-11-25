@@ -76,3 +76,11 @@ docs/
 - PWA test (production build): `cd web && npx playwright test -c playwright.pwa.config.ts`. Smoke test a site: `api/.venv/Scripts/python.exe api/scripts/smoke_test.py URL`.
 - Deploy: `render.yaml` (API on Render) and `web/vercel.json` (app on Vercel, rewrites `/api/*` to Render). Steps in README "PWA and deploy".
 - Ask eval: `api/.venv/Scripts/python.exe eval/run_eval.py --models gemini-3.5-flash-lite gemini-3.1-flash-lite` (free Gemini plan: about 15 calls a minute, so it pauses 4.5 s between questions).
+
+## Phase 3 commands (Session A, branch session-a)
+- Plan: `../crease-data/phase3/PRD_APP_BUILD.md` (PRD v2) wins over `docs/PRD.md`.
+- Warehouse snapshot for dev (outside git; never open the data side's own file): `api/.venv/Scripts/python.exe api/scripts/snapshot_warehouse.py`
+- Data layer `api/app/data/` (DuckDB or Postgres, `:name` params, ANSI SQL), SQL guard `api/app/data/sqlguard.py`, tools `api/app/tools/`, model adapter `api/app/llm/` (`MODEL_PROVIDER=ANTHROPIC|GEMINI`).
+- Lean text index (outside git, private text): build `api/.venv/Scripts/python.exe api/scripts/build_lean_index.py`; recall `api/scripts/eval_lean_index.py`; memory `api/scripts/measure_memory.py`.
+- Ask gate questions: `eval/gate_30.csv` (made by `eval/make_gate_30.py`, seed 20261125). Never put a held_out question in a prompt or an example.
+- Model-free tests: `api/.venv/Scripts/python.exe -m pytest api/tests/test_sqlguard.py api/tests/test_stats_tools.py api/tests/test_llm_adapter.py api/tests/test_gate_30.py api/tests/test_lean_index.py`

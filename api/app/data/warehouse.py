@@ -99,10 +99,14 @@ class DuckDBWarehouse:
         if not self.path.exists():
             raise FileNotFoundError(
                 f"DuckDB file not found: {self.path}. Run api/scripts/snapshot_warehouse.py or set WAREHOUSE_DUCKDB.")
+        s = settings()
         self._con = duckdb.connect(str(self.path), read_only=True, config={
             "enable_external_access": False,
             "autoinstall_known_extensions": False,
             "autoload_known_extensions": False,
+            # DuckDB's default is 80% of the host RAM; the API host has 512 MB in total.
+            "memory_limit": s.get("WAREHOUSE_DUCKDB_MEMORY") or "160MB",
+            "threads": int(s.get("WAREHOUSE_DUCKDB_THREADS") or 2),
         })
         self._con.execute("SET GLOBAL integer_division = true")  # GLOBAL: cursors get it too
         self._con.execute("SET lock_configuration = true")  # no SET from here on, also not from model SQL
