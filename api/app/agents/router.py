@@ -75,7 +75,8 @@ def _has_entities(q: str) -> bool:
 def is_text_question(q: str) -> bool:
     if _REPORT.search(q):
         return True
-    if (_DEFINE.search(q) or re.search(r"\bwhat (is|are) the\b", q, re.I)) and _NAMES_A_RULE.search(q):
+    if (_DEFINE.search(q) or re.search(r"\bwhat (is|are) the\b", q, re.I)) and _NAMES_A_RULE.search(q) \
+            and not re.search(r"\b(left|remaining|spent|still has)\b", q, re.I):  # purse left = auction state
         return True
     return bool(_DEFINE.search(q)) and not _YEAR.search(q) and not _has_entities(q)
 
