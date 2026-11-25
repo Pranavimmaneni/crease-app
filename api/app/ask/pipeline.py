@@ -62,6 +62,7 @@ class AskResult:
     balls_sql: str | None = None
     balls: list[dict] = field(default_factory=list)
     checked: bool = False
+    citations: list[dict] = field(default_factory=list)  # Mode 2: label, url, licence (never chunk text)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -363,7 +364,7 @@ def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str
         from app.ask.agent_step import MODE_MESSAGES
 
         rules_route = router_mod.route_by_rules(question)
-        if rules_route is not None and rules_route.mode != "stats":
+        if rules_route is not None and rules_route.mode not in ("stats", "text"):
             result.mode, result.status = rules_route.mode, "refused"
             result.message = MODE_MESSAGES.get(rules_route.mode, MODE_MESSAGES["none"])
             result.query_id = _log(conn, qt_id, visitor, user_id, "template", "refused", None,

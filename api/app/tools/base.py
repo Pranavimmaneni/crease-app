@@ -54,6 +54,7 @@ class ToolContext:
     calls: list[ToolCall] = field(default_factory=list)
     queries: dict[int, dict] = field(default_factory=dict)
     answer: dict | None = None  # set by submit_answer when the answer check passes (or gives up)
+    texts: dict[str, dict] = field(default_factory=dict)  # text search hits by ref (T1, T2 ...): model-only text
     submits: int = 0
 
     def __post_init__(self):

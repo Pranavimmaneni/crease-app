@@ -20,8 +20,6 @@ from app.llm.base import ModelError, Usage
 STATUS_FOR_LOG = {"answered": "ok", "no_rows": "no_rows", "refused": "refused", "clarify": "refused",
                   "unchecked": "failed", "failed": "failed"}
 MODE_MESSAGES = {
-    "text": "This looks like a question for text search (match stories, commentary and rules). "
-            "Text search opens soon. Pick 'stats' to ask it as a numbers question.",
     "gameplan": "Use the Game plan page for a plan against an opponent.",
     "auction": "Use the Mock auction page for auction questions.",
     "none": "Ask answers men's T20 cricket stats questions.",
@@ -100,6 +98,41 @@ def serve_saved(cached: dict) -> dict | None:
             "sample_balls": shape.get("sample_balls"), "sample_matches": shape.get("sample_matches")}
 
 
+def set_mode(conn: Connection, query_id: int, mode: str) -> None:
+    """query_log.mode allows 'text' only in the Phase 3 schema; on the Phase 1 table the row keeps 'stats'."""
+    try:
+        with conn.transaction():
+            conn.execute("UPDATE query_log SET mode = %(m)s WHERE query_id = %(q)s", {"m": mode, "q": query_id})
+    except Exception:
+        pass
+
+
+def run_text(conn: Connection, result, question: str, provider, query_id: int, elapsed, finish) -> None:
+    from app.agents import text_agent
+
+    set_mode(conn, query_id, "text")
+    try:
+        a = text_agent.answer(question, provider)
+    except ModelError as error:
+        result.status, result.message = "failed", "Ask could not reach the model. Please try again."
+        finish(conn, query_id, "failed", None, f"model: {error.kind}", None, elapsed())
+        return
+    result.model = ", ".join(a.models) or None
+    log_agent_run(conn, query_id, "rag", result.model, a.usage, a.cost_usd, a.tool_calls, a.loop_status, a.ms)
+    if a.status == "answered":
+        result.status, result.sentence, result.citations, result.checked = "ok", a.text, a.citations, True
+    elif a.status in ("not_found", "refused"):
+        result.status = "no_rows" if a.status == "not_found" else "refused"
+        result.message = (a.reason or "No source in Crease covers this.")[:400]
+    else:
+        result.status = "failed"
+        result.message = "Ask could not check this answer, so it is not shown. An admin will look at it."
+    status = {"answered": "ok", "not_found": "no_rows", "refused": "refused"}.get(a.status, "failed")
+    # error_text keeps chunk ids and problems only, never retrieved text
+    note = None if a.status == "answered" else ("; ".join(a.problems) or a.reason or a.status)[:500]
+    finish(conn, query_id, status, None, note, None, elapsed())
+
+
 def run(conn: Connection, result, question: str, provider, query_id: int, elapsed, finish, *,
         route: router_mod.Route | None = None) -> None:
     """Fill `result` (pipeline.AskResult) in place and finish the query_log row with `finish`."""
@@ -113,6 +146,9 @@ def run(conn: Connection, result, question: str, provider, query_id: int, elapse
     if r.clarifying_question:
         result.status, result.message = "refused", r.clarifying_question
         finish(conn, query_id, "refused", None, "router: clarify", None, elapsed())
+        return
+    if r.mode == "text":
+        run_text(conn, result, question, provider, query_id, elapsed, finish)
         return
     if r.mode != "stats":
         result.status, result.message = "refused", MODE_MESSAGES.get(r.mode, MODE_MESSAGES["none"])
