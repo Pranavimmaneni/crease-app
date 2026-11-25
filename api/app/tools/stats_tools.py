@@ -161,6 +161,7 @@ def lookup_glossary(ctx: ToolContext, terms: list[str]) -> dict:
 COLUMN_NOTES = {
     "phase": "0 = whole innings (marts only), 1 = powerplay overs 1-6, 2 = middle 7-15, 3 = death 16-20",
     "over_no": "0-based: over_no = 0 is the first over; the 20th over is over_no = 19",
+    "ball_seq": "delivery number inside the over (restarts each over); order an innings by over_no, ball_seq",
     "season_key": "text, e.g. '2024' or '2024-25'; group seasons by this, not by season",
     "is_ball_faced": "batter ball faced: wides = 0 (no-balls count)",
     "is_legal": "bowler legal ball: not a wide and not a no-ball",

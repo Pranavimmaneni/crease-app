@@ -83,4 +83,5 @@ docs/
 - Data layer `api/app/data/` (DuckDB or Postgres, `:name` params, ANSI SQL), SQL guard `api/app/data/sqlguard.py`, tools `api/app/tools/`, model adapter `api/app/llm/` (`MODEL_PROVIDER=ANTHROPIC|GEMINI`).
 - Lean text index (outside git, private text): build `api/.venv/Scripts/python.exe api/scripts/build_lean_index.py`; recall `api/scripts/eval_lean_index.py`; memory `api/scripts/measure_memory.py`.
 - Ask gate questions: `eval/gate_30.csv` (made by `eval/make_gate_30.py`, seed 20261125). Never put a held_out question in a prompt or an example.
+- Gate answers: `api/.venv/Scripts/python.exe eval/fill_gate_30.py` fills expected_value, expected_sql and checked_against (two SQL paths). checked_by and checked_on are for the teammate who checks by hand.
 - Model-free tests: `api/.venv/Scripts/python.exe -m pytest api/tests/test_sqlguard.py api/tests/test_stats_tools.py api/tests/test_llm_adapter.py api/tests/test_gate_30.py api/tests/test_lean_index.py`
