@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT / "api"))
 from app.agents import answer_check  # noqa: E402
 from app.agents import router as router_mod  # noqa: E402
 from app.agents import stats_agent  # noqa: E402
-from app.llm import get_provider, provider_name  # noqa: E402
+from app.llm import provider_name  # noqa: E402
 from app.llm.base import ModelError  # noqa: E402
 from app.tools.base import ToolContext  # noqa: E402
 
@@ -47,6 +47,21 @@ def in_answer(num: tuple[float, int], text: str) -> bool:
     value, dec = num
     return any(answer_check.number_supported(g, min(dec, 2), [value]) or
                answer_check.number_supported(value, dec, [g]) for g in got)
+
+
+def template_answer(question: str):
+    """The Ask flow tries a template first (no model). Returns an AgentAnswer-like result, or None."""
+    from app.ask import templates_v2
+
+    t = templates_v2.answer(question)
+    if t is None:
+        return None
+    status = {"ok": "answered", "no_rows": "no_rows"}.get(t.status, "refused")
+    return stats_agent.AgentAnswer(status=status, text=t.sentence if status == "answered" else "",
+                                   reason=None if status == "answered" else t.sentence,
+                                   coverage_note=t.coverage_note, sql=t.sql, columns=t.columns, rows=t.rows,
+                                   balls_sql=t.balls_sql, sample_balls=t.sample_balls,
+                                   sample_matches=t.sample_matches, loop_status="template", models=["template"])
 
 
 def score(row: dict, a) -> dict:
@@ -75,6 +90,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--split", default="dev", choices=["dev", "held_out", "all"])
     ap.add_argument("--qids", default="")
+    ap.add_argument("--agent-only", action="store_true", help="skip templates (score the agent alone)")
+    ap.add_argument("--templates-only", action="store_true", help="no model: questions without a template are skipped")
     a = ap.parse_args()
     rows = list(csv.DictReader(open(GATE, encoding="utf-8")))
     if a.qids:
@@ -82,26 +99,33 @@ def main() -> int:
         rows = [r for r in rows if r["qid"] in want]
     elif a.split != "all":
         rows = [r for r in rows if r["split"] == a.split]
-    provider = get_provider()
+    from app.llm import LazyProvider
+
+    provider = LazyProvider()  # no model call until a question needs the router model or the agent
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     OUT.mkdir(exist_ok=True)
     jl = OUT / f"gate_{a.split if not a.qids else 'qids'}_{stamp}.jsonl"
     results, cost, stopped = [], 0.0, None
     with open(jl, "w", encoding="utf-8") as f:
         for row in rows:
-            route = router_mod.route(row["question"], provider)
+            tmpl = None if a.agent_only else template_answer(row["question"])
+            if tmpl is None and a.templates_only:
+                print(f"{row['qid']} {row['split']:8s} SKIP  needs the model", flush=True)
+                continue
+            route = router_mod.Route("stats", 1.0, "template") if tmpl else router_mod.route(row["question"], provider)
             if route.mode != "stats":
                 rec = {"qid": row["qid"], "split": row["split"], "route": route.intent, "pass": False,
                        "why": f"routed to {route.intent}", "counting_rule_error": False}
             else:
                 try:
-                    ans = stats_agent.answer(row["question"], provider, ctx=ToolContext())
+                    ans = tmpl or stats_agent.answer(row["question"], provider, ctx=ToolContext())
                 except ModelError as error:
                     stopped = f"{row['qid']}: {error}"
                     print(f"STOP at {stopped}", flush=True)
                     break
                 cost += ans.cost_usd + route.cost_usd
-                rec = {"qid": row["qid"], "split": row["split"], "question": row["question"], "route": route.intent,
+                rec = {"qid": row["qid"], "split": row["split"], "question": row["question"],
+                       "route": "template" if tmpl else route.intent,
                        "status": ans.status, "answer": ans.text, "coverage_note": ans.coverage_note,
                        "reason": ans.reason, "sample_balls": ans.sample_balls, "sql": ans.sql,
                        "balls_sql": ans.balls_sql, "problems": ans.problems, "expected": row["expected_value"],
@@ -117,7 +141,9 @@ def main() -> int:
     held = [r for r in results if r["split"] == "held_out"]
     rule_errors = sum(r["counting_rule_error"] for r in results)
     ms = sorted(r.get("ms", 0) for r in results)
-    lines = [f"# Ask gate run {stamp} ({provider_name()}, split {a.split})", "",
+    lines = [f"# Ask gate run {stamp} ({"no model" if a.templates_only else provider_name()}, split {a.split}"
+             f"{', agent only' if a.agent_only else ', templates first'})", "",
+             f"- Answered by templates: {sum(r.get('route') == 'template' for r in results)} of {n}",
              f"- Auto-score: {passed} of {n}" + (f"; held out {sum(r['pass'] for r in held)} of {len(held)}" if held else ""),
              f"- Counting-rule errors in final SQL: {rule_errors}",
              f"- Stopped early: {stopped} ({len(rows) - n} questions not run)" if stopped else "- Ran all questions",

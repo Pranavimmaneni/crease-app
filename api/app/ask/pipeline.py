@@ -76,6 +76,11 @@ def visitor_hash(visitor_id: str) -> str:
     return hashlib.sha256(f"{salt}:{visitor_id}".encode("utf-8")).hexdigest()
 
 
+def engine() -> str:
+    """ASK_ENGINE: 'agent' (default; Ask v1) or 'phase1' (October templates and Gemini text-to-SQL)."""
+    return (settings().get("ASK_ENGINE") or "agent").strip().lower()
+
+
 def daily_limit() -> int:
     return int(settings().get("DAILY_NEW_QUESTIONS") or 10)
 
@@ -286,9 +291,31 @@ def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str
                                    len(run.rows), result.ms)
             return result
 
-    # 1b. Template
-    parsed = match_names(conn, question)
-    template = templates.match(parsed, _roles(conn, parsed))
+    # 1b. Template. Ask v1 (default): templates on the Phase 3 warehouse; Phase 1: the October templates.
+    if not hasattr(model, "generate") and engine() != "phase1":
+        from app.ask import templates_v2
+
+        t = templates_v2.answer(question)
+        if t is not None:
+            result.route, result.title, result.status = "template", t.title, t.status
+            result.sql, result.columns, result.rows, result.row_count = t.sql, t.columns, t.rows, len(t.rows)
+            result.big_value, result.big_label = t.big_value, t.big_label
+            result.coverage_note, result.sample_balls, result.sample_matches = (t.coverage_note, t.sample_balls,
+                                                                                t.sample_matches)
+            result.balls_sql, result.checked = t.balls_sql, True
+            if t.status == "ok":
+                result.sentence = t.sentence
+            else:
+                result.message = t.sentence
+            result.ms = elapsed()
+            log_status = {"ok": "ok", "no_rows": "no_rows"}.get(t.status, "refused")
+            result.query_id = _log(conn, qt_id, visitor, user_id, "template", log_status, t.sql, None,
+                                   len(t.rows), result.ms)
+            return result
+        parsed = None
+    else:
+        parsed = match_names(conn, question)
+    template = templates.match(parsed, _roles(conn, parsed)) if parsed is not None else None
     if template:
         run = runner.run(template.sql, template.params)
         result.route, result.title, result.sql = "template", template.title, runner.show_sql(template.sql, template.params)
