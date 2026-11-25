@@ -1,19 +1,30 @@
 """Gemini provider (fallback; PRD v2: "If no Anthropic key exists by 27 Nov, Ask runs on Gemini with the
 same tools"). Uses google-genai with automatic function calling OFF, so every tool call passes our guards.
 
-Model per role: GEMINI_MODEL_<ROLE>, else GEMINI_MODEL, else gemini-3.5-flash-lite.
+Model per role: GEMINI_MODEL_<ROLE>, else ROLE_MODELS[role], else GEMINI_MODEL, else gemini-3.5-flash-lite.
+The agents that write SQL or plans use a Pro model (Flash-Lite answered Phase 1 questions badly); the router
+stays on the cheap model. Thinking level per role: GEMINI_THINKING_<ROLE>, else ROLE_THINKING[role].
 The model's content goes back unchanged (it carries thought signatures).
 The key comes from GEMINI_API_KEY. It is never logged.
 """
 from __future__ import annotations
 
 import json
+import time
 import uuid
 
 from app.config import settings
 from app.llm.base import ModelError, ModelReply, RoleConfig, ToolCallRequest, ToolResult, Usage
 
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
+# The project key is on the free tier: Pro models have no free quota (429), so the default strong model is
+# Flash. With billing on, set GEMINI_MODEL_STATS (and _RAG, _GAMEPLAN) = gemini-3.1-pro-preview.
+STRONG_MODEL = "gemini-3.5-flash"
+PRO_MODEL = "gemini-3.1-pro-preview"
+ROLE_MODELS = {"stats": STRONG_MODEL, "rag": STRONG_MODEL, "gameplan": STRONG_MODEL, "gameplan_fallback": STRONG_MODEL}
+RETRY_5XX = (2, 5, 10)  # seconds; "high demand" 503s are short
+RETRY_429 = (15,)  # per-minute limit; a daily quota still fails after this
+ROLE_THINKING = {"router": "low", "stats": "high", "rag": "low", "gameplan": "high", "gameplan_fallback": "high"}
 MAX_TOKENS = {"router": 1024, "stats": 8192, "rag": 8192, "gameplan": 16000, "gameplan_fallback": 16000}
 # Gemini function declarations take a JSON Schema; drop keys it may reject.
 _DROP = ("additionalProperties", "strict")
@@ -27,17 +38,17 @@ def gemini_schema(schema):
     return schema
 
 
-def _thinking(types, model: str):
+def _thinking(types, model: str, level: str | None = "low"):
     if model.startswith("gemini-2.5"):
         return types.ThinkingConfig(thinking_budget=0)
-    return types.ThinkingConfig(thinking_level="low")
+    return types.ThinkingConfig(thinking_level=level or "low")
 
 
 def build_config(types, cfg: RoleConfig, *, system: list[str], tools: list[dict], output_schema: dict | None = None):
     kwargs = dict(
         system_instruction="\n\n".join(s for s in system if s) or None,
         max_output_tokens=cfg.max_tokens,
-        thinking_config=_thinking(types, cfg.model),
+        thinking_config=_thinking(types, cfg.model, cfg.effort),
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
     )
     if tools:
@@ -85,14 +96,24 @@ def parse_reply(response, model: str) -> tuple[ModelReply, object]:
     return reply, content
 
 
-def _call(client, model: str, contents, config):
-    try:
-        return client.models.generate_content(model=model, contents=contents, config=config)
-    except Exception as e:  # google-genai raises its own errors.APIError family; map by status code
-        code = getattr(e, "code", None)
-        kind = "rate_limit" if code == 429 else "auth" if code in (401, 403) else "server" if (code or 0) >= 500 else "error"
-        raise ModelError(f"Gemini call failed: {type(e).__name__} {code or ''}".strip(),
-                         retryable=kind in ("rate_limit", "server"), kind=kind) from e
+def _call(client, model: str, contents, config, *, sleep=time.sleep):
+    tries_5xx, tries_429 = list(RETRY_5XX), list(RETRY_429)
+    while True:
+        try:
+            return client.models.generate_content(model=model, contents=contents, config=config)
+        except Exception as e:  # google-genai raises its own errors.APIError family; map by status code
+            code = getattr(e, "code", None)
+            kind = ("rate_limit" if code == 429 else "auth" if code in (401, 403)
+                    else "server" if (code or 0) >= 500 else "error")
+            daily = code == 429 and "per_day" in str(e).lower()
+            if kind == "server" and tries_5xx:
+                sleep(tries_5xx.pop(0))
+                continue
+            if kind == "rate_limit" and tries_429 and not daily:
+                sleep(tries_429.pop(0))
+                continue
+            raise ModelError(f"Gemini call failed: {type(e).__name__} {code or ''}".strip(),
+                             retryable=kind in ("rate_limit", "server"), kind=kind) from e
 
 
 class GeminiChat:
@@ -138,8 +159,10 @@ class GeminiProvider:
 
     def role(self, role: str) -> RoleConfig:
         s = settings()
-        model = s.get(f"GEMINI_MODEL_{role.upper()}") or s.get("GEMINI_MODEL") or DEFAULT_MODEL
-        return RoleConfig(model, None, MAX_TOKENS[role])
+        key = role.upper()
+        model = s.get(f"GEMINI_MODEL_{key}") or ROLE_MODELS.get(role) or s.get("GEMINI_MODEL") or DEFAULT_MODEL
+        thinking = s.get(f"GEMINI_THINKING_{key}") or ROLE_THINKING.get(role, "low")
+        return RoleConfig(model, thinking, MAX_TOKENS[role])
 
     def chat(self, role: str, *, system: list[str], tools: list[dict], user: str) -> GeminiChat:
         return GeminiChat(self._client, self.role(role), system, tools, user)

@@ -177,3 +177,36 @@ def test_provider_switch(monkeypatch):
     with pytest.raises(llm.ModelError):
         llm.get_provider()
     llm.get_provider.cache_clear()
+
+
+def test_gemini_retries_busy_errors_but_not_a_daily_quota():
+    import pytest as _pytest
+
+    from app.llm import gemini_provider as gp
+    from app.llm.base import ModelError as _ME
+
+    class Err(Exception):
+        def __init__(self, code, text=""):
+            super().__init__(text)
+            self.code = code
+
+    class Client:
+        def __init__(self, errors):
+            self.errors, self.calls = list(errors), 0
+            self.models = self
+
+        def generate_content(self, **kw):
+            self.calls += 1
+            if self.errors:
+                raise self.errors.pop(0)
+            return "ok"
+
+    waits = []
+    c = Client([Err(503), Err(503), Err(429, "per minute")])
+    assert gp._call(c, "m", "x", None, sleep=waits.append) == "ok" and waits == [2, 5, 15]
+    c = Client([Err(429, "Quota exceeded for metric ... requests_per_day")])
+    with _pytest.raises(_ME) as e:
+        gp._call(c, "m", "x", None, sleep=waits.append)
+    assert e.value.kind == "rate_limit" and c.calls == 1
+    assert gp.GeminiProvider(client=object()).role("stats").model == gp.STRONG_MODEL
+    assert gp.GeminiProvider(client=object()).role("stats").effort == "high"
