@@ -49,6 +49,37 @@ _OFF_TOPIC = re.compile(r"\b(women'?s|odi|test match(es)?|one[- ]day|first[- ]cl
                         r"password|email address|phone number|home address)\b", re.I)
 
 
+_REPORT = re.compile(r"\b(report of|preview of|match (report|preview)|what is said about|what does the (report|"
+                     r"preview) say)\b", re.I)
+_DEFINE = re.compile(r"(^|\b)(define|definition of|explain|meaning of|what does .{1,40} (mean|stand for)|what counts as|"
+                     r"what (is|are) (a|an) |what is the .{1,40}\b(and|rule|its)\b|"
+                     r"how (is|are) .{1,50} (decided|played|calculated|worked out|awarded)|when (is|are) (a|an) |"
+                     r"when (did|was|were) .{1,60} (introduced|start|started|change|changed|apply|applied|begin|begun))",
+                     re.I)
+_NAMES_A_RULE = re.compile(r"\b(rules?|regulations?|penalt(y|ies)|restrictions?|playing conditions?|match fee|"
+                           r"purse|salary cap)\b", re.I)
+_YEAR = re.compile(r"\b(19|20)\d\d\b")
+
+
+def _has_entities(q: str) -> bool:
+    """A player, team or venue name (exact alias in the warehouse). Definitions have none."""
+    try:
+        from app.ask.templates_v2 import parse
+
+        p = parse(q)
+        return bool(p.players or p.teams or p.venues or p.unclear_name)
+    except Exception:  # no warehouse: stay on the safe side (stats words decide)
+        return True
+
+
+def is_text_question(q: str) -> bool:
+    if _REPORT.search(q):
+        return True
+    if (_DEFINE.search(q) or re.search(r"\bwhat (is|are) the\b", q, re.I)) and _NAMES_A_RULE.search(q):
+        return True
+    return bool(_DEFINE.search(q)) and not _YEAR.search(q) and not _has_entities(q)
+
+
 def route_by_rules(question: str) -> Route | None:
     q = question.strip()
     if _OFF_TOPIC.search(q):
@@ -57,6 +88,8 @@ def route_by_rules(question: str) -> Route | None:
         return Route("rules", 0.95, "rules")
     if _GAMEPLAN.search(q):
         return Route("gameplan", 0.9, "rules")
+    if is_text_question(q):  # definitions, rules, reports (also auction rules: the text index has them)
+        return Route("text", 0.9, "rules")
     if _AUCTION.search(q):
         return Route("auction", 0.9, "rules")
     if _TEXT.search(q):

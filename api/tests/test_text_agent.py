@@ -82,3 +82,18 @@ def test_text_agent_fixes_a_bad_quote_then_gives_up():
               bad, bad, bad]
     a = text_agent.answer("How was de Kock out?", FakeProvider(script), ctx=ToolContext(allowed=frozenset()))
     assert a.status == "unchecked" and a.text == ""
+
+
+def test_router_rules_send_the_60_text_questions_to_text_mode():
+    import json
+    from pathlib import Path
+
+    from app.agents.router import route_by_rules
+
+    root = Path(__file__).resolve().parents[2]
+    rows = [json.loads(x) for x in open(root / "eval" / "text_60.jsonl", encoding="utf-8")]
+    wrong = [(r["qid"], r["question"]) for r in rows if (route_by_rules(r["question"]) or
+                                                          type("R", (), {"mode": "model"})).mode != "text"]
+    assert wrong == []
+    assert route_by_rules("What is the purse left for CSK?").mode == "auction"
+    assert route_by_rules("What is the highest total in IPL?").mode == "stats"
