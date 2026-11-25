@@ -81,3 +81,107 @@ def test_shrinkage_low_sample_and_ranking():
     gaps = [c["gap"] for c in b["weakest_vs_kind_phase"]]
     assert gaps == sorted(gaps)
     assert x["ms"] < 3000  # PRD: inputs under 3 s
+
+
+# ---------------------------------------------------------------- agent and plan check (fake model)
+
+from app.gameplan import agent as ga  # noqa: E402
+from app.tools.base import ToolContext  # noqa: E402
+from tests.test_stats_agent import FakeProvider  # noqa: E402
+
+
+def _inputs():
+    m = backtest_matches(1)[0]
+    return m, gi.get_gameplan_inputs(m[3], m[4], m[1], wh=warehouse())
+
+
+def good_plan(x):
+    b = next(b for b in x["batters"] if b.get("weakest_vs_kind_phase"))
+    c = b["weakest_vs_kind_phase"][0]
+    v = x["venue"]
+    bowler = x["bowlers"][0]
+    return {
+        "summary": f"Attack {b['name']} with {c['kind']}.",
+        "batters": [{"player_id": b["player_id"], "name": b["name"], "plan": "Use this matchup early.",
+                     "weaknesses": [{"finding": f"Strike rate {c['sr_shrunk']} (shrunk) against {c['kind']} vs league "
+                                                f"{c['league_sr']}, {c['balls']} balls.", "kind": c["kind"],
+                                     "phase": c["phase"], "balls": c["balls"], "sr_shrunk": c["sr_shrunk"],
+                                     "league_sr": c["league_sr"], "low_sample": c["low_sample"]}]}],
+        "bowler_threats": [{"player_id": bowler["player_id"], "name": bowler["name"],
+                            "finding": f"Economy {bowler['economy']} in {bowler['balls']} balls."}],
+        "bowling_plan": [{"phase": 1, "plan": "New-ball pace."}],
+        "toss": {"call": "bowl", "reason": f"Chasing sides won {v['toss_chase']['chase_wins']} of "
+                                           f"{v['toss_chase']['results']} here."},
+        "conditions": f"Average first innings {v['first_innings']['avg_first_innings']}.",
+        "caveats": ["Likely XI from recent matches; no availability data."],
+    }
+
+
+def test_good_plan_passes_and_bad_plans_are_sent_back():
+    m, x = _inputs()
+    ctx = ToolContext(allowed=frozenset())
+    ctx.calls.append(ga.ToolCall("get_gameplan_inputs", {}, x, False, 1))
+    plan = good_plan(x)
+    assert ga.check_plan(plan, x, ctx) == []
+    import copy
+    bad = copy.deepcopy(plan)
+    bad["batters"][0]["weaknesses"][0]["balls"] += 7
+    assert any("balls" in p for p in ga.check_plan(bad, x, ctx))
+    bad = copy.deepcopy(plan)
+    bad["batters"][0]["weaknesses"][0]["low_sample"] = not plan["batters"][0]["weaknesses"][0]["low_sample"]
+    assert any("low_sample" in p for p in ga.check_plan(bad, x, ctx))
+    bad = copy.deepcopy(plan)
+    bad["batters"][0]["player_id"] = 999999
+    assert any("likely XI" in p for p in ga.check_plan(bad, x, ctx))
+    bad = copy.deepcopy(plan)
+    bad["summary"] = "He bowls at 145 kph and averages 37.77 runs."
+    probs = ga.check_plan(bad, x, ctx)
+    assert any("speeds" in p for p in probs) and any("numbers" in p for p in probs)
+    bad = copy.deepcopy(plan)
+    bad["conditions"] = "Measured dew at the ground will help the chase."
+    assert any("reanalysis" in p for p in ga.check_plan(bad, x, ctx))
+
+
+def test_make_plan_with_fake_model_and_future_text_is_dropped():
+    m, x = _inputs()
+    plan = good_plan(x)
+
+    def search(res):
+        return [("search_evidence", {"query": "match report preview", "doc_types": ["story"], "k": 5})]
+
+    def submit(res):
+        hits = res["search_evidence"][-1]["hits"]
+        assert all(str(h["meta"].get("date") or "")[:10] < m[1] for h in hits)
+        return [("submit_plan", plan)]
+    r = ga.make_plan(m[3], m[4], m[1], FakeProvider([search, submit]), inputs=x)
+    assert r.status == "ok" and r.plan["batters"][0]["weaknesses"], r.problems
+
+
+def test_gameplan_endpoint_needs_sign_in():
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    r = TestClient(app).post("/api/gameplan", json={"opponent": "CSK", "venue": "Wankhede", "date": "2026-05-01"},
+                             headers={"X-Requested-With": "crease"})
+    assert r.status_code == 401
+
+
+def test_gameplan_endpoint_streams_inputs_then_a_checked_plan(tx_client, monkeypatch):
+    import json as _json
+
+    from app.routers import gameplan as route
+    from tests.conftest import make_user
+
+    x = gi.get_gameplan_inputs(22, 70, "2026-05-01", wh=warehouse())  # CSK at Wankhede
+    plan = good_plan(x)
+    monkeypatch.setattr(route, "LazyProvider", lambda: FakeProvider([[("submit_plan", plan)]]))
+    make_user(tx_client.conn, "planner@crease.test")
+    h = {"X-Requested-With": "crease"}
+    assert tx_client.post("/api/auth/signin", json={"email": "planner@crease.test", "password": "test-password-1"},
+                          headers=h).status_code == 200
+    r = tx_client.post("/api/gameplan", json={"opponent": "CSK", "venue": "Wankhede", "date": "2026-05-01"}, headers=h)
+    events = [_json.loads(line) for line in r.text.splitlines() if line.strip()]
+    assert [e["stage"] for e in events] == ["inputs", "plan"], events
+    assert events[0]["opponent"] == "Chennai Super Kings" and len(events[0]["likely_xi"]) == 11
+    assert events[1]["plan"]["batters"][0]["weaknesses"]

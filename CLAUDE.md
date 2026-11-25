@@ -88,4 +88,6 @@ docs/
 - Ask templates on the warehouse: `api/app/ask/templates_v2.py` (no model; used first when ASK_ENGINE=agent). `eval/run_gate.py --templates-only` scores them with no model call.
 - Benchmark: `eval/bench_300.csv` (made by `eval/make_bench_300.py`), run `eval/run_bench.py` (model; resumable).
 - Gate run (calls the model, costs money; ask first): `api/.venv/Scripts/python.exe eval/run_gate.py --split dev`. Results in `eval/results/`.
-- Model-free tests: `api/.venv/Scripts/python.exe -m pytest api/tests/test_sqlguard.py api/tests/test_stats_tools.py api/tests/test_llm_adapter.py api/tests/test_gate_30.py api/tests/test_lean_index.py api/tests/test_stats_agent.py`
+- Text search (Mode 2): tools `api/app/tools/text_tools.py`, agent `api/app/agents/text_agent.py`, quote and citation check `api/app/agents/text_check.py`. Eval: `eval/text_60.jsonl`, run `eval/run_text.py [--judge]` (model).
+- Game plan: inputs `api/app/gameplan/inputs.py` (all before the match date; leakage test in `api/tests/test_gameplan.py`), agent and plan check `api/app/gameplan/agent.py`, route `POST /api/gameplan` (NDJSON stream).
+- Model-free tests: `api/.venv/Scripts/python.exe -m pytest api/tests/test_sqlguard.py api/tests/test_stats_tools.py api/tests/test_llm_adapter.py api/tests/test_gate_30.py api/tests/test_lean_index.py api/tests/test_stats_agent.py api/tests/test_templates_v2.py api/tests/test_text_agent.py api/tests/test_gameplan.py`
