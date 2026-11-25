@@ -274,6 +274,23 @@ def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str
         """,
         {"h": body_hash(question), "qt": qt_id},
     ).fetchone()
+    if cached and (cached["result_shape"] or {}).get("kind") == "agent":  # Ask v1 saved answer
+        from app.ask import agent_step
+
+        served = agent_step.serve_saved(cached)
+        if served is not None:
+            result.route, result.status, result.checked = "saved", "ok", True
+            result.sentence, result.sql = served["sentence"], served["sql"]
+            result.columns, result.rows, result.row_count = served["columns"], served["rows"], len(served["rows"])
+            result.coverage_note, result.balls_sql = served["coverage_note"], served["balls_sql"]
+            result.sample_balls, result.sample_matches = served["sample_balls"], served["sample_matches"]
+            with conn.transaction():
+                conn.execute("UPDATE ask_cache SET hits = hits + 1 WHERE body_hash = %(h)s", {"h": cached["body_hash"]})
+            result.ms = elapsed()
+            result.query_id = _log(conn, qt_id, visitor, user_id, "saved", "ok", served["sql"], None,
+                                   len(served["rows"]), result.ms)
+            return result
+        cached = None  # rows changed (or SQL no longer valid): answer it again
     if cached:
         checked = sqlcheck.check(cached["sql_text"])
         run = runner.run(checked.sql) if checked.ok else None

@@ -324,3 +324,29 @@ def test_bench_sample_and_scorer():
     assert not rb.score({"master_value": "27"}, "refused", "27")[0]
     assert rb.score({"master_value": "Chennai Super Kings"}, "answered", "Chennai Super Kings won the IPL 2010.")[0]
     assert not rb.score({"master_value": "Chennai Super Kings"}, "answered", "Mumbai Indians won.")[0]
+
+
+@needs_warehouse
+def test_saved_agent_answer_is_served_only_while_rows_match(monkeypatch):
+    from app.ask import agent_step
+    from app.data import warehouse as wmod
+
+    monkeypatch.setattr(wmod, "ask_warehouse", lambda: warehouse())
+    a = stats_agent.AgentAnswer("answered", "Kohli scored 973 runs in IPL 2016.", sql=KOHLI_SQL,
+                                columns=["runs", "balls", "matches"], rows=[[973, 640, 16]], sample_balls=640)
+    saved = []
+
+    class RecConn(FakeConn):
+        def execute(self, sql, params=None):
+            saved.append(params)
+            return super().execute(sql, params)
+
+    agent_step.save_answer(RecConn(), "h1", a)
+    shape = saved[0]["shape"].obj
+    cached = {"sql_text": saved[0]["sql"], "answer_template": saved[0]["text"], "result_shape": shape}
+    served = agent_step.serve_saved(cached)
+    assert served and served["sentence"] == a.text and served["rows"] == [[973, 640, 16]]
+    cached["result_shape"] = {**shape, "rows_hash": "changed"}
+    assert agent_step.serve_saved(cached) is None
+    agent_step.save_answer(RecConn(), "h2", stats_agent.AgentAnswer("refused", "", reason="x"))
+    assert len(saved) == 1  # only answered, checked answers are saved

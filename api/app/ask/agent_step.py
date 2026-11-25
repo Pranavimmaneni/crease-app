@@ -7,9 +7,11 @@ Numbers are shown only when the answer check passed; otherwise the user gets a s
 """
 from __future__ import annotations
 
+import hashlib
 import json
 
 from psycopg import Connection
+from psycopg.types.json import Jsonb
 
 from app.agents import router as router_mod
 from app.agents import stats_agent
@@ -51,6 +53,53 @@ def log_agent_run(conn: Connection, query_id: int, agent: str, model: str | None
         )
 
 
+def rows_hash(columns: list, rows: list) -> str:
+    return hashlib.sha256(json.dumps([columns, rows], default=str, separators=(",", ":")).encode()).hexdigest()
+
+
+def save_answer(conn: Connection, body_hash: str, a: stats_agent.AgentAnswer) -> None:
+    """Keep a checked agent answer. It is served again only while its SQL returns the same rows."""
+    if a.status != "answered" or not a.sql:
+        return
+    shape = {"kind": "agent", "rows_hash": rows_hash(a.columns, a.rows), "columns": a.columns,
+             "coverage_note": a.coverage_note, "balls_sql": a.balls_sql, "sample_balls": a.sample_balls,
+             "sample_matches": a.sample_matches}
+    with conn.transaction():
+        conn.execute(
+            """
+            INSERT INTO ask_cache (body_hash, sql_text, answer_template, result_shape, source)
+            VALUES (%(h)s, %(sql)s, %(text)s, %(shape)s, 'model')
+            ON CONFLICT (body_hash) DO UPDATE  -- replaces a model answer, never an admin's
+               SET sql_text = EXCLUDED.sql_text, answer_template = EXCLUDED.answer_template,
+                   result_shape = EXCLUDED.result_shape, created_at = now()
+               WHERE ask_cache.source = 'model'
+            """,
+            {"h": body_hash, "sql": a.sql, "text": a.text, "shape": Jsonb(shape)},
+        )
+
+
+def serve_saved(cached: dict) -> dict | None:
+    """Re-run a saved agent answer's SQL. Returns the answer when the rows are unchanged, else None."""
+    from app.data import sqlguard
+    from app.data.allowlist import ask_tables
+    from app.data.warehouse import QueryError, QueryTimeout, ask_warehouse
+
+    shape = cached.get("result_shape") or {}
+    wh = ask_warehouse()
+    verdict = sqlguard.check(cached["sql_text"], allowed=ask_tables(), dialect=wh.backend)
+    if not verdict.ok:
+        return None
+    try:
+        res = wh.query(verdict.sql, max_rows=sqlguard.MODEL_ROWS)
+    except (QueryError, QueryTimeout):
+        return None
+    if rows_hash(res.columns, res.rows) != shape.get("rows_hash"):
+        return None  # the data changed: ask the agent again
+    return {"sentence": cached.get("answer_template") or "", "sql": verdict.sql, "columns": res.columns,
+            "rows": res.rows, "coverage_note": shape.get("coverage_note"), "balls_sql": shape.get("balls_sql"),
+            "sample_balls": shape.get("sample_balls"), "sample_matches": shape.get("sample_matches")}
+
+
 def run(conn: Connection, result, question: str, provider, query_id: int, elapsed, finish, *,
         route: router_mod.Route | None = None) -> None:
     """Fill `result` (pipeline.AskResult) in place and finish the query_log row with `finish`."""
@@ -88,6 +137,10 @@ def run(conn: Connection, result, question: str, provider, query_id: int, elapse
         result.balls_sql, result.sample_balls, result.sample_matches = a.balls_sql, a.sample_balls, a.sample_matches
         result.balls = a.balls[:50]
         result.checked = True
+        if a.status == "answered":
+            from app.ask.pipeline import body_hash
+
+            save_answer(conn, body_hash(question), a)
     elif a.status in ("refused", "clarify"):
         result.message = (a.reason or a.text or "Ask cannot answer this from the data.")[:400]
         result.coverage_note = a.coverage_note
