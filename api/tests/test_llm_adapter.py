@@ -204,9 +204,9 @@ def test_gemini_retries_busy_errors_but_not_a_daily_quota():
     waits = []
     c = Client([Err(503), Err(503), Err(429, "per minute")])
     assert gp._call(c, "m", "x", None, sleep=waits.append) == "ok" and waits == [2, 5, 15]
-    c = Client([Err(429, "Quota exceeded for metric ... requests_per_day")])
+    c = Client([Err(429, "Generate content requests per day limit exceeded on Free Tier")])
     with _pytest.raises(_ME) as e:
         gp._call(c, "m", "x", None, sleep=waits.append)
-    assert e.value.kind == "rate_limit" and c.calls == 1
+    assert e.value.kind == "daily_quota" and c.calls == 1
     assert gp.GeminiProvider(client=object()).role("stats").model == gp.STRONG_MODEL
     assert gp.GeminiProvider(client=object()).role("stats").effort == "high"

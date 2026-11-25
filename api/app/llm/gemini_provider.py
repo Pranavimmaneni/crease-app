@@ -105,15 +105,17 @@ def _call(client, model: str, contents, config, *, sleep=time.sleep):
             code = getattr(e, "code", None)
             kind = ("rate_limit" if code == 429 else "auth" if code in (401, 403)
                     else "server" if (code or 0) >= 500 else "error")
-            daily = code == 429 and "per_day" in str(e).lower()
+            text = str(e).lower()
+            daily = code == 429 and ("per day" in text or "perday" in text or "per_day" in text)
             if kind == "server" and tries_5xx:
                 sleep(tries_5xx.pop(0))
                 continue
             if kind == "rate_limit" and tries_429 and not daily:
                 sleep(tries_429.pop(0))
                 continue
-            raise ModelError(f"Gemini call failed: {type(e).__name__} {code or ''}".strip(),
-                             retryable=kind in ("rate_limit", "server"), kind=kind) from e
+            raise ModelError(f"Gemini call failed: {type(e).__name__} {code or ''}{' (daily quota)' if daily else ''}"
+                             .strip(), retryable=kind in ("rate_limit", "server") and not daily,
+                             kind="daily_quota" if daily else kind) from e
 
 
 class GeminiChat:

@@ -28,6 +28,7 @@ from app.agents import answer_check  # noqa: E402
 from app.agents import router as router_mod  # noqa: E402
 from app.agents import stats_agent  # noqa: E402
 from app.llm import get_provider, provider_name  # noqa: E402
+from app.llm.base import ModelError  # noqa: E402
 from app.tools.base import ToolContext  # noqa: E402
 
 GATE = ROOT / "eval" / "gate_30.csv"
@@ -85,7 +86,7 @@ def main() -> int:
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     OUT.mkdir(exist_ok=True)
     jl = OUT / f"gate_{a.split if not a.qids else 'qids'}_{stamp}.jsonl"
-    results, cost = [], 0.0
+    results, cost, stopped = [], 0.0, None
     with open(jl, "w", encoding="utf-8") as f:
         for row in rows:
             route = router_mod.route(row["question"], provider)
@@ -93,7 +94,12 @@ def main() -> int:
                 rec = {"qid": row["qid"], "split": row["split"], "route": route.intent, "pass": False,
                        "why": f"routed to {route.intent}", "counting_rule_error": False}
             else:
-                ans = stats_agent.answer(row["question"], provider, ctx=ToolContext())
+                try:
+                    ans = stats_agent.answer(row["question"], provider, ctx=ToolContext())
+                except ModelError as error:
+                    stopped = f"{row['qid']}: {error}"
+                    print(f"STOP at {stopped}", flush=True)
+                    break
                 cost += ans.cost_usd + route.cost_usd
                 rec = {"qid": row["qid"], "split": row["split"], "question": row["question"], "route": route.intent,
                        "status": ans.status, "answer": ans.text, "coverage_note": ans.coverage_note,
@@ -114,6 +120,7 @@ def main() -> int:
     lines = [f"# Ask gate run {stamp} ({provider_name()}, split {a.split})", "",
              f"- Auto-score: {passed} of {n}" + (f"; held out {sum(r['pass'] for r in held)} of {len(held)}" if held else ""),
              f"- Counting-rule errors in final SQL: {rule_errors}",
+             f"- Stopped early: {stopped} ({len(rows) - n} questions not run)" if stopped else "- Ran all questions",
              f"- Cost: ${cost:.3f}; p50 {ms[n // 2] / 1000:.1f} s, p90 {ms[int(n * 0.9)] / 1000:.1f} s" if n else "",
              "", "| qid | split | pass | why | status |", "|---|---|---|---|---|"]
     lines += [f"| {r['qid']} | {r['split']} | {'yes' if r['pass'] else 'no'} | {r['why']} | {r.get('status', '')} |"
