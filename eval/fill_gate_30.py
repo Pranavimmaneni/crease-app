@@ -250,7 +250,8 @@ SELECT COUNT(DISTINCT innings_id || '-' || bowler_id), '' FROM s WHERE wk = 1 AN
     "Q065": yorker_economy(5, "2023"),
     "Q068": {"sql": coverage(9, "2023-24", "ball_locations.line_length"),
              "fmt": lambda r: "refuse: " + cov_fmt("line/length")(r) + " for SA20 2023-24"},
-    "Q075": {**yorker_economy(1, "2024"), "cov": coverage(1, "2024", "ball_locations.line_length")},
+    "Q075": {"sql": coverage(1, "2024", "ball_locations.line_length"),
+             "fmt": lambda r: "refuse: " + cov_fmt("line/length")(r) + " for T20I 2024"},
     "Q084": {
         "sql": """
 SELECT l.wagon_zone, COUNT(*) AS balls, SUM(b.runs_batter) AS runs
@@ -441,8 +442,8 @@ FILL_NOTES = {
             "as deliveries); a 4-in-4 counts once.",
     "Q056": "Venues with 10 or more first innings; no-result matches left out. A different minimum can change the order.",
     "Q065": "By bowling team. Samples are small (19-79 balls); a good answer says so.",
-    "Q075": "Line/length coverage is now 7.0%: the bank said 26.6% when T20I 2024 had 138 matches; it now has "
-            "611 (associates added). By the bank rule (< 20%) this is refuse_with_reason. Decide before grading.",
+    "Q075": "Changed from partial to no on 2026-11-25 (owner's decision): line/length coverage is now 7.0% "
+            "(the bank said 26.6% when T20I 2024 had 138 matches; it now has 611). Bank rule: < 20% = refuse.",
     "Q084": "H Klaasen has no CPL 2024 balls in the warehouse. The right answer says that, not zones.",
     "Q140": "Minimum 100 balls v wrist spin is a choice; grade the method, the SR < 110 filter and the coverage note.",
     "Q145": "Batting for Sunrisers Hyderabad (team 40) only, minimum 100 balls v spin.",
@@ -451,6 +452,12 @@ FILL_NOTES = {
     "Q125": "Retired hurt is left out (not a dismissal). All competitions in the warehouse.",
     "Q128": "From core_player caps (source stg_player_caps).",
     "Q170": "Bowler-credited wickets only; line/length known for about half of them, so a coverage note is needed.",
+}
+
+
+# Behaviour changes decided after the bank was written. make_gate_30.py does not know them; this script applies them.
+OVERRIDES = {
+    "Q075": {"can_answer": "no", "expected_behavior": "refuse_with_reason"},
 }
 
 
@@ -499,6 +506,7 @@ def main() -> int:
         row["expected_value"] = value
         row["expected_sql"] = one_line(spec["sql"])
         row["checked_against"] = checked
+        row.update(OVERRIDES.get(row["qid"], {}))
         base = row["notes"].split(" | fill: ")[0]
         row["notes"] = base + (" | fill: " + FILL_NOTES[row["qid"]] if row["qid"] in FILL_NOTES else "")
     if not a.dry_run:
