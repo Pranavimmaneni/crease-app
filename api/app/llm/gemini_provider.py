@@ -1,0 +1,158 @@
+"""Gemini provider (fallback; PRD v2: "If no Anthropic key exists by 27 Nov, Ask runs on Gemini with the
+same tools"). Uses google-genai with automatic function calling OFF, so every tool call passes our guards.
+
+Model per role: GEMINI_MODEL_<ROLE>, else GEMINI_MODEL, else gemini-3.5-flash-lite.
+The model's content goes back unchanged (it carries thought signatures).
+The key comes from GEMINI_API_KEY. It is never logged.
+"""
+from __future__ import annotations
+
+import json
+import uuid
+
+from app.config import settings
+from app.llm.base import ModelError, ModelReply, RoleConfig, ToolCallRequest, ToolResult, Usage
+
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+MAX_TOKENS = {"router": 1024, "stats": 8192, "rag": 8192, "gameplan": 16000, "gameplan_fallback": 16000}
+# Gemini function declarations take a JSON Schema; drop keys it may reject.
+_DROP = ("additionalProperties", "strict")
+
+
+def gemini_schema(schema):
+    if isinstance(schema, dict):
+        return {k: gemini_schema(v) for k, v in schema.items() if k not in _DROP}
+    if isinstance(schema, list):
+        return [gemini_schema(x) for x in schema]
+    return schema
+
+
+def _thinking(types, model: str):
+    if model.startswith("gemini-2.5"):
+        return types.ThinkingConfig(thinking_budget=0)
+    return types.ThinkingConfig(thinking_level="low")
+
+
+def build_config(types, cfg: RoleConfig, *, system: list[str], tools: list[dict], output_schema: dict | None = None):
+    kwargs = dict(
+        system_instruction="\n\n".join(s for s in system if s) or None,
+        max_output_tokens=cfg.max_tokens,
+        thinking_config=_thinking(types, cfg.model),
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+    )
+    if tools:
+        kwargs["tools"] = [types.Tool(function_declarations=[
+            types.FunctionDeclaration(name=t["name"], description=t["description"],
+                                      parameters_json_schema=gemini_schema(t["input_schema"])) for t in tools])]
+    if output_schema is not None:
+        kwargs["response_mime_type"] = "application/json"
+        kwargs["response_json_schema"] = output_schema
+    return types.GenerateContentConfig(**kwargs)
+
+
+def _usage(meta) -> Usage:
+    if meta is None:
+        return Usage()
+    return Usage(getattr(meta, "prompt_token_count", 0) or 0,
+                 (getattr(meta, "candidates_token_count", 0) or 0) + (getattr(meta, "thoughts_token_count", 0) or 0),
+                 getattr(meta, "cached_content_token_count", 0) or 0, 0)
+
+
+def parse_reply(response, model: str) -> tuple[ModelReply, object]:
+    cand = (response.candidates or [None])[0]
+    content = getattr(cand, "content", None)
+    finish = str(getattr(getattr(cand, "finish_reason", None), "name", getattr(cand, "finish_reason", "")) or "")
+    calls = []
+    text_parts = []
+    for part in (getattr(content, "parts", None) or []):
+        fc = getattr(part, "function_call", None)
+        if fc is not None:
+            calls.append(ToolCallRequest(fc.id or f"call_{uuid.uuid4().hex[:12]}", fc.name, dict(fc.args or {})))
+        elif getattr(part, "text", None) and not getattr(part, "thought", False):
+            text_parts.append(part.text)
+    if calls:
+        stop = "tool_use"
+    elif finish in ("STOP", ""):
+        stop = "end"
+    elif finish == "MAX_TOKENS":
+        stop = "max_tokens"
+    elif finish in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION"):
+        stop = "refusal"
+    else:
+        stop = "other"
+    reply = ModelReply(stop, "".join(text_parts), calls, _usage(getattr(response, "usage_metadata", None)), model,
+                       finish.lower() if stop == "refusal" else None)
+    return reply, content
+
+
+def _call(client, model: str, contents, config):
+    try:
+        return client.models.generate_content(model=model, contents=contents, config=config)
+    except Exception as e:  # google-genai raises its own errors.APIError family; map by status code
+        code = getattr(e, "code", None)
+        kind = "rate_limit" if code == 429 else "auth" if code in (401, 403) else "server" if (code or 0) >= 500 else "error"
+        raise ModelError(f"Gemini call failed: {type(e).__name__} {code or ''}".strip(),
+                         retryable=kind in ("rate_limit", "server"), kind=kind) from e
+
+
+class GeminiChat:
+    def __init__(self, client, cfg: RoleConfig, system: list[str], tools: list[dict], user: str):
+        from google.genai import types
+
+        self._types, self._client, self.cfg = types, client, cfg
+        self._config = build_config(types, cfg, system=system, tools=tools)
+        self.contents: list = [types.Content(role="user", parts=[types.Part(text=user)])]
+        self._names: dict[str, str] = {}
+
+    def step(self) -> ModelReply:
+        response = _call(self._client, self.cfg.model, self.contents, self._config)
+        reply, content = parse_reply(response, self.cfg.model)
+        if content is not None:
+            self.contents.append(content)  # unchanged: keeps thought signatures
+        return reply
+
+    def add_tool_results(self, results: list[ToolResult]) -> None:
+        t = self._types
+        parts = []
+        for r in results:
+            payload = {"error": r.output.get("error")} if r.is_error else {"result": json.loads(r.text())}
+            part = t.Part.from_function_response(name=r.name, response=payload)
+            if part.function_response is not None and r.call_id and not r.call_id.startswith("call_"):
+                part.function_response.id = r.call_id
+            parts.append(part)
+        self.contents.append(t.Content(role="user", parts=parts))
+
+
+class GeminiProvider:
+    name = "GEMINI"
+
+    def __init__(self, client=None):
+        if client is None:
+            from google import genai
+
+            key = settings().get("GEMINI_API_KEY")
+            if not key:
+                raise ModelError("GEMINI_API_KEY is not set", kind="config")
+            client = genai.Client(api_key=key)
+        self._client = client
+
+    def role(self, role: str) -> RoleConfig:
+        s = settings()
+        model = s.get(f"GEMINI_MODEL_{role.upper()}") or s.get("GEMINI_MODEL") or DEFAULT_MODEL
+        return RoleConfig(model, None, MAX_TOKENS[role])
+
+    def chat(self, role: str, *, system: list[str], tools: list[dict], user: str) -> GeminiChat:
+        return GeminiChat(self._client, self.role(role), system, tools, user)
+
+    def structured(self, role: str, *, system: list[str], user: str, schema: dict) -> tuple[dict, ModelReply]:
+        from google.genai import types
+
+        cfg = self.role(role)
+        config = build_config(types, cfg, system=system, tools=[], output_schema=schema)
+        reply, _ = parse_reply(_call(self._client, cfg.model, user, config), cfg.model)
+        if reply.stop != "end":
+            raise ModelError(f"structured output stopped with '{reply.stop}'")
+        try:
+            return json.loads(reply.text), reply
+        except json.JSONDecodeError as e:
+            raise ModelError("structured output was not valid JSON") from e

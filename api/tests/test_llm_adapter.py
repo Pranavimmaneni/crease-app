@@ -1,0 +1,179 @@
+"""Model provider adapter: request shapes and the tool loop, with fake SDK clients (no key, no network)."""
+from types import SimpleNamespace as NS
+
+import pytest
+
+from app.llm import anthropic_provider as ap
+from app.llm import gemini_provider as gp
+from app.llm.base import RoleConfig, Usage, cost_usd
+from app.llm.loop import run_tool_loop
+from app.tools.stats_tools import STATS_TOOLS
+from tests.warehouse_fixture import needs_warehouse, warehouse
+
+SPECS = [t.spec() for t in STATS_TOOLS]
+
+
+# ---------------------------------------------------------------- Anthropic request shape
+
+def test_default_models_match_the_prd(monkeypatch):
+    p = ap.AnthropicProvider(client=object())
+    assert p.role("router").model == "claude-haiku-4-5-20251001"
+    assert p.role("stats").model == "claude-sonnet-5-5"
+    assert p.role("rag").model == "claude-sonnet-5-5"
+    assert p.role("gameplan").model == "claude-opus-5-5"
+    assert p.role("gameplan_fallback").model == "claude-sonnet-5-5"
+
+
+def test_sonnet_request_has_adaptive_thinking_effort_strict_tools_cache_and_fallback():
+    cfg = RoleConfig("claude-sonnet-5-5", "medium", 16000)
+    req, beta = ap.build_request(cfg, system=["rules", "schema card"], tools=SPECS,
+                                 messages=[{"role": "user", "content": "q"}])
+    assert beta and req["betas"] == ["server-side-fallback-2026-07-01"] and req["fallbacks"] == "default"
+    assert req["thinking"] == {"type": "adaptive"}
+    assert req["output_config"] == {"effort": "medium"}
+    assert "temperature" not in req and "tool_choice" not in req
+    assert req["system"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in req["system"][0]
+    for t in req["tools"]:
+        assert t["strict"] is True and t["input_schema"]["additionalProperties"] is False
+        text = str(t["input_schema"])
+        for key in ("maxLength", "maxItems", "minimum", "maximum"):
+            assert key not in text
+
+
+def test_haiku_45_router_has_no_effort_and_no_thinking():
+    cfg = RoleConfig("claude-haiku-4-5-20251001", None, 1024)
+    req, beta = ap.build_request(cfg, system=["router"], tools=[], messages=[],
+                                 output_schema={"type": "object", "properties": {}, "required": [],
+                                                "additionalProperties": False})
+    assert not beta and "thinking" not in req and "betas" not in req
+    assert req["output_config"] == {"format": {"type": "json_schema", "schema": {
+        "type": "object", "properties": {}, "required": [], "additionalProperties": False}}}
+
+
+def test_strict_schema_keeps_the_original_for_local_checks():
+    spec = next(s for s in SPECS if s["name"] == "run_sql")
+    stripped = ap.strict_schema(spec["input_schema"])
+    assert "maxLength" in spec["input_schema"]["properties"]["sql"]  # local validator still has it
+    assert "maxLength" not in stripped["properties"]["sql"]
+
+
+def test_cost_estimate():
+    u = Usage(input_tokens=10_000, output_tokens=1_000, cache_read_tokens=15_000)
+    assert cost_usd("claude-sonnet-5-5", u) == pytest.approx(0.02 + 0.01 + 0.0015)
+    assert cost_usd("claude-haiku-4-5-20251001", Usage(2000, 150)) == pytest.approx(0.00275)
+
+
+# ---------------------------------------------------------------- Anthropic loop with a fake client
+
+def _resp(stop, content, model="claude-sonnet-5-5"):
+    return NS(stop_reason=stop, content=content, model=model, stop_details=None,
+              usage=NS(input_tokens=100, output_tokens=20, cache_read_input_tokens=50, cache_creation_input_tokens=0))
+
+
+class FakeAnthropic:
+    def __init__(self, replies):
+        self.replies, self.requests = list(replies), []
+        self.messages = NS(create=self._create)
+        self.beta = NS(messages=NS(create=self._create))
+
+    def _create(self, **req):
+        self.requests.append(req)
+        return self.replies.pop(0)
+
+
+@needs_warehouse
+def test_anthropic_tool_loop_runs_tools_and_sends_results_back():
+    from app.tools.base import ToolContext
+
+    thinking = NS(type="thinking", thinking="", signature="sig")
+    fake = FakeAnthropic([
+        _resp("tool_use", [thinking, NS(type="tool_use", id="t1", name="resolve_entities",
+                                        input={"mentions": ["Virat Kohli"]}),
+                           NS(type="tool_use", id="t2", name="run_sql",
+                              input={"sql": "DROP TABLE matches", "purpose": "attack"})]),
+        _resp("end_turn", [NS(type="text", text="Done.")]),
+    ])
+    provider = ap.AnthropicProvider(client=fake)
+    chat = provider.chat("stats", system=["rules"], tools=SPECS, user="How many runs?")
+    ctx = ToolContext(warehouse=warehouse(), pages=warehouse())
+    result = run_tool_loop(chat, STATS_TOOLS, ctx)
+    assert result.status == "ok" and result.text == "Done." and result.turns == 2
+    second = fake.requests[1]["messages"]
+    assert second[1]["content"][0] is thinking  # assistant content goes back unchanged
+    tool_results = second[2]["content"]
+    assert [r["tool_use_id"] for r in tool_results] == ["t1", "t2"]  # one user message for the turn
+    assert tool_results[0]["is_error"] is False and tool_results[1]["is_error"] is True
+    assert "refused" in tool_results[1]["content"]
+    assert [c.name for c in ctx.calls] == ["resolve_entities", "run_sql"]
+
+
+def test_refusal_is_reported():
+    fake = FakeAnthropic([NS(stop_reason="refusal", content=[], model="claude-sonnet-5-5",
+                             stop_details=NS(category="cyber"), usage=None)])
+    reply = ap.AnthropicProvider(client=fake).chat("stats", system=[], tools=[], user="x").step()
+    assert reply.stop == "refusal" and reply.refusal_category == "cyber"
+
+
+def test_structured_router_output():
+    fake = FakeAnthropic([_resp("end_turn", [NS(type="text", text='{"intent": "stats", "confidence": 0.9}')],
+                                model="claude-haiku-4-5-20251001")])
+    data, reply = ap.AnthropicProvider(client=fake).structured(
+        "router", system=["route"], user="q", schema={"type": "object", "properties": {}, "required": [],
+                                                    "additionalProperties": False})
+    assert data == {"intent": "stats", "confidence": 0.9}
+    assert "betas" not in fake.requests[0]  # Haiku 4.5: plain endpoint
+
+
+# ---------------------------------------------------------------- Gemini
+
+class FakeGemini:
+    def __init__(self, responses):
+        self.responses, self.calls = list(responses), []
+        self.models = NS(generate_content=self._gen)
+
+    def _gen(self, model, contents, config):
+        self.calls.append((model, list(contents) if isinstance(contents, list) else contents, config))
+        return self.responses.pop(0)
+
+
+def _gem(parts, finish="STOP"):
+    from google.genai import types
+
+    content = types.Content(role="model", parts=parts)
+    return NS(candidates=[NS(content=content, finish_reason=NS(name=finish))],
+              usage_metadata=NS(prompt_token_count=100, candidates_token_count=10, thoughts_token_count=5,
+                                cached_content_token_count=0))
+
+
+@needs_warehouse
+def test_gemini_tool_loop_same_tools():
+    from google.genai import types
+
+    from app.tools.base import ToolContext
+
+    fake = FakeGemini([
+        _gem([types.Part(function_call=types.FunctionCall(id="g1", name="lookup_glossary",
+                                                          args={"terms": ["economy"]}))]),
+        _gem([types.Part(text="Economy is runs per six legal balls.")]),
+    ])
+    chat = gp.GeminiProvider(client=fake).chat("stats", system=["rules"], tools=SPECS, user="What is economy?")
+    ctx = ToolContext(warehouse=warehouse(), pages=warehouse())
+    result = run_tool_loop(chat, STATS_TOOLS, ctx)
+    assert result.status == "ok" and "Economy" in result.text
+    config = fake.calls[0][2]
+    assert config.automatic_function_calling.disable is True
+    assert len(config.tools[0].function_declarations) == 6
+    last_user = fake.calls[1][1][-1]
+    assert last_user.parts[0].function_response.name == "lookup_glossary"
+
+
+def test_provider_switch(monkeypatch):
+    import app.llm as llm
+    from app.config import settings
+
+    monkeypatch.setitem(settings(), "MODEL_PROVIDER", "nonsense")
+    llm.get_provider.cache_clear()
+    with pytest.raises(llm.ModelError):
+        llm.get_provider()
+    llm.get_provider.cache_clear()
