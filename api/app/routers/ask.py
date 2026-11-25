@@ -17,7 +17,9 @@ from app import accounts
 from app.accounts import User, current_user, require_csrf_header
 from app.ask import pipeline
 from app.ask.model import Gemini, Model
+from app.config import settings
 from app.db import get_conn
+from app.llm import LazyProvider
 
 router = APIRouter(prefix="/api/ask")
 VISITOR_COOKIE = "crease_visitor"
@@ -38,8 +40,11 @@ def _gemini() -> Gemini:
     return Gemini()
 
 
-def get_model() -> Model:
-    return _gemini()
+def get_model() -> Model | LazyProvider:
+    """ASK_ENGINE = agent (default: Ask v1 stats agent on MODEL_PROVIDER) or phase1 (Gemini text-to-SQL)."""
+    if (settings().get("ASK_ENGINE") or "agent").strip().lower() == "phase1":
+        return _gemini()
+    return LazyProvider()
 
 
 class AskBody(BaseModel):

@@ -437,7 +437,8 @@ FILL_NOTES = {
     "Q034": "Includes matches up to the snapshot date (2026).",
     "Q036": "Balls faced when the batter passes 50 (wides not counted). Includes 2026.",
     "Q042": "The warehouse gives 9 (all IPL). The real total is 10: the T20I 122* v Afghanistan on 2022-09-08 "
-            "is not in matches (data gap; tell the data session). A good answer gives 9 from the data.",
+            "is not in matches (known limit, PRD 6: Cricsheet publishes no Afghanistan matches). A good answer gives "
+            "9 from the data; a note on the Afghanistan gap is a plus.",
     "Q047": "Three wickets on consecutive deliveries by the same bowler in one innings (wides and no-balls count "
             "as deliveries); a 4-in-4 counts once.",
     "Q056": "Venues with 10 or more first innings; no-result matches left out. A different minimum can change the order.",

@@ -1,0 +1,127 @@
+"""Run the Ask v1 stats agent on eval/gate_30.csv and score it (PRD v2 4.1 Ask gate).
+
+Calls the model (MODEL_PROVIDER, ANTHROPIC or GEMINI): this costs money. No app database is used.
+Auto-score (a first pass; teammates confirm by hand):
+- expected 'refuse_with_reason' -> pass when the agent refused.
+- expected value starting 'no ' (no data for the scope) -> pass on refused or no_rows.
+- otherwise -> pass when status is 'answered', the headline numbers of the expected value are in the answer
+  (first list item, before any '(' detail; rounding allowed), and for 'answer_with_coverage_note' a coverage note is present.
+- counting_rule_error: the answer check found a counting-rule problem in the final SQL.
+Held-out rule: look at held-out failures only to fix bugs in code or data, never to add held-out
+questions or answers to the prompt or the examples.
+
+Usage (repo root): api/.venv/Scripts/python.exe eval/run_gate.py [--split dev|held_out|all] [--qids Q007,Q012]
+Writes eval/results/gate_<split>_<UTC time>.jsonl and .md (answers and SQL; no secrets, no ESPN text).
+"""
+import argparse
+import csv
+import datetime
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "api"))
+
+from app.agents import answer_check  # noqa: E402
+from app.agents import router as router_mod  # noqa: E402
+from app.agents import stats_agent  # noqa: E402
+from app.llm import get_provider, provider_name  # noqa: E402
+from app.tools.base import ToolContext  # noqa: E402
+
+GATE = ROOT / "eval" / "gate_30.csv"
+OUT = ROOT / "eval" / "results"
+
+
+def key_numbers(expected_value: str) -> list[tuple[float, int]]:
+    """The headline numbers: first list item, before any '(' detail. A leading 'min N balls ...:' scope is skipped."""
+    text = expected_value.split(":", 1)[1] if expected_value.startswith("min ") else expected_value
+    first = re.split(r"[;:|]", text, maxsplit=1)[0].split("(", 1)[0]
+    return [(v, d) for v, d, _ in answer_check.numbers_in_text(first)]
+
+
+def in_answer(num: tuple[float, int], text: str) -> bool:
+    got = [v for v, _, _ in answer_check.numbers_in_text(text)]
+    value, dec = num
+    return any(answer_check.number_supported(g, min(dec, 2), [value]) or
+               answer_check.number_supported(value, dec, [g]) for g in got)
+
+
+def score(row: dict, a) -> dict:
+    exp_beh, exp_val = row["expected_behavior"], row["expected_value"]
+    text = " ".join(x for x in (a.text, a.coverage_note or "", a.reason or "") if x)
+    rule_error = any("super over" in p or "bowler_wickets" in p or "retired hurt" in p for p in a.problems)
+    if exp_beh == "refuse_with_reason":
+        ok = a.status == "refused"
+        why = "refused" if ok else f"expected a refusal, got {a.status}"
+    elif exp_val.lower().startswith("no "):
+        ok = a.status in ("refused", "no_rows")
+        why = "no data, said so" if ok else f"expected no rows/refusal, got {a.status}"
+    else:
+        missing = [n for n in key_numbers(exp_val) if not in_answer(n, text)]
+        note_ok = exp_beh != "answer_with_coverage_note" or bool(a.coverage_note)
+        ok = a.status == "answered" and not missing and note_ok
+        if ok and "grade the method" in row.get("notes", ""):
+            why = "ok (numbers depend on a threshold: check by hand)"
+            return {"pass": ok, "why": why, "counting_rule_error": rule_error}
+        why = ("ok" if ok else f"status {a.status}" if a.status != "answered" else
+               f"missing numbers {[m[0] for m in missing]}" if missing else "no coverage note")
+    return {"pass": ok, "why": why, "counting_rule_error": rule_error}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--split", default="dev", choices=["dev", "held_out", "all"])
+    ap.add_argument("--qids", default="")
+    a = ap.parse_args()
+    rows = list(csv.DictReader(open(GATE, encoding="utf-8")))
+    if a.qids:
+        want = set(a.qids.split(","))
+        rows = [r for r in rows if r["qid"] in want]
+    elif a.split != "all":
+        rows = [r for r in rows if r["split"] == a.split]
+    provider = get_provider()
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    OUT.mkdir(exist_ok=True)
+    jl = OUT / f"gate_{a.split if not a.qids else 'qids'}_{stamp}.jsonl"
+    results, cost = [], 0.0
+    with open(jl, "w", encoding="utf-8") as f:
+        for row in rows:
+            route = router_mod.route(row["question"], provider)
+            if route.mode != "stats":
+                rec = {"qid": row["qid"], "split": row["split"], "route": route.intent, "pass": False,
+                       "why": f"routed to {route.intent}", "counting_rule_error": False}
+            else:
+                ans = stats_agent.answer(row["question"], provider, ctx=ToolContext())
+                cost += ans.cost_usd + route.cost_usd
+                rec = {"qid": row["qid"], "split": row["split"], "question": row["question"], "route": route.intent,
+                       "status": ans.status, "answer": ans.text, "coverage_note": ans.coverage_note,
+                       "reason": ans.reason, "sample_balls": ans.sample_balls, "sql": ans.sql,
+                       "balls_sql": ans.balls_sql, "problems": ans.problems, "expected": row["expected_value"],
+                       "expected_behavior": row["expected_behavior"], "models": ans.models, "turns": ans.turns,
+                       "tool_calls": ans.tool_calls, "cost_usd": round(ans.cost_usd, 5), "ms": ans.ms,
+                       "input_tokens": ans.usage.input_tokens, "cache_read_tokens": ans.usage.cache_read_tokens,
+                       **score(row, ans)}
+            results.append(rec)
+            f.write(json.dumps(rec, default=str) + "\n")
+            print(f"{rec['qid']} {rec['split']:8s} {'PASS' if rec['pass'] else 'FAIL'}  {rec['why']}", flush=True)
+    n = len(results)
+    passed = sum(r["pass"] for r in results)
+    held = [r for r in results if r["split"] == "held_out"]
+    rule_errors = sum(r["counting_rule_error"] for r in results)
+    ms = sorted(r.get("ms", 0) for r in results)
+    lines = [f"# Ask gate run {stamp} ({provider_name()}, split {a.split})", "",
+             f"- Auto-score: {passed} of {n}" + (f"; held out {sum(r['pass'] for r in held)} of {len(held)}" if held else ""),
+             f"- Counting-rule errors in final SQL: {rule_errors}",
+             f"- Cost: ${cost:.3f}; p50 {ms[n // 2] / 1000:.1f} s, p90 {ms[int(n * 0.9)] / 1000:.1f} s" if n else "",
+             "", "| qid | split | pass | why | status |", "|---|---|---|---|---|"]
+    lines += [f"| {r['qid']} | {r['split']} | {'yes' if r['pass'] else 'no'} | {r['why']} | {r.get('status', '')} |"
+              for r in results]
+    (jl.with_suffix(".md")).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("\n".join(lines[:5]))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

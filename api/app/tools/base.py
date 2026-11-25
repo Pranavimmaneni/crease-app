@@ -53,6 +53,8 @@ class ToolContext:
     as_of: str | None = None  # game plan: no data on or after this date (not used by the stats agent yet)
     calls: list[ToolCall] = field(default_factory=list)
     queries: dict[int, dict] = field(default_factory=dict)
+    answer: dict | None = None  # set by submit_answer when the answer check passes (or gives up)
+    submits: int = 0
 
     def __post_init__(self):
         if self.allowed is None:

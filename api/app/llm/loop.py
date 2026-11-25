@@ -2,9 +2,12 @@
 
 Every tool call goes through app/tools/base.run_tool (input check, guard, log). At most `max_tool_calls`
 tool calls; after that the model gets one last turn with no more tool results allowed.
+Tools named in `free` (for example submit_answer) do not count against the limit.
+`done()` is checked after each turn of tool results; when it returns True the loop stops (status 'ok').
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from app.llm.base import Chat, ModelReply, ToolResult, Usage
@@ -24,7 +27,9 @@ class LoopResult:
     refusal_category: str | None = None
 
 
-def run_tool_loop(chat: Chat, tools: list[Tool], ctx: ToolContext, *, max_tool_calls: int = 8) -> LoopResult:
+def run_tool_loop(chat: Chat, tools: list[Tool], ctx: ToolContext, *, max_tool_calls: int = 8,
+                  free: frozenset[str] = frozenset(), done: Callable[[], bool] | None = None,
+                  max_turns: int = 16) -> LoopResult:
     by_name = {t.name: t for t in tools}
     out = LoopResult("other", "")
     calls = pauses = 0
@@ -49,6 +54,10 @@ def run_tool_loop(chat: Chat, tools: list[Tool], ctx: ToolContext, *, max_tool_c
             if tool is None:
                 results.append(ToolResult(call.id, call.name, {"error": f"unknown tool '{call.name}'"}, True))
                 continue
+            if tool.name in free:
+                output, is_error = run_tool(ctx, tool, call.input)
+                results.append(ToolResult(call.id, call.name, output, is_error))
+                continue
             if calls >= max_tool_calls:
                 results.append(ToolResult(call.id, call.name, {
                     "error": f"tool limit reached ({max_tool_calls} calls). Answer now from the results you have, "
@@ -57,6 +66,12 @@ def run_tool_loop(chat: Chat, tools: list[Tool], ctx: ToolContext, *, max_tool_c
             calls += 1
             output, is_error = run_tool(ctx, tool, call.input)
             results.append(ToolResult(call.id, call.name, output, is_error))
+        if done is not None and done():
+            out.status = "ok"
+            return out
+        if out.turns >= max_turns:
+            out.status = "tool_limit"
+            return out
         chat.add_tool_results(results)
         if calls >= max_tool_calls + 2:  # the model ignored the limit twice: stop
             out.status = "tool_limit"

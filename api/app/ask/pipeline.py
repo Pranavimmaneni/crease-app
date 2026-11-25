@@ -4,8 +4,11 @@
 2. Quota: only a signed-in user with quota left reaches the model. One transaction with a per-user advisory
    lock counts today's model rows and inserts this one, so the 11th question is blocked even when two
    requests arrive at once. A model row counts even if it fails; the retry does not count again.
-3-4. Prompt and model call. 5. sqlcheck. 6. Run as crease_ask (read-only, 5 s); on an error, retry once.
-7. Answer: fill only result-column placeholders; plain text. Save a good answer in ask_cache.
+3-7. Ask v1 (PRD v2 4.1), when `model` is a provider (app.llm): router -> stats agent with tools ->
+   answer check in code -> log (app/ask/agent_step.py). Agent answers are not saved in ask_cache yet.
+3-7. Phase 1, when `model` has generate() (ASK_ENGINE=phase1 and the Phase 1 tests): prompt, model call,
+   sqlcheck, run as crease_ask (read-only, 5 s; one retry), answer from result-column placeholders,
+   save a good answer in ask_cache.
 Every request is logged in query_log.
 
 App writes go through `conn` (crease_api). Pass a connection inside a transaction to test without
@@ -50,6 +53,15 @@ class AskResult:
     breakdown: dict | None = None
     quota_left: int | None = None
     model: str | None = None
+    # Ask v1 (stats agent)
+    mode: str = "stats"
+    chips: list[str] = field(default_factory=list)
+    coverage_note: str | None = None
+    sample_balls: int | None = None
+    sample_matches: int | None = None
+    balls_sql: str | None = None
+    balls: list[dict] = field(default_factory=list)
+    checked: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -301,6 +313,18 @@ def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str
         result.query_id = _log(conn, qt_id, visitor, None, "template", "refused", None,
                                "new question from a guest: no saved answer or template", 0, elapsed())
         return result
+    rules_route = None
+    if not hasattr(model, "generate"):  # Ask v1: a question for another mode costs no quota
+        from app.agents import router as router_mod
+        from app.ask.agent_step import MODE_MESSAGES
+
+        rules_route = router_mod.route_by_rules(question)
+        if rules_route is not None and rules_route.mode != "stats":
+            result.mode, result.status = rules_route.mode, "refused"
+            result.message = MODE_MESSAGES.get(rules_route.mode, MODE_MESSAGES["none"])
+            result.query_id = _log(conn, qt_id, visitor, user_id, "template", "refused", None,
+                                   f"router rules: mode {rules_route.mode}", 0, elapsed())
+            return result
     query_id, left = reserve(conn, user_id, qt_id, visitor)
     result.quota_left = left
     if query_id is None:
@@ -310,6 +334,12 @@ def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str
                                elapsed())
         return result
     result.query_id, result.route, result.model = query_id, "model", model.name
+    if not hasattr(model, "generate"):  # Ask v1: a provider from app.llm
+        from app.ask import agent_step
+
+        agent_step.run(conn, result, question, model, query_id, elapsed, _finish, route=rules_route)
+        result.ms = elapsed()
+        return result
 
     # 3-6. Prompt, model, check, run. One retry on a check failure or a run error.
     attempt = model_sql(conn, parsed, model)

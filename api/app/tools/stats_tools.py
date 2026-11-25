@@ -301,6 +301,11 @@ def run_sql(ctx: ToolContext, sql: str, purpose: str) -> dict:
            "truncated": result.truncated, "elapsed_ms": result.elapsed_ms,
            "sample": _sample_from_result(result.columns, result.rows), "source": ", ".join(verdict.tables),
            "coverage_note": None}
+    from app.agents.answer_check import rule_problems  # local import: answer_check imports tools.base
+
+    warnings = rule_problems(verdict.sql)
+    if warnings:
+        out["rule_warnings"] = warnings
     if result.row_count == 0:
         out["note"] = "Zero rows. Say so, and say why (scope, ids, coverage). Do not guess a number."
     if result.truncated:

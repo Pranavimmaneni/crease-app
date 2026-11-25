@@ -1,0 +1,309 @@
+"""Ask v1: answer check, router rules, stats agent loop and agent step. No model: a fake provider plays a script.
+The warehouse tests skip when the DuckDB snapshot is missing."""
+import csv
+from pathlib import Path
+
+import pytest
+
+from app.agents import answer_check as ac
+from app.agents import router, stats_agent
+from app.llm.base import ModelReply, ToolCallRequest, Usage
+from app.tools.base import ToolCall, ToolContext
+from tests.warehouse_fixture import needs_warehouse, warehouse
+
+ROOT = Path(__file__).resolve().parents[2]
+KOHLI = 4196
+
+
+# ---------------------------------------------------------------- fake provider
+
+class FakeChat:
+    """Each script step is a list of (tool, input) or a function(results_by_tool) -> list. End with a text turn."""
+
+    def __init__(self, script):
+        self.script, self.i, self.results = list(script), 0, {}
+        self.n = 0
+
+    def step(self):
+        if self.i >= len(self.script):
+            return ModelReply("end", "done", model="fake")
+        s = self.script[self.i]
+        self.i += 1
+        calls = s(self.results) if callable(s) else s
+        out = []
+        for name, inp in calls:
+            self.n += 1
+            out.append(ToolCallRequest(f"c{self.n}", name, inp))
+        return ModelReply("tool_use", "", out, Usage(100, 20), "fake", cost_usd=0.001)
+
+    def add_tool_results(self, results):
+        for r in results:
+            self.results.setdefault(r.name, []).append(r.output)
+
+
+class FakeProvider:
+    name = "FAKE"
+
+    def __init__(self, script, route=None):
+        self.script, self.route = script, route or {"intent": "stats", "confidence": 0.9,
+                                                    "needs_clarification": False, "clarifying_question": ""}
+        self.chats = []
+
+    def chat(self, role, *, system, tools, user):
+        self.chats.append({"role": role, "system": system, "tools": tools, "user": user})
+        return FakeChat(self.script)
+
+    def structured(self, role, *, system, user, schema):
+        return self.route, ModelReply("end", "", model="fake-router")
+
+
+def last(results, tool):
+    return results[tool][-1]
+
+
+# ---------------------------------------------------------------- answer check (no warehouse)
+
+def ctx_with(outputs: dict, queries=None) -> ToolContext:
+    ctx = ToolContext.__new__(ToolContext)  # no warehouse needed
+    ctx.calls = [ToolCall(name, {}, out, False, 1) for name, out in outputs.items()]
+    ctx.queries, ctx.answer, ctx.submits = queries or {}, None, 0
+    return ctx
+
+
+def test_numbers_in_text_skips_dates_seasons_overs_and_names():
+    nums = [raw for _, _, raw in ac.numbers_in_text(
+        "In T20I and SA20 2023-24, on 2024-04-06 in overs 16-20 he hit 1,234 runs at 29.5% (6/7).")]
+    assert nums == ["1,234", "29.5", "6", "7"]
+
+
+def test_numbers_must_come_from_tools_with_rounding():
+    ctx = ctx_with({"run_sql": {"rows": [[973, 640, 152.03125, 0.295]]}})
+    assert ac.unsupported_numbers("973 runs off 640 balls, SR 152.0, 152 or 29.5%", ctx, "q") == []
+    assert ac.unsupported_numbers("974 runs at SR 152.1", ctx, "q") == ["974", "152.1"]
+    assert ac.unsupported_numbers("since 2016 (question year)", ctx, "Kohli in 2016") == []
+
+
+def test_counting_rule_problems():
+    assert ac.rule_problems("SELECT SUM(runs_batter) FROM core_ball WHERE batter_id = 1")
+    assert ac.rule_problems("SELECT SUM(runs_batter) FROM core_ball WHERE batter_id = 1 AND NOT is_super_over") == []
+    p = ac.rule_problems("SELECT bowler_id, SUM(CASE WHEN is_wicket THEN 1 ELSE 0 END) FROM core_ball "
+                         "WHERE NOT is_super_over GROUP BY bowler_id")
+    assert any("bowler_wickets" in x for x in p)
+    p = ac.rule_problems("SELECT wicket_kind, COUNT(*) FROM core_ball WHERE player_out_id = 1 AND NOT is_super_over "
+                         "GROUP BY wicket_kind")
+    assert any("retired hurt" in x for x in p)
+
+
+def test_refusal_needs_a_reason_and_no_invented_numbers():
+    ctx = ctx_with({})
+    assert ac.check({"status": "refused", "answer": "", "reason": ""}, ctx, "q")
+    assert ac.check({"status": "refused", "answer": "No ball-speed data.", "reason": "no column"}, ctx, "q") == []
+    assert ac.check({"status": "refused", "answer": "Archer bowls at 145 kph.", "reason": "x"}, ctx, "q")
+
+
+# ---------------------------------------------------------------- router
+
+def test_router_rules_send_all_gate_questions_to_stats():
+    rows = list(csv.DictReader(open(ROOT / "eval" / "gate_30.csv", encoding="utf-8")))
+    wrong = [(r["qid"], r["question"]) for r in rows if (router.route_by_rules(r["question"]) or router.Route(
+        "?", 0, "x")).mode != "stats"]
+    assert wrong == []
+
+
+def test_router_rules_other_modes():
+    assert router.route_by_rules("What does Law 41.3.4 say about the ball?").mode == "text"
+    assert router.route_by_rules("How was Quinton de Kock dismissed in KKR v RCB?").mode == "text"
+    assert router.route_by_rules("Make a game plan against CSK at Chepauk").mode == "gameplan"
+    assert router.route_by_rules("Who did RCB retain before the auction?").mode == "auction"
+    assert router.route_by_rules("Most runs in women's T20 World Cup").intent == "out_of_scope"
+
+
+def test_router_model_low_confidence_gives_chips():
+    p = FakeProvider([], route={"intent": "text", "confidence": 0.5, "needs_clarification": False,
+                                "clarifying_question": ""})
+    r = router.route("Tell me about Eden Gardens", p)
+    assert r.source == "model" and r.chips and r.mode == "text"
+    assert router.route("anything", p, mode="stats").mode == "stats"
+
+
+# ---------------------------------------------------------------- stats agent with the real tools
+
+KOHLI_SQL = ("SELECT SUM(b.runs_batter) AS runs, SUM(CASE WHEN b.is_ball_faced THEN 1 ELSE 0 END) AS balls, "
+             "COUNT(DISTINCT b.match_id) AS matches FROM core_ball b WHERE b.batter_id = 4196 "
+             "AND b.competition_id = 2 AND b.season_key = '2016' AND NOT b.is_super_over")
+KOHLI_BALLS = ("SELECT b.delivery_id FROM core_ball b WHERE b.batter_id = 4196 AND b.competition_id = 2 "
+               "AND b.season_key = '2016' AND NOT b.is_super_over AND b.is_ball_faced")
+Q_KOHLI = "How many runs did Virat Kohli score in IPL 2016?"
+
+
+def kohli_script(answer_text, *, balls_sql=KOHLI_BALLS, sample=640, fix=None):
+    def submit(res):
+        main, balls = last(res, "run_sql")["query_id"], last(res, "get_balls")["query_id"]
+        return [("submit_answer", {"status": "answered", "answer": answer_text, "main_query_id": main,
+                                   "balls_query_id": balls, "sample_balls": sample, "sample_matches": 16})]
+    script = [[("resolve_entities", {"mentions": ["Virat Kohli", "IPL"]})],
+              [("run_sql", {"sql": KOHLI_SQL, "purpose": "runs"}), ("get_balls", {"balls_sql": balls_sql, "limit": 5})],
+              submit]
+    if fix:
+        script.append(fix)
+    return script
+
+
+@needs_warehouse
+def test_agent_answers_and_passes_the_check():
+    p = FakeProvider(kohli_script("Virat Kohli scored 973 runs off 640 balls in 16 matches in IPL 2016 "
+                                  "(season_key 2016)."))
+    a = stats_agent.answer(Q_KOHLI, p, ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
+    assert a.status == "answered", a.problems
+    assert (a.sample_balls, a.sample_matches, a.rows) == (640, 16, [[973, 640, 16]])
+    assert a.balls and a.balls[0]["espn_url"].startswith("https://www.espncricinfo.com/")
+    assert "is_super_over" in a.sql and a.balls_sql
+    system = p.chats[0]["system"]
+    assert len(system) == 3 and "core_ball" in system[1] and Q_KOHLI in p.chats[0]["user"]
+    assert "submit_answer" in [t["name"] for t in p.chats[0]["tools"]]
+
+
+@needs_warehouse
+def test_agent_wrong_number_is_sent_back_then_fixed():
+    def fix(res):
+        assert "974" in last(res, "submit_answer")["error"]
+        main, balls = last(res, "run_sql")["query_id"], last(res, "get_balls")["query_id"]
+        return [("submit_answer", {"status": "answered", "answer": "Kohli scored 973 runs in IPL 2016.",
+                                   "main_query_id": main, "balls_query_id": balls, "sample_balls": 640})]
+    p = FakeProvider(kohli_script("Kohli scored 974 runs in IPL 2016.", fix=fix))
+    a = stats_agent.answer(Q_KOHLI, p, ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
+    assert a.status == "answered", a.problems
+
+
+@needs_warehouse
+def test_agent_sample_must_equal_get_balls_count():
+    wide = KOHLI_BALLS.replace(" AND b.is_ball_faced", "")  # counts wides too: not the stated 640
+    def fix(res):
+        err = last(res, "submit_answer")["error"]
+        assert "ball_count" in err
+        return [("submit_answer", {"status": "refused", "answer": "", "reason": "gave up"})]
+    p = FakeProvider(kohli_script("Kohli scored 973 runs in IPL 2016.", balls_sql=wide, fix=fix))
+    a = stats_agent.answer(Q_KOHLI, p, ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
+    assert a.status == "refused"
+
+
+@needs_warehouse
+def test_agent_low_coverage_must_refuse():
+    sql = ("SELECT COUNT(*) AS balls FROM core_ball b JOIN ball_locations l ON l.delivery_id = b.delivery_id "
+           "WHERE b.competition_id = 2 AND b.season_key = '2025' AND NOT b.is_super_over AND l.pitch_line IS NOT NULL")
+    script = [[("check_coverage", {"layer": "line_length", "competition": "IPL", "season_key": "2025"}),
+               ("run_sql", {"sql": sql, "purpose": "x"})],
+              lambda res: [("submit_answer", {"status": "answered", "answer": "Not much.",
+                                              "main_query_id": last(res, "run_sql")["query_id"]})],
+              lambda res: [("submit_answer", {"status": "refused", "answer": "Line and length cover 0% of IPL 2025.",
+                                              "reason": "coverage 0%"})]]
+    ctx = ToolContext(warehouse=warehouse(), pages=warehouse())
+    a = stats_agent.answer("Line and length in IPL 2025?", FakeProvider(script), ctx=ctx)
+    first_error = [c for c in ctx.calls if c.name == "submit_answer"][0].output["error"]
+    assert "refused" in first_error
+    assert a.status == "refused" and not a.problems
+
+
+@needs_warehouse
+def test_agent_gives_up_after_three_failed_submits():
+    bad = lambda res: [("submit_answer", {"status": "answered", "answer": "He made 99999 runs."})]  # noqa: E731
+    a = stats_agent.answer(Q_KOHLI, FakeProvider([bad, bad, bad]),
+                           ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
+    assert a.status == "unchecked" and a.problems
+
+
+@needs_warehouse
+def test_agent_without_submit_fails():
+    a = stats_agent.answer(Q_KOHLI, FakeProvider([]), ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
+    assert a.status == "failed"
+
+
+@needs_warehouse
+def test_example_sql_in_the_prompt_runs():
+    """The worked examples must stay valid SQL (with real ids) on the warehouse and pass the guard."""
+    from app.data import sqlguard
+    from app.data.allowlist import ask_tables
+
+    wh = warehouse()
+    sqls = [
+        "SELECT SUM(CASE WHEN b.is_legal THEN 1 ELSE 0 END) AS legal_balls, SUM(b.bowler_runs) AS runs, "
+        "ROUND(6.0 * SUM(b.bowler_runs) / NULLIF(SUM(CASE WHEN b.is_legal THEN 1 ELSE 0 END), 0), 2) AS economy "
+        "FROM core_ball b WHERE b.bowler_id = 1546 AND b.competition_id = 2 AND b.season_key = '2024' "
+        "AND b.phase = 3 AND NOT b.is_super_over",
+        "SELECT p.scorecard_name, b.match_date, SUM(b.runs_batter) AS runs, "
+        "SUM(CASE WHEN b.is_ball_faced THEN 1 ELSE 0 END) AS balls FROM core_ball b "
+        "JOIN core_player p ON p.player_id = b.batter_id WHERE b.competition_id = 9 AND NOT b.is_super_over "
+        "GROUP BY b.innings_id, b.match_date, p.player_id, p.scorecard_name ORDER BY runs DESC, balls ASC LIMIT 5",
+        "SELECT SUM(b.runs_batter) AS runs, SUM(CASE WHEN b.is_ball_faced THEN 1 ELSE 0 END) AS balls "
+        "FROM core_ball b WHERE b.competition_id = 4 AND b.season_key = '2024-25' AND NOT b.is_super_over "
+        "AND b.batter_hand = 'L' AND b.bowl_kind = 'off-spin'",
+        "SELECT COUNT(*) AS chases, SUM(CASE WHEN c.chase_won THEN 1 ELSE 0 END) AS chase_wins "
+        "FROM core_match_context c WHERE c.competition_id = 2 AND c.venue_id = 47 AND c.chase_team_id = 39",
+    ]
+    for sql in sqls:
+        v = sqlguard.check(sql, allowed=ask_tables(), dialect="duckdb")
+        assert v.ok, v.reason
+        assert wh.query(v.sql).rows[0][0] is not None
+    for word in ("bowl_kind", "batter_hand", "chase_won", "chase_team_id", "is_ball_faced", "bowler_runs"):
+        assert word in stats_agent.EXAMPLES or word in stats_agent.RULES
+
+
+# ---------------------------------------------------------------- agent step (pipeline glue), fake connection
+
+class FakeConn:
+    def execute(self, *a, **k):
+        class R:
+            def fetchone(self_inner):
+                return {"ok": False}
+        return R()
+
+    def transaction(self):
+        import contextlib
+        return contextlib.nullcontext()
+
+
+@needs_warehouse
+def test_agent_step_fills_the_result_and_log(monkeypatch):
+    from app.ask import agent_step
+    from app.ask.pipeline import AskResult
+
+    monkeypatch.setattr(stats_agent, "ToolContext", lambda: ToolContext(warehouse=warehouse(), pages=warehouse()))
+    finished = []
+    result = AskResult(question=Q_KOHLI, route="model", status="failed")
+    p = FakeProvider(kohli_script("Virat Kohli scored 973 runs off 640 balls in IPL 2016."))
+    agent_step.run(FakeConn(), result, Q_KOHLI, p, 1, lambda: 5, lambda *a: finished.append(a))
+    assert result.status == "ok" and result.checked and result.sample_balls == 640 and result.balls
+    assert finished[0][2] == "ok" and "is_super_over" in finished[0][3]
+
+    result = AskResult(question=Q_KOHLI, route="model", status="failed")
+    bad = lambda res: [("submit_answer", {"status": "answered", "answer": "He made 99999 runs."})]  # noqa: E731
+    agent_step.run(FakeConn(), result, Q_KOHLI, FakeProvider([bad, bad, bad]), 2, lambda: 5,
+                   lambda *a: finished.append(a))
+    assert result.status == "failed" and "99999" not in result.sentence + result.message
+    assert finished[1][2] == "failed"
+
+
+# ---------------------------------------------------------------- gate runner scoring (no model)
+
+def test_gate_runner_scores_answers():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("run_gate", ROOT / "eval" / "run_gate.py")
+    rg = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rg)
+    rows = {r["qid"]: r for r in csv.DictReader(open(ROOT / "eval" / "gate_30.csv", encoding="utf-8"))}
+    A = stats_agent.AgentAnswer
+    good = A("answered", "MW Short made 541 runs off 353 balls in BBL 2023-24.")
+    assert rg.score(rows["Q007"], good)["pass"]
+    assert not rg.score(rows["Q007"], A("answered", "MW Short made 540 runs."))["pass"]
+    assert rg.score(rows["Q068"], A("refused", "", reason="0% line and length"))["pass"]
+    assert not rg.score(rows["Q068"], A("answered", "Often."))["pass"]
+    assert rg.score(rows["Q084"], A("no_rows", "Klaasen did not bat in CPL 2024."))["pass"]
+    assert rg.score(rows["Q092"], A("answered", "Left-arm pace went at 9.0 an over (1602 balls)."))["pass"]
+    assert rg.score(rows["Q092"], A("answered", "Economy 9.00."))["pass"]
+    partial = rows["Q170"]
+    text = "Outside off, good length took 120 wickets."
+    assert not rg.score(partial, A("answered", text))["pass"]
+    assert rg.score(partial, A("answered", text, coverage_note="Line/length known for 54.6%"))["pass"]
+    assert rg.score(rows["Q007"], A("unchecked", "", problems=["the SQL reads balls but does not leave out super "
+                                                                "overs"]))["counting_rule_error"]
