@@ -1,0 +1,31 @@
+qid,split,question,category,can_answer,expected_behavior,competition,season,metric,coverage_layer,scope_matches,scope_balls,expected_value,expected_sql,checked_against,checked_by,checked_on,notes
+Q007,dev,Who scored the most runs in BBL 2023?,ask,yes,answer,BBL,2023,runs_sixes,none,41,9277,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q012,dev,Who took the most wickets in SA20 2024?,ask,yes,answer,SA20,2024,wickets,none,33,7400,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q020,dev,Who took the most wickets in T20I 2024?,ask,yes,answer,T20I,2024,wickets,none,138,30928,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q027,dev,Best bowling figures in a BBL innings,ask,yes,answer,BBL,ALL,wickets,none,662,153250,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q029,dev,Most sixes in CPL history,ask,yes,answer,CPL,ALL,runs_sixes,none,445,103717,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q034,dev,Highest team total in T20I,ask,yes,answer,T20I,ALL,team_venue,none,1406,321664,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q036,dev,Fastest fifty by balls in T20I,ask,yes,answer,T20I,ALL,rate,none,1406,321664,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q041,dev,Who won the most player of the match awards in IPL?,ask,yes,answer,IPL,ALL,profile,none,1243,295732,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q042,dev,How many T20 hundreds has Virat Kohli scored?,ask,yes,answer,ALL,ALL,runs_sixes,none,5765,1331008,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q047,dev,How many hat-tricks have been taken in the IPL?,ask,yes,answer,IPL,ALL,wickets,none,1243,295732,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q056,dev,Which venue has the highest average first innings score in BBL?,ask,yes,answer,BBL,ALL,team_venue,none,662,153250,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q065,dev,Yorker economy by team in CPL 2023,ask,yes,answer,CPL,2023,ball_tracking,line_length,32,7233,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q068,dev,How often is the batter beaten on outside off by spinners in SA20 2024?,ask,no,refuse_with_reason,SA20,2024,ball_tracking,line_length,33,7400,,,,,,"layer <20% or empty scope, column missing, or no source collected"
+Q075,dev,Yorker economy by team in T20I 2024,ask,partial,answer_with_coverage_note,T20I,2024,ball_tracking,line_length,138,30928,,,,,,"needed layer covers 20-90% of the scope, or data exists only outside master/PostgreSQL"
+Q084,dev,Wagon wheel zones for Heinrich Klaasen in CPL 2024,ask,partial,answer_with_coverage_note,CPL,2024,ball_tracking,wagon,34,7960,,,,,,"needed layer covers 20-90% of the scope, or data exists only outside master/PostgreSQL"
+Q092,dev,Left-arm pace economy in the powerplay in IPL 2024,ask,yes,answer,IPL,2024,rate,bowling_style,71,17103,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q140,dev,Which batters struggle against wrist spin (SR below 110)?,matchup,partial,answer_with_coverage_note,ALL,ALL,matchup,bowling_style,5765,1331008,,,,,,"needed layer covers 20-90% of the scope, or data exists only outside master/PostgreSQL"
+Q145,dev,Which Sunrisers batters beat spin best?,matchup,yes,answer,IPL,ALL,matchup,bowling_style,1243,295732,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q146,dev,Average first-innings score at Wankhede Stadium,venue,yes,answer,ALL,ALL,team_venue,none,5765,1331008,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q198,dev,Average ball speed of Jofra Archer,ask,no,refuse_with_reason,ALL,ALL,ball_tracking,external,5765,1331008,,,,,,"layer <20% or empty scope, column missing, or no source collected"
+Q017,held_out,Who scored the most runs in SMAT 2022?,ask,yes,answer,SMAT,2022,runs_sixes,none,44,10184,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q028,held_out,Fastest fifty by balls in BBL,ask,yes,answer,BBL,ALL,rate,none,662,153250,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q030,held_out,Highest team total in CPL,ask,yes,answer,CPL,ALL,team_venue,none,445,103717,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q040,held_out,How many matches did Chennai Super Kings win in IPL 2023?,ask,yes,answer,IPL,2023,team_venue,none,74,17863,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q052,held_out,Boundary percentage of Suryakumar Yadav in the death overs,ask,yes,answer,ALL,ALL,rate,none,5765,1331008,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q072,held_out,How often is the batter beaten on outside off by spinners in IPL 2025?,ask,no,refuse_with_reason,IPL,2025,ball_tracking,line_length,74,17285,,,,,,"layer <20% or empty scope, column missing, or no source collected"
+Q081,held_out,Which shot type scores the most runs in BBL 2023?,ask,yes,answer,BBL,2023,ball_tracking,shot,41,9277,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q125,held_out,Dismissal types for Rohit Sharma,player,yes,answer,ALL,ALL,wickets,none,5765,1331008,,,,,,master has the needed columns and the layer covers >=90% of the scope balls
+Q128,held_out,Is Rinku Singh capped?,player,partial,answer_with_coverage_note,ALL,ALL,profile,external,5765,1331008,,,,,,"needed layer covers 20-90% of the scope, or data exists only outside master/PostgreSQL"
+Q170,held_out,Which line and length gets wickets at Eden Gardens?,venue,partial,answer_with_coverage_note,IPL,ALL,ball_tracking,line_length,1243,295732,,,,,,"needed layer covers 20-90% of the scope, or data exists only outside master/PostgreSQL"
