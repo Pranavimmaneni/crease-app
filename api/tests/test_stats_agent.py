@@ -307,3 +307,20 @@ def test_gate_runner_scores_answers():
     assert rg.score(partial, A("answered", text, coverage_note="Line/length known for 54.6%"))["pass"]
     assert rg.score(rows["Q007"], A("unchecked", "", problems=["the SQL reads balls but does not leave out super "
                                                                 "overs"]))["counting_rule_error"]
+
+
+def test_bench_sample_and_scorer():
+    import importlib.util
+    import sys as _sys
+
+    _sys.path.insert(0, str(ROOT / "eval"))
+    spec = importlib.util.spec_from_file_location("run_bench", ROOT / "eval" / "run_bench.py")
+    rb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rb)
+    rows = list(csv.DictReader(open(ROOT / "eval" / "bench_300.csv", encoding="utf-8")))
+    assert len(rows) == 300 and len({r["bench_id"] for r in rows}) == 300
+    assert rb.score({"master_value": "27"}, "answered", "Bumrah took 27 wickets in IPL 2020.")[0]
+    assert not rb.score({"master_value": "27"}, "answered", "Bumrah took 26 wickets.")[0]
+    assert not rb.score({"master_value": "27"}, "refused", "27")[0]
+    assert rb.score({"master_value": "Chennai Super Kings"}, "answered", "Chennai Super Kings won the IPL 2010.")[0]
+    assert not rb.score({"master_value": "Chennai Super Kings"}, "answered", "Mumbai Indians won.")[0]
