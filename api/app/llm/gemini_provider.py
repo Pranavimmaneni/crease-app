@@ -5,6 +5,9 @@ Model per role: GEMINI_MODEL_<ROLE>, else ROLE_MODELS[role], else GEMINI_MODEL, 
 The agents that write SQL or plans use a Pro model (Flash-Lite answered Phase 1 questions badly); the router
 stays on the cheap model. Thinking level per role: GEMINI_THINKING_<ROLE>, else ROLE_THINKING[role].
 The model's content goes back unchanged (it carries thought signatures).
+503 (busy): wait 2, 5, 10 and 30 s, then move the chat to a fallback model (GEMINI_FALLBACK_MODEL, else
+FALLBACK_MODELS; "none" turns it off). Thought signatures belong to one model, so a chat that moves starts
+again from the question on the fallback model. ModelReply.model says which model served each turn.
 The key comes from GEMINI_API_KEY. It is never logged.
 """
 from __future__ import annotations
@@ -22,7 +25,8 @@ DEFAULT_MODEL = "gemini-3.5-flash-lite"
 STRONG_MODEL = "gemini-3.5-flash"
 PRO_MODEL = "gemini-3.1-pro-preview"
 ROLE_MODELS = {"stats": STRONG_MODEL, "rag": STRONG_MODEL, "gameplan": STRONG_MODEL, "gameplan_fallback": STRONG_MODEL}
-RETRY_5XX = (2, 5, 10)  # seconds; "high demand" 503s are short
+RETRY_5XX = (2, 5, 10, 30)  # seconds; "high demand" 503s are often short
+FALLBACK_MODELS = {STRONG_MODEL: DEFAULT_MODEL, DEFAULT_MODEL: "gemini-3.1-flash-lite"}  # own free quota each
 RETRY_429 = (15,)  # per-minute limit; a daily quota still fails after this
 ROLE_THINKING = {"router": "low", "stats": "high", "rag": "low", "gameplan": "high", "gameplan_fallback": "high"}
 MAX_TOKENS = {"router": 1024, "stats": 8192, "rag": 8192, "gameplan": 16000, "gameplan_fallback": 16000}
@@ -96,6 +100,12 @@ def parse_reply(response, model: str) -> tuple[ModelReply, object]:
     return reply, content
 
 
+def fallback_model(model: str) -> str | None:
+    """The model to move to when `model` stays busy (503), or None."""
+    alt = (settings().get("GEMINI_FALLBACK_MODEL") or "").strip() or FALLBACK_MODELS.get(model)
+    return None if not alt or alt.lower() == "none" or alt == model else alt
+
+
 def _call(client, model: str, contents, config, *, sleep=time.sleep):
     tries_5xx, tries_429 = list(RETRY_5XX), list(RETRY_429)
     while True:
@@ -123,12 +133,23 @@ class GeminiChat:
         from google.genai import types
 
         self._types, self._client, self.cfg = types, client, cfg
+        self._system, self._tools = system, tools
         self._config = build_config(types, cfg, system=system, tools=tools)
         self.contents: list = [types.Content(role="user", parts=[types.Part(text=user)])]
         self._names: dict[str, str] = {}
 
     def step(self) -> ModelReply:
-        response = _call(self._client, self.cfg.model, self.contents, self._config)
+        try:
+            response = _call(self._client, self.cfg.model, self.contents, self._config)
+        except ModelError as e:
+            alt = fallback_model(self.cfg.model)
+            if e.kind != "server" or alt is None:
+                raise
+            self.cfg = RoleConfig(alt, self.cfg.effort, self.cfg.max_tokens)
+            self._config = build_config(self._types, self.cfg, system=self._system, tools=self._tools)
+            self.contents = self.contents[:1]  # signatures are per model: start again from the question
+            self._names.clear()
+            response = _call(self._client, alt, self.contents, self._config)
         reply, content = parse_reply(response, self.cfg.model)
         if content is not None:
             self.contents.append(content)  # unchanged: keeps thought signatures
@@ -174,7 +195,16 @@ class GeminiProvider:
 
         cfg = self.role(role)
         config = build_config(types, cfg, system=system, tools=[], output_schema=schema)
-        reply, _ = parse_reply(_call(self._client, cfg.model, user, config), cfg.model)
+        try:
+            response = _call(self._client, cfg.model, user, config)
+        except ModelError as e:
+            alt = fallback_model(cfg.model)
+            if e.kind != "server" or alt is None:
+                raise
+            cfg = RoleConfig(alt, cfg.effort, cfg.max_tokens)
+            config = build_config(types, cfg, system=system, tools=[], output_schema=schema)
+            response = _call(self._client, alt, user, config)
+        reply, _ = parse_reply(response, cfg.model)
         if reply.stop != "end":
             raise ModelError(f"structured output stopped with '{reply.stop}'")
         try:

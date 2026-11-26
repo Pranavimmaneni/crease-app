@@ -12,6 +12,8 @@ questions or answers to the prompt or the examples.
 
 Usage (repo root): api/.venv/Scripts/python.exe eval/run_gate.py [--split dev|held_out|all] [--qids Q007,Q012]
 Writes eval/results/gate_<split>_<UTC time>.jsonl and .md (answers and SQL; no secrets, no ESPN text).
+A busy or failed model call (503 after retries and the fallback model) is written as an error for that
+question and the run goes on; a daily quota, a key or a config error stops the run.
 """
 import argparse
 import csv
@@ -120,9 +122,17 @@ def main() -> int:
                 try:
                     ans = tmpl or stats_agent.answer(row["question"], provider, ctx=ToolContext())
                 except ModelError as error:
-                    stopped = f"{row['qid']}: {error}"
-                    print(f"STOP at {stopped}", flush=True)
-                    break
+                    if error.kind in ("daily_quota", "auth", "config"):
+                        stopped = f"{row['qid']}: {error}"
+                        print(f"STOP at {stopped}", flush=True)
+                        break
+                    rec = {"qid": row["qid"], "split": row["split"], "question": row["question"],
+                           "status": "error", "pass": False, "why": f"model error: {error}",
+                           "counting_rule_error": False}
+                    results.append(rec)
+                    f.write(json.dumps(rec, default=str) + "\n")
+                    print(f"{rec['qid']} {rec['split']:8s} ERROR {rec['why']}", flush=True)
+                    continue
                 cost += ans.cost_usd + route.cost_usd
                 rec = {"qid": row["qid"], "split": row["split"], "question": row["question"],
                        "route": "template" if tmpl else route.intent,
@@ -135,7 +145,8 @@ def main() -> int:
                        **score(row, ans)}
             results.append(rec)
             f.write(json.dumps(rec, default=str) + "\n")
-            print(f"{rec['qid']} {rec['split']:8s} {'PASS' if rec['pass'] else 'FAIL'}  {rec['why']}", flush=True)
+            used = f"  (requests {rec['turns']}, models {rec['models']})" if rec.get("turns") else ""
+            print(f"{rec['qid']} {rec['split']:8s} {'PASS' if rec['pass'] else 'FAIL'}  {rec['why']}{used}", flush=True)
     n = len(results)
     passed = sum(r["pass"] for r in results)
     held = [r for r in results if r["split"] == "held_out"]

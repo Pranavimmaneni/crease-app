@@ -210,3 +210,42 @@ def test_gemini_retries_busy_errors_but_not_a_daily_quota():
     assert e.value.kind == "daily_quota" and c.calls == 1
     assert gp.GeminiProvider(client=object()).role("stats").model == gp.STRONG_MODEL
     assert gp.GeminiProvider(client=object()).role("stats").effort == "high"
+
+
+def test_gemini_moves_a_busy_chat_to_the_fallback_model(monkeypatch):
+    """503 after every retry: the chat starts again from the question on the fallback model."""
+    from google.genai import types
+
+    from app.config import settings
+    from app.llm.base import ModelError
+
+    monkeypatch.setattr(gp, "RETRY_5XX", ())
+    monkeypatch.delitem(settings(), "GEMINI_FALLBACK_MODEL", raising=False)
+
+    class Busy(Exception):
+        code = 503
+
+    class Client:
+        def __init__(self, busy):
+            self.busy, self.seen = set(busy), []
+            self.models = self
+
+        def generate_content(self, *, model, contents, config):
+            self.seen.append((model, len(contents)))
+            if model in self.busy:
+                raise Busy("high demand")
+            return NS(candidates=[NS(content=types.Content(role="model", parts=[types.Part(text="done")]),
+                                     finish_reason=types.FinishReason.STOP)], usage_metadata=None)
+
+    c = Client({gp.STRONG_MODEL})
+    chat = gp.GeminiChat(c, RoleConfig(gp.STRONG_MODEL, "high", 100), ["sys"], [], "question")
+    chat.contents.append(types.Content(role="model", parts=[types.Part(text="a turn from the busy model")]))
+    reply = chat.step()
+    assert reply.model == gp.DEFAULT_MODEL and reply.text == "done"
+    assert c.seen == [(gp.STRONG_MODEL, 2), (gp.DEFAULT_MODEL, 1)]  # started again from the question
+
+    monkeypatch.setitem(settings(), "GEMINI_FALLBACK_MODEL", "none")
+    chat = gp.GeminiChat(Client({gp.STRONG_MODEL}), RoleConfig(gp.STRONG_MODEL, "high", 100), ["sys"], [], "q")
+    with pytest.raises(ModelError) as e:
+        chat.step()
+    assert e.value.kind == "server"
