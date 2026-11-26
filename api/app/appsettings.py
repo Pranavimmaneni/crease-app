@@ -3,17 +3,18 @@
 The launch defaults are below. An admin changes them on the Admin page; the values are kept in app_settings
 (db/phase3_app.sql). Before that migration runs, the defaults apply and the settings page is read-only.
 The API enforces every quota, never the UI.
+Guests never use the model (decision 26 Nov 2026): they get saved answers, templates, pages and the auction.
 """
 from __future__ import annotations
 
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
-ROLES = ("guest", "user", "analyst", "admin")
+ROLES = ("user", "analyst", "admin")  # roles with a model quota; guests have none
 DEFAULTS: dict = {
     # model questions a day; None = no quota (admins still count toward the cap)
-    "quota_ask": {"guest": 5, "user": 10, "analyst": 50, "admin": None},
-    "quota_game_plan": {"guest": 0, "user": 2, "analyst": 10, "admin": None},
+    "quota_ask": {"user": 10, "analyst": 50, "admin": None},
+    "quota_game_plan": {"user": 2, "analyst": 10, "admin": None},
     "daily_cap_usd": 10.0,
     "auction_require_review": True,  # an unreviewed AI team plan cannot go live
 }
@@ -58,8 +59,11 @@ def validate(key: str, value):
     if key not in DEFAULTS:
         raise ValueError(f"Unknown setting: {key}")
     if key in ("quota_ask", "quota_game_plan"):
+        if isinstance(value, dict) and value.get("guest"):
+            raise ValueError("Guests cannot use the model.")
+        value = {k: v for k, v in value.items() if k != "guest"} if isinstance(value, dict) else value
         if not isinstance(value, dict) or set(value) - set(ROLES):
-            raise ValueError("Give a number (or null for no quota) for each of guest, user, analyst, admin.")
+            raise ValueError("Give a number (or null for no quota) for each of user, analyst, admin.")
         clean = {}
         for role, n in value.items():
             if n is not None and (not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= 1000):

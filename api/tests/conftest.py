@@ -1,10 +1,18 @@
-"""Shared test setup. The page tests run against the real database (DATABASE_URL_APP in .env)."""
-import pytest
-from fastapi.testclient import TestClient
+"""Shared test setup. The page tests run against the real database (DATABASE_URL_APP in .env).
 
-from app.config import settings
-from app.db import connection
-from app.main import app
+Tests never call a real model: MODEL_PROVIDER is set to OFF before the app reads its settings, so a key in .env
+is not used (tests swap in fakes). Set TEST_MODEL_PROVIDER=GEMINI (or ANTHROPIC) to run a live model test.
+"""
+import os
+
+os.environ["MODEL_PROVIDER"] = os.environ.get("TEST_MODEL_PROVIDER", "OFF")
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.config import settings  # noqa: E402
+from app.db import connection  # noqa: E402
+from app.main import app  # noqa: E402
 
 IPL_2021_24 = {"comp": "IPL", "from": 2021, "to": 2024}
 

@@ -52,7 +52,8 @@ export interface AboutResponse {
 // ---------- admin: users and roles
 
 export type UserRole = 'user' | 'analyst' | 'admin'
-export type QuotaRole = 'guest' | 'user' | 'analyst' | 'admin'
+// Guests never use the model, so they have no quota.
+export type QuotaRole = 'user' | 'analyst' | 'admin'
 
 export interface AdminUser {
   user_id: number

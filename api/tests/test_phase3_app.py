@@ -1,4 +1,4 @@
-"""db/phase3_app.sql and the features that need it: Analyst role, guest model quota, settings, spend cap,
+"""db/phase3_app.sql and the features that need it: Analyst role, no model for guests, settings, spend cap,
 CSV export, saved auction runs, plan review.
 
 The migration runs inside one transaction as the owner (DATABASE_URL_ADMIN) and is rolled back at the end, so
@@ -70,10 +70,12 @@ def test_admin_upgrades_a_user_to_analyst_and_quotas_follow(mig):
 
 def test_settings_change_quotas_and_bad_values_are_refused(mig):
     sign_in(mig, "boss2@crease.test", role="admin")
-    r = mig.post("/api/admin/settings", json={"key": "quota_ask", "value": {"guest": 3, "user": 12, "analyst": 40,
+    r = mig.post("/api/admin/settings", json={"key": "quota_ask", "value": {"user": 12, "analyst": 40,
                                                                               "admin": None}}, headers=H)
     assert r.status_code == 200 and r.json()["values"]["quota_ask"]["user"] == 12
     assert mig.post("/api/admin/settings", json={"key": "daily_cap_usd", "value": -1}, headers=H).status_code == 422
+    guest = mig.post("/api/admin/settings", json={"key": "quota_ask", "value": {"guest": 5, "user": 10}}, headers=H)
+    assert guest.status_code == 422 and "Guests cannot use the model" in guest.json()["detail"]
     assert mig.post("/api/admin/settings", json={"key": "nope", "value": 1}, headers=H).status_code == 422
     make_user(mig.conn, "u12@crease.test")
     mig.post("/api/auth/signout", headers=H)
@@ -81,21 +83,30 @@ def test_settings_change_quotas_and_bad_values_are_refused(mig):
     assert mig.get("/api/auth/me").json()["quota"]["limit"] == 12
 
 
-def test_guest_gets_a_model_quota_by_visitor_hash(mig):
+def test_guests_never_reach_the_model_even_after_the_migration(mig):
     from app.ask import pipeline
 
-    qt = pipeline._question_text_id(mig.conn, "a brand new guest question for the quota test")
-    visitor = pipeline.visitor_hash("guest-browser-1")
-    got = [pipeline.reserve(mig.conn, None, qt, visitor, role="guest")[0] for _ in range(6)]
-    assert all(got[:5]) and got[5] is None  # 5 a day by default
-    assert pipeline.quota(mig.conn, None, "guest", visitor=visitor)["left"] == 0
+    class Spy:  # a provider (no generate()): it must never be called for a guest
+        name = "spy"
+
+        def chat(self, *a, **k):
+            raise AssertionError("the model was called for a guest")
+
+    r = pipeline.ask(mig.conn, "a brand new guest question that no template knows about at all",
+                     user_id=None, visitor_id="guest-browser-1", model=Spy(), role="guest")
+    assert r.status == "sign_in"
+    qt = pipeline._question_text_id(mig.conn, "another guest question")
+    assert pipeline.reserve(mig.conn, None, qt, pipeline.visitor_hash("guest-browser-1"), role="guest") == (None, 0)
+    assert pipeline.quota_limit(mig.conn, "guest") == 0
+    assert mig.conn.execute("SELECT COUNT(*) AS n FROM query_log WHERE user_id IS NULL AND route = 'model' "
+                            "AND created_at > now() - interval '1 minute'").fetchone()["n"] == 0
 
 
 def test_spend_cap_stops_model_questions(mig):
     from app.ask import pipeline
 
     mig.conn.execute("INSERT INTO app_agent_runs (agent, model, cost_usd) VALUES ('stats', 'test-model', 10.5)")
-    sign_in(mig, "capped@crease.test")
+    uid = sign_in(mig, "capped@crease.test")
 
     class NoModel:  # never called: the cap stops the question first
         name = "none"
@@ -104,7 +115,7 @@ def test_spend_cap_stops_model_questions(mig):
             raise AssertionError("the model was called after the cap")
 
     r = pipeline.ask(mig.conn, "how many dot balls did a made up bowler bowl in 2031 at the moon",
-                     user_id=None, visitor_id="v-cap", model=NoModel(), role="guest")
+                     user_id=uid, visitor_id="v-cap", model=NoModel(), role="user")
     assert r.status == "cap" and "Try a suggested question" in r.message
 
 

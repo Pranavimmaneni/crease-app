@@ -271,8 +271,8 @@ export function AdminUsers() {
 
 // ---------------------------------------------------------------- settings and spend
 
-const QUOTA_ROLES: QuotaRole[] = ['guest', 'user', 'analyst', 'admin']
-const QUOTA_ROLE_NAME: Record<QuotaRole, string> = { guest: 'Guest', user: 'User', analyst: 'Analyst', admin: 'Admin' }
+const QUOTA_ROLES: QuotaRole[] = ['user', 'analyst', 'admin'] // guests never use the model
+const QUOTA_ROLE_NAME: Record<QuotaRole, string> = { user: 'User', analyst: 'Analyst', admin: 'Admin' }
 
 type Save = (key: SettingKey, value: SettingValues[SettingKey]) => void
 
@@ -298,7 +298,6 @@ function QuotaForm({
   onSave: Save
 }) {
   const [draft, setDraft] = useState<Record<QuotaRole, string>>(() => ({
-    guest: quotaText(value.guest),
     user: quotaText(value.user),
     analyst: quotaText(value.analyst),
     admin: quotaText(value.admin),
@@ -323,8 +322,8 @@ function QuotaForm({
   return (
     <div className="border-2 border-ink p-4">
       <h3 className="label text-[12px]">{title}</h3>
-      <p className={`mt-1 text-xs ${MUTED}`}>Model questions a day. Empty means no quota.</p>
-      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <p className={`mt-1 text-xs ${MUTED}`}>Model questions a day. Empty means no quota. Guests cannot use the model.</p>
+      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
         {QUOTA_ROLES.map((role) => (
           <label key={role} className="block">
             <span className="label text-[10px]">{QUOTA_ROLE_NAME[role]}</span>

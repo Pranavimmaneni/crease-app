@@ -3,7 +3,8 @@
 POST requests need the header X-Requested-With: crease (CSRF rule, docs/PRD.md "Non-functional").
 A random visitor cookie identifies a browser; only its salted hash is stored (query_log.visitor_hash).
 Saved answers and templates are free for everyone (guests: 30 asks a minute per IP). New questions go to the
-model within a daily quota per user type (app/appsettings.py) and the daily spend cap. Analysts and admins
+model only for signed-in users, within a daily quota per user type (app/appsettings.py) and the daily spend cap.
+Guests never use the model. Analysts and admins
 also get the SQL behind the sample and a CSV of the computed result.
 """
 import secrets
@@ -63,13 +64,8 @@ def ask(body: AskBody, request: Request, visitor: str = Depends(visitor_id),
         conn: Connection = Depends(get_conn)) -> dict:
     if user is None:
         accounts.check_limit(accounts.GUEST_ASK_LIMIT, request)
-    # Guests reach the model only with the Ask v1 engine (the Phase 1 engine has no guest quota).
-    # With no model key, guests keep the Phase 1 answer (sign in) instead of a model error.
-    from app import llm
-
-    guest_model = None if hasattr(model, "generate") or not llm.configured() else model
     result = pipeline.ask(conn, body.question, user_id=user.user_id if user else None, visitor_id=visitor,
-                          model=model if user else guest_model, role=user.role if user else "guest",
+                          model=model if user else None, role=user.role if user else "guest",
                           mode=body.mode)
     out = result.to_dict()
     out["can_export"] = bool(user and user.role in ANALYST_ROLES and result.sql and result.status == "ok")

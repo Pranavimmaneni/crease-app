@@ -8,7 +8,7 @@ ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
 ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('user', 'analyst', 'admin'));
 GRANT UPDATE (role) ON users TO crease_app;  -- an admin upgrades a user to analyst
 
--- 2. Modes, and guests on the model route (5 a day per visitor_hash; decision 23 Nov 2026).
+-- 2. Modes. The guest check is dropped; since 26 Nov 2026 the API keeps guests off the model in code.
 ALTER TABLE query_log DROP CONSTRAINT IF EXISTS query_log_mode_check;
 ALTER TABLE query_log ADD CONSTRAINT query_log_mode_check
     CHECK (mode IN ('stats', 'text', 'rules', 'conditions', 'auction', 'game_plan', 'fixtures', 'mixed'));

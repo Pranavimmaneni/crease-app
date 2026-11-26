@@ -150,8 +150,11 @@ def quota_used(conn: Connection, user_id: int | None, *, visitor: str | None = N
 
 def quota_limit(conn: Connection, role: str, kind: str = "ask") -> int | None:
     """Daily model quota for a role (PRD v2 section 3). None = no quota. Phase 1 DAILY_NEW_QUESTIONS still sets
-    the user's Ask quota until an admin saves a value."""
+    the user's Ask quota until an admin saves a value. Guests: 0, always."""
     from app import appsettings
+
+    if role == "guest":
+        return 0
 
     values = appsettings.get_all(conn)
     key = "quota_game_plan" if kind == "game_plan" else "quota_ask"
@@ -177,11 +180,11 @@ def quota(conn: Connection, user_id: int | None, role: str, visitor: str | None 
 def reserve(conn: Connection, user_id: int | None, qt_id: int, visitor: str, *, role: str = "user",
             kind: str = "ask") -> tuple[int | None, int | None]:
     """Take one of today's model questions. Returns (query_id or None when the quota is used up, questions left;
-    None left = no quota). Guests are counted by visitor_hash, and only after db/phase3_app.sql."""
+    None left = no quota). Guests never get one."""
     from app import appsettings
 
-    if user_id is None and not appsettings.migrated(conn):
-        return None, 0  # the Phase 1 schema does not allow a guest row on the model route
+    if user_id is None or role == "guest":
+        return None, 0  # guests never use the model
     limit = quota_limit(conn, role, kind)
     lock_key = user_id if user_id is not None else int(visitor[:7], 16)
     with conn.transaction():
@@ -413,13 +416,10 @@ def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str
                                len(run.rows), result.ms)
         return result
 
-    # 2. Quota and the daily spend cap. Guests get a small quota per visitor_hash once the Phase 3 schema is in.
+    # 2. Only a signed-in user reaches the model (guests never do), within the quota and the daily spend cap.
     from app import appsettings
 
-    # The Phase 1 engine (a model with generate()) has no guest quota: guests never reach it.
-    guest_ok = user_id is not None or (not hasattr(model, "generate") and appsettings.migrated(conn)
-                                       and (quota_limit(conn, "guest") or 0) > 0)
-    if model is None or not guest_ok:
+    if model is None or user_id is None:
         result.status = "sign_in"
         result.message = f"This is a new question. Sign in to ask it ({quota_limit(conn, 'user')} new questions " \
                          "a day, free)."
