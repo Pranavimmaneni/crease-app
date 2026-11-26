@@ -451,3 +451,6 @@ def test_first_innings_average_must_leave_out_no_result_matches():
     assert any("no-result" in p for p in ac.rule_problems(bad))
     good = bad.replace("NOT s.is_super_over", "NOT s.is_super_over AND m.result IS DISTINCT FROM 'no result'")
     assert not any("no-result" in p for p in ac.rule_problems(good))
+    via_context = "SELECT v.name, AVG(c.inn1_runs) FROM core_match_context c JOIN core_venue v ON v.venue_id = c.venue_id"
+    assert any("no-result" in p for p in ac.rule_problems(via_context))
+    assert not any("no-result" in p for p in ac.rule_problems(via_context + " WHERE c.result IS DISTINCT FROM 'no result'"))
