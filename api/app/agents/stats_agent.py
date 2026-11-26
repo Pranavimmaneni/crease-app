@@ -211,13 +211,23 @@ def _count_balls_in_code(ctx: ToolContext, answer: dict) -> str | None:
 
 
 def _default_main_query(ctx: ToolContext, answer: dict) -> None:
-    """No main_query_id in an answer: use the last run_sql result. Claude often leaves this optional field out
-    and sends the same input again after the error (gate run, 26 Nov). The number check still runs on it."""
+    """No main_query_id in an answer: use the run_sql result whose rows hold the most numbers of the answer
+    (on a tie, the later one). Claude often leaves this optional field out and sends the same input again after
+    the error (gate run, 26 Nov). The last query alone is not enough: in Q036 it was a look-only query on one
+    innings. The number and counting-rule checks still run on the chosen query."""
     if answer.get("status") != "answered" or answer.get("main_query_id") is not None:
         return
     run_sql_ids = [qid for qid, q in ctx.queries.items() if not q.get("balls_sql")]
-    if run_sql_ids:
-        answer["main_query_id"] = max(run_sql_ids)
+    if not run_sql_ids:
+        return
+    stated = answer_check.numbers_in_text(answer.get("answer") or "")
+
+    def held(qid: int) -> int:
+        nums: set[float] = set()
+        answer_check._walk(ctx.queries[qid].get("rows"), nums, [])
+        return sum(answer_check.number_supported(v, d, nums) for v, d, _ in stated)
+
+    answer["main_query_id"] = max(run_sql_ids, key=lambda qid: (held(qid), qid))
 
 
 def submit_tool(question: str) -> Tool:

@@ -454,3 +454,18 @@ def test_first_innings_average_must_leave_out_no_result_matches():
     via_context = "SELECT v.name, AVG(c.inn1_runs) FROM core_match_context c JOIN core_venue v ON v.venue_id = c.venue_id"
     assert any("no-result" in p for p in ac.rule_problems(via_context))
     assert not any("no-result" in p for p in ac.rule_problems(via_context + " WHERE c.result IS DISTINCT FROM 'no result'"))
+
+
+@needs_warehouse
+def test_missing_main_query_id_picks_the_query_that_holds_the_numbers():
+    """Q036 (26 Nov): the answer query came first, then a look-only query; the last query was the wrong pick."""
+    look = "SELECT b.over_no, b.ball_seq FROM core_ball b WHERE b.batter_id = 4196 AND NOT b.is_super_over LIMIT 3"
+
+    def submit(res):
+        return [("submit_answer", {"status": "answered", "balls_sql": KOHLI_BALLS, "sample_balls": 640,
+                                   "answer": "Virat Kohli scored 973 runs off 640 balls in 16 matches in IPL 2016."})]
+    p = FakeProvider([[("run_sql", {"sql": KOHLI_SQL, "purpose": "runs"}),
+                       ("run_sql", {"sql": look, "purpose": "look"})], submit])
+    a = stats_agent.answer(Q_KOHLI, p, ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
+    assert a.status == "answered" and a.turns == 2, a.problems
+    assert "973" in a.text and a.sql and "SUM" in a.sql.upper()
