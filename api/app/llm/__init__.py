@@ -21,6 +21,8 @@ def configured() -> bool:
 @lru_cache
 def get_provider() -> Provider:
     name = provider_name()
+    if name in KEY_VARS and not configured():  # fail clearly now, not with an SDK error at the first call
+        raise ModelError(f"{name} provider is not configured (no {KEY_VARS[name]})", kind="config")
     try:
         if name == "ANTHROPIC":
             from app.llm.anthropic_provider import AnthropicProvider
@@ -42,6 +44,10 @@ class LazyProvider:
     name = "lazy"
 
     def __getattr__(self, attr):
+        # 'generate' is the Phase 1 model method: a provider never has it. Answer without building the provider,
+        # so hasattr(model, "generate") works with no key.
+        if attr == "generate" or attr.startswith("__"):
+            raise AttributeError(attr)
         return getattr(get_provider(), attr)
 
     def chat(self, role, **kw):

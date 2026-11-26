@@ -334,6 +334,26 @@ def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str
                                    len(served["rows"]), result.ms)
             return result
         cached = None  # rows changed (or SQL no longer valid): answer it again
+    if cached and (cached["result_shape"] or {}).get("kind") == "admin_v1":  # an admin's fix, on the warehouse
+        from app.routers.admin import check_and_run_warehouse
+
+        out = check_and_run_warehouse(cached["sql_text"])
+        if not isinstance(out, str):
+            checked_v1, run_v1 = out
+            shape = cached["result_shape"] or {}
+            result.route, result.status, result.sql, result.checked = "saved", run_v1.status, checked_v1.sql, True
+            try:
+                _answer_from(result, run_v1, cached["answer_template"] or "", shape.get("big_number"),
+                             shape.get("unit", ""))
+            except answer.AnswerError:
+                result.sentence = ""
+            with conn.transaction():
+                conn.execute("UPDATE ask_cache SET hits = hits + 1 WHERE body_hash = %(h)s", {"h": cached["body_hash"]})
+            result.ms = elapsed()
+            result.query_id = _log(conn, qt_id, visitor, user_id, "saved", run_v1.status, checked_v1.sql, None,
+                                   len(run_v1.rows), result.ms)
+            return result
+        cached = None  # the fix no longer passes the guard: answer it again
     if cached:
         checked = sqlcheck.check(cached["sql_text"])
         run = runner.run(checked.sql) if checked.ok else None
@@ -396,7 +416,9 @@ def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str
     # 2. Quota and the daily spend cap. Guests get a small quota per visitor_hash once the Phase 3 schema is in.
     from app import appsettings
 
-    guest_ok = user_id is not None or (appsettings.migrated(conn) and (quota_limit(conn, "guest") or 0) > 0)
+    # The Phase 1 engine (a model with generate()) has no guest quota: guests never reach it.
+    guest_ok = user_id is not None or (not hasattr(model, "generate") and appsettings.migrated(conn)
+                                       and (quota_limit(conn, "guest") or 0) > 0)
     if model is None or not guest_ok:
         result.status = "sign_in"
         result.message = f"This is a new question. Sign in to ask it ({quota_limit(conn, 'user')} new questions " \

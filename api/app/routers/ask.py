@@ -64,7 +64,10 @@ def ask(body: AskBody, request: Request, visitor: str = Depends(visitor_id),
     if user is None:
         accounts.check_limit(accounts.GUEST_ASK_LIMIT, request)
     # Guests reach the model only with the Ask v1 engine (the Phase 1 engine has no guest quota).
-    guest_model = None if hasattr(model, "generate") else model
+    # With no model key, guests keep the Phase 1 answer (sign in) instead of a model error.
+    from app import llm
+
+    guest_model = None if hasattr(model, "generate") or not llm.configured() else model
     result = pipeline.ask(conn, body.question, user_id=user.user_id if user else None, visitor_id=visitor,
                           model=model if user else guest_model, role=user.role if user else "guest",
                           mode=body.mode)

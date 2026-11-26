@@ -177,6 +177,8 @@ def test_gameplan_endpoint_streams_inputs_then_a_checked_plan(tx_client, monkeyp
     plan = good_plan(x)
     monkeypatch.setattr(route, "LazyProvider", lambda: FakeProvider([[("submit_plan", plan)]]))
     monkeypatch.setattr(route.llm, "configured", lambda: True)
+    finished = []  # the stream logs on its own pooled connection, which cannot see this test's rows
+    monkeypatch.setattr(route, "_finish", lambda *a, **k: finished.append(a[1]))
     make_user(tx_client.conn, "planner@crease.test")
     h = {"X-Requested-With": "crease"}
     assert tx_client.post("/api/auth/signin", json={"email": "planner@crease.test", "password": "test-password-1"},
@@ -186,6 +188,7 @@ def test_gameplan_endpoint_streams_inputs_then_a_checked_plan(tx_client, monkeyp
     assert [e["stage"] for e in events] == ["inputs", "plan"], events
     assert events[0]["opponent"] == "Chennai Super Kings" and len(events[0]["likely_xi"]) == 11
     assert events[1]["plan"]["batters"][0]["weaknesses"]
+    assert finished == ["ok"]
 
 
 def test_gameplan_without_a_model_streams_the_data_and_keeps_the_quota(tx_client, monkeypatch):

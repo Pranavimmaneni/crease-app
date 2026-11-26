@@ -14,8 +14,10 @@ from tests.conftest import make_user, needs_db
 
 pytestmark = needs_db
 HEADERS = {"X-Requested-With": "crease"}
-FIXED_SQL = ("SELECT p.full_name AS player, SUM(m.sixes) AS sixes FROM mv_batter_phase m "
-             "JOIN players p ON p.player_id = m.batter_id WHERE m.batter_id = 3410 GROUP BY p.full_name")
+# Ask v1 (the default engine): admin SQL runs on the warehouse through the same SQL guard as the stats agent.
+FIXED_SQL = ("SELECT pl.full_name AS player, SUM(CASE WHEN b.is_six THEN 1 ELSE 0 END) AS sixes FROM core_ball b "
+             "JOIN core_player pl ON pl.player_id = b.batter_id WHERE b.batter_id = 4232 AND NOT b.is_super_over "
+             "GROUP BY pl.full_name")
 
 
 def signed_in(client, role):
@@ -73,12 +75,13 @@ def test_review_queue_lists_failed_and_flagged(tx_client):
 def test_admin_sql_passes_the_same_check(tx_client):
     signed_in(tx_client, "admin")
     query_id = open_question(tx_client.conn, "review test: sql check")
-    for bad in ("DELETE FROM players WHERE player_id = 1", "SELECT * FROM users",
-                "SELECT pg_sleep(10) FROM players"):
+    for bad in ("DELETE FROM core_player WHERE player_id = 1", "SELECT * FROM users",
+                "SELECT pg_sleep(10) FROM core_player"):
         r = tx_client.post(f"/api/admin/review/{query_id}/test", json={"sql": bad}, headers=HEADERS)
         assert r.status_code == 422, bad
     good = tx_client.post(f"/api/admin/review/{query_id}/test", json={"sql": FIXED_SQL}, headers=HEADERS).json()
-    assert good["columns"] == ["player", "sixes"] and good["sql"].endswith("LIMIT 200")
+    assert good["columns"] == ["player", "sixes"] and good["sql"].endswith("LIMIT 1001")
+    assert good["rows"][0][0] == "Andre Russell" and good["rows"][0][1] > 0
 
 
 def test_approve_saves_example_and_answer(tx_client):
@@ -101,7 +104,8 @@ def test_approve_saves_example_and_answer(tx_client):
     assert example["question"] == question and example["source_query_id"] == first
     # The same question is now a free saved answer that uses the fixed SQL.
     again = tx_client.post("/api/ask", json={"question": question}, headers=HEADERS).json()
-    assert again["route"] == "saved" and again["sentence"] == body["sentence"]
+    assert again["route"] == "saved" and again["sentence"] == body["sentence"] and again["checked"]
+    assert "core_ball" in again["sql"]
 
 
 def test_dismiss(tx_client):

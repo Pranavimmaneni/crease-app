@@ -43,6 +43,13 @@ def test_flag_only_your_own_answer(client, made):
     body = client.post("/api/ask", json={"question": "Who gets Kohli out?"}, headers=HEADERS).json()
     made.append(body["query_id"])
     assert client.post(f"/api/ask/{body['query_id']}/flag", headers=HEADERS).json() == {"flagged": True}
-    other = client.post(f"/api/ask/{body['query_id']}/flag", headers=HEADERS,
-                        cookies={"crease_visitor": "someone-else-entirely-0000"})
+    # Another browser: its own client, so it has its own visitor cookie (a per-request cookie would be ignored,
+    # because the shared client already keeps the first visitor cookie).
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    with TestClient(app) as other_browser:
+        other_browser.cookies.set("crease_visitor", "someone-else-entirely-0000")
+        other = other_browser.post(f"/api/ask/{body['query_id']}/flag", headers=HEADERS)
     assert other.status_code == 404
