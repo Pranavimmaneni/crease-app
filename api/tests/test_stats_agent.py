@@ -425,3 +425,20 @@ def test_a_later_submit_in_the_same_turn_cannot_replace_the_answer():
 
 def test_balls_sql_is_a_required_field():
     assert "balls_sql" in stats_agent.SUBMIT_SCHEMA["required"]
+
+
+@needs_warehouse
+def test_missing_main_query_id_uses_the_last_run_sql():
+    """Claude left out main_query_id in 7 of 20 gate answers (26 Nov); code fills it and still checks the numbers."""
+    def submit(res):
+        return [("submit_answer", {"status": "answered", "balls_sql": KOHLI_BALLS, "sample_balls": 640,
+                                   "answer": "Virat Kohli scored 973 runs off 640 balls in 16 matches in IPL 2016."})]
+    p = FakeProvider([[("run_sql", {"sql": KOHLI_SQL, "purpose": "runs"})], submit])
+    a = stats_agent.answer(Q_KOHLI, p, ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
+    assert a.status == "answered" and a.turns == 2, a.problems
+
+    def wrong(res):  # a number that is in no tool result still fails
+        return [("submit_answer", {"status": "answered", "balls_sql": "", "answer": "Virat Kohli scored 99999 runs."})]
+    p = FakeProvider([[("run_sql", {"sql": KOHLI_SQL, "purpose": "runs"})], wrong, wrong, wrong])
+    a = stats_agent.answer(Q_KOHLI, p, ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
+    assert a.status == "unchecked"

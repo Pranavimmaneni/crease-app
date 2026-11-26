@@ -207,11 +207,22 @@ def _count_balls_in_code(ctx: ToolContext, answer: dict) -> str | None:
     return None
 
 
+def _default_main_query(ctx: ToolContext, answer: dict) -> None:
+    """No main_query_id in an answer: use the last run_sql result. Claude often leaves this optional field out
+    and sends the same input again after the error (gate run, 26 Nov). The number check still runs on it."""
+    if answer.get("status") != "answered" or answer.get("main_query_id") is not None:
+        return
+    run_sql_ids = [qid for qid, q in ctx.queries.items() if not q.get("balls_sql")]
+    if run_sql_ids:
+        answer["main_query_id"] = max(run_sql_ids)
+
+
 def submit_tool(question: str) -> Tool:
     def submit_answer(ctx: ToolContext, **answer) -> dict:
         if ctx.answer is not None:  # a later call in the same turn must not replace the accepted answer
             return {"error": "an answer is already submitted; stop"}
         ctx.submits += 1
+        _default_main_query(ctx, answer)
         balls_error = _count_balls_in_code(ctx, answer)
         problems = ([balls_error] if balls_error else []) + answer_check.check(answer, ctx, question)
         if problems and ctx.submits < MAX_SUBMITS:
