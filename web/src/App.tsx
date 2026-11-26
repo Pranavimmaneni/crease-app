@@ -2,7 +2,12 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import Layout from './components/Layout'
 import { AuthProvider } from './lib/auth'
+import About from './pages/About'
 import Account from './pages/Account'
+import Auction from './pages/Auction'
+import Fixtures from './pages/Fixtures'
+import GamePlan from './pages/GamePlan'
+import More from './pages/More'
 import Admin from './pages/Admin'
 import { Page } from './components/ui'
 import Ask from './pages/Ask'
@@ -48,6 +53,11 @@ export default function App() {
           <Route path="venues" element={<Venues />} />
           <Route path="venues/:id" element={<Venue />} />
           <Route path="account" element={<Account />} />
+          <Route path="auction" element={<Auction />} />
+          <Route path="gameplan" element={<GamePlan />} />
+          <Route path="fixtures" element={<Fixtures />} />
+          <Route path="about" element={<About />} />
+          <Route path="more" element={<More />} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

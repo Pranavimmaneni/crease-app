@@ -2,11 +2,13 @@
 
 POST requests need the header X-Requested-With: crease (CSRF rule, docs/PRD.md "Non-functional").
 A random visitor cookie identifies a browser; only its salted hash is stored (query_log.visitor_hash).
-Guests get saved answers and templates only (30 asks a minute per IP). Signed-in users can also send
-new questions to the model, 10 a day.
+Saved answers and templates are free for everyone (guests: 30 asks a minute per IP). New questions go to the
+model within a daily quota per user type (app/appsettings.py) and the daily spend cap. Analysts and admins
+also get the SQL behind the sample and a CSV of the computed result.
 """
 import secrets
 from functools import lru_cache
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
@@ -49,6 +51,10 @@ def get_model() -> Model | LazyProvider:
 
 class AskBody(BaseModel):
     question: str = Field(min_length=3, max_length=300)
+    mode: Literal["stats", "text"] | None = None  # the user's own choice from the mode chips
+
+
+ANALYST_ROLES = ("analyst", "admin")
 
 
 @router.post("", dependencies=[Depends(require_csrf_header)])
@@ -57,9 +63,60 @@ def ask(body: AskBody, request: Request, visitor: str = Depends(visitor_id),
         conn: Connection = Depends(get_conn)) -> dict:
     if user is None:
         accounts.check_limit(accounts.GUEST_ASK_LIMIT, request)
+    # Guests reach the model only with the Ask v1 engine (the Phase 1 engine has no guest quota).
+    guest_model = None if hasattr(model, "generate") else model
     result = pipeline.ask(conn, body.question, user_id=user.user_id if user else None, visitor_id=visitor,
-                          model=model if user else None)
-    return jsonable_encoder(result.to_dict())
+                          model=model if user else guest_model, role=user.role if user else "guest",
+                          mode=body.mode)
+    out = result.to_dict()
+    out["can_export"] = bool(user and user.role in ANALYST_ROLES and result.sql and result.status == "ok")
+    if not (user and user.role in ANALYST_ROLES):
+        out["balls_sql"] = None  # the SQL behind the sample is an Analyst feature (PRD v2 section 3)
+    return jsonable_encoder(out)
+
+
+@router.get("/{query_id}/export.csv")
+def export_csv(query_id: int, user: User = Depends(accounts.require_user), conn: Connection = Depends(get_conn)):
+    """CSV of the computed result of one of your answers (Analyst and Admin only). The logged SQL runs again
+    through the SQL guard on the Ask warehouse. Computed numbers only, never text."""
+    import csv
+    import io
+
+    from app.data import sqlguard
+    from app.data.allowlist import ask_tables
+    from app.data.warehouse import QueryError, QueryTimeout, ask_warehouse
+
+    if user.role not in ANALYST_ROLES:
+        raise HTTPException(status_code=403, detail="CSV export is for Analysts. Ask an admin to upgrade you.")
+    row = conn.execute(
+        """SELECT q.sql_text, q.user_id, q.route, t.body AS question FROM query_log q
+           JOIN question_texts t ON t.question_text_id = q.question_text_id WHERE q.query_id = %(q)s""",
+        {"q": query_id}).fetchone()
+    if row is None or not row["sql_text"] or (row["user_id"] != user.user_id and user.role != "admin"):
+        raise HTTPException(status_code=404, detail="Answer not found")
+    if row["route"] == "template":  # template SQL has bound parameters: run the template again
+        from app.ask import templates_v2
+
+        t = templates_v2.answer(row["question"])
+        if t is None:
+            raise HTTPException(status_code=400, detail="This answer could not run now.")
+        columns, rows = t.columns, t.rows
+    else:
+        wh = ask_warehouse()
+        verdict = sqlguard.check(row["sql_text"], allowed=ask_tables(), dialect=wh.backend)
+        if not verdict.ok:
+            raise HTTPException(status_code=400, detail="This answer's SQL does not pass the SQL guard now.")
+        try:
+            res = wh.query(verdict.sql, max_rows=sqlguard.MODEL_ROWS)
+        except (QueryError, QueryTimeout):
+            raise HTTPException(status_code=400, detail="This answer's SQL could not run now.") from None
+        columns, rows = res.columns, res.rows
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(columns)
+    writer.writerows(rows)
+    return Response(buf.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="crease-answer-{query_id}.csv"'})
 
 
 @router.post("/{query_id}/flag", dependencies=[Depends(require_csrf_header)])

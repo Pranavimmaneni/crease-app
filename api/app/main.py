@@ -5,7 +5,7 @@ from fastapi import FastAPI
 
 from app.ask.runner import close_ask_pool
 from app.db import close_pool
-from app.routers import admin, ask, auth, gameplan, pages
+from app.routers import admin, admin_ops, ask, auction, auth, gameplan, info, pages
 
 
 @asynccontextmanager
@@ -20,7 +20,11 @@ app.include_router(pages.router)
 app.include_router(ask.router)
 app.include_router(auth.router)
 app.include_router(admin.router)
+app.include_router(admin_ops.router)
 app.include_router(gameplan.router)
+app.include_router(auction.router)
+app.include_router(auction.admin)
+app.include_router(info.router)
 
 
 @app.get("/api/health")

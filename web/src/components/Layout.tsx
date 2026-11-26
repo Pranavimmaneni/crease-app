@@ -5,17 +5,31 @@ import { useFilters, withFilters } from '../lib/filters'
 import { AccountLink, QuotaBar } from './Account'
 import { OfflineBanner } from './Offline'
 
+// Phone: 5 bottom tabs. Desktop: the top nav has every section.
 const TABS = [
   { to: '/', label: 'Home', end: true },
   { to: '/players', label: 'Players' },
+  { to: '/venues', label: 'Venues' },
+  { to: '/auction', label: 'Auction' },
+  { to: '/more', label: 'More' },
+]
+const DESKTOP = [
+  { to: '/players', label: 'Players' },
   { to: '/matchups', label: 'Matchups' },
   { to: '/venues', label: 'Venues' },
+  { to: '/auction', label: 'Auction' },
+  { to: '/gameplan', label: 'Game plan' },
+  { to: '/fixtures', label: 'Fixtures' },
 ]
+const MORE = ['/more', '/matchups', '/gameplan', '/fixtures', '/about', '/account', '/ask']
 
 const ACTIVE_DESKTOP: Record<string, string> = {
   '/players': 'bg-blue',
   '/matchups': 'bg-purple',
   '/venues': 'bg-green',
+  '/auction': 'bg-orange',
+  '/gameplan': 'bg-blue',
+  '/fixtures': 'bg-purple',
 }
 
 export function Logo() {
@@ -43,7 +57,7 @@ function DesktopSearch() {
     if (text.trim().length >= 2) navigate(`/players?q=${encodeURIComponent(text.trim())}`)
   }
   return (
-    <form onSubmit={submit} role="search" className="flex h-10 w-full max-w-[510px] items-center gap-2 bg-surface px-4">
+    <form onSubmit={submit} role="search" className="flex h-10 w-full min-w-[150px] max-w-[510px] items-center gap-2 bg-surface px-4">
       <span className="text-muted">
         <SearchIcon />
       </span>
@@ -81,16 +95,16 @@ export default function Layout() {
 
       {/* Desktop top nav */}
       <header className="hidden h-16 items-center bg-ink lg:flex">
-        <div className="mx-auto flex w-full max-w-[1440px] items-center gap-6 px-[76px]">
+        <div className="mx-auto flex w-full max-w-[1440px] items-center gap-4 px-6 xl:gap-6 xl:px-[76px]">
           <Logo />
           <DesktopSearch />
           <nav aria-label="Main" className="flex items-stretch gap-1">
-            {TABS.slice(1).map((tab) => (
+            {DESKTOP.map((tab) => (
               <NavLink
                 key={tab.to}
                 to={withFilters(tab.to, filters)}
                 className={({ isActive }) =>
-                  `label flex h-10 -skew-x-6 items-center px-4 text-[13px] ${isActive ? `${ACTIVE_DESKTOP[tab.to]} text-white` : 'text-paper hover:text-volt'}`
+                  `label flex h-10 -skew-x-6 items-center whitespace-nowrap px-3 text-[13px] xl:px-4 ${isActive ? `${ACTIVE_DESKTOP[tab.to]} text-white` : 'text-paper hover:text-volt'}`
                 }
               >
                 <span className="skew-x-6">{tab.label}</span>
@@ -108,21 +122,26 @@ export default function Layout() {
 
       <main id="main" className="pb-24 lg:pb-16">
         <Outlet />
+        <footer className="mx-auto mt-12 flex w-full max-w-[1440px] flex-wrap gap-4 px-4 text-xs text-muted lg:px-[76px]">
+          <Link to="/about" className="hover:text-paper">About, sources and licences</Link>
+          <Link to="/fixtures" className="hover:text-paper">Fixtures</Link>
+          <Link to="/gameplan" className="hover:text-paper">Game plan</Link>
+        </footer>
       </main>
 
       {/* Phone and tablet bottom tabs */}
       <nav
         aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-40 grid h-[76px] grid-cols-4 border-t border-line bg-ink pb-[env(safe-area-inset-bottom)] lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 grid h-[76px] grid-cols-5 border-t border-line bg-ink pb-[env(safe-area-inset-bottom)] lg:hidden"
       >
         {TABS.map((tab) => {
-          const active = tab.end ? section === '/' : section === tab.to
+          const active = tab.end ? section === '/' : tab.to === '/more' ? MORE.includes(section) : section === tab.to
           return (
             <NavLink
               key={tab.to}
               to={withFilters(tab.to, filters)}
               aria-current={active ? 'page' : undefined}
-              className={`label relative flex items-center justify-center text-[11px] ${active ? 'text-white' : 'text-muted'}`}
+              className={`label relative flex items-center justify-center text-[10px] tracking-[0.04em] ${active ? 'text-white' : 'text-muted'}`}
             >
               {active && <span className="absolute inset-x-0 top-0 h-[3px] bg-blue" />}
               {tab.label}

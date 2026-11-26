@@ -1,9 +1,12 @@
-"""POST /api/gameplan (PRD v2 4.4). Signed-in users; one plan uses one of the day's model questions.
+"""POST /api/gameplan (PRD v2 4.4). Signed-in users; one plan uses one of the day's game plans.
 
-Streams newline-delimited JSON: first {"stage": "inputs", ...} (likely XI, venue, in about 1 s), then
-{"stage": "plan", ...} with the checked plan, or {"stage": "error", ...}. A plan that fails the code check
-is not shown. The stream uses its own pooled connection for the final log row, because the request's
-connection closes when the response starts.
+Streams newline-delimited JSON: first {"stage": "inputs", ...} with the data the plan is built on (likely XI,
+each batter's weakest cells against bowler kind and phase, the bowlers by phase, the venue record), in about
+1 s. Then {"stage": "plan", ...} with the checked plan, or {"stage": "error", ...}. A plan that fails the code
+check is not shown. With no model key, the stream stops after the inputs with {"stage": "no_model"} and the
+user's quota is not used: the data view still works.
+The stream uses its own pooled connection for the final log row, because the request's connection closes when
+the response starts.
 """
 from __future__ import annotations
 
@@ -16,6 +19,7 @@ from fastapi.responses import StreamingResponse
 from psycopg import Connection
 from pydantic import BaseModel, Field
 
+from app import appsettings, llm
 from app.accounts import User, require_csrf_header, require_user
 from app.ask import pipeline
 from app.ask.agent_step import log_agent_run, set_mode
@@ -52,6 +56,19 @@ def _resolve(name: str, kind: str) -> tuple[int, str]:
     return int(matches[0]["entity_id"]), matches[0]["name"]
 
 
+def data_view(inputs: dict) -> dict:
+    """The computed inputs in a compact form for the page (numbers only; no text)."""
+    batters = []
+    for b in inputs["batters"]:
+        cells = sorted(b.get("weakest_vs_kind_phase") or [], key=lambda c: c["gap"])[:3]
+        batters.append({k: b.get(k) for k in ("player_id", "name", "usual_position", "batting_hand", "balls", "runs",
+                                               "outs", "sr")} | {"weakest": cells})
+    bowlers = [{k: w.get(k) for k in ("player_id", "name", "bowl_kind", "balls", "wickets", "economy", "by_phase",
+                                      "vs_hand")} for w in inputs["bowlers"]]
+    return {"batters": batters, "bowlers": bowlers, "venue": inputs["venue"],
+            "bench": [p["name"] for p in inputs["likely_xi"].get("bench", [])]}
+
+
 @router.post("", dependencies=[Depends(require_csrf_header)])
 def gameplan(body: PlanBody, request: Request, response: Response, visitor: str = Depends(visitor_id),
              user: User = Depends(require_user), conn: Connection = Depends(get_conn)):
@@ -59,12 +76,16 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
     venue_id, venue_name = _resolve(body.venue, "venue")
     own_id = _resolve(body.own_team, "team")[0] if body.own_team else None
     question = f"Game plan v {opp_name} at {venue_name} on {body.date.isoformat()}"
-    qt_id = pipeline._question_text_id(conn, question)
-    query_id, left = pipeline.reserve(conn, user.user_id, qt_id, pipeline.visitor_hash(visitor))
-    if query_id is None:
-        raise HTTPException(status_code=429, detail=f"You have used today's {pipeline.daily_limit()} questions.")
-    set_mode(conn, query_id, "game_plan")
     date = body.date.isoformat()
+    model_ready = llm.configured() and not appsettings.cap_reached(conn, pipeline.quota_timezone())
+    query_id, left = None, None
+    if model_ready:
+        qt_id = pipeline._question_text_id(conn, question)
+        query_id, left = pipeline.reserve(conn, user.user_id, qt_id, pipeline.visitor_hash(visitor), role=user.role,
+                                          kind="game_plan")
+        if query_id is None:
+            raise HTTPException(status_code=429, detail="You have used today's game plans.")
+        set_mode(conn, query_id, "game_plan")
 
     def stream():
         started = time.monotonic()
@@ -72,12 +93,19 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
             inputs = get_gameplan_inputs(opp_id, venue_id, date, own_team_id=own_id)
         except Exception as error:  # noqa: BLE001 - the user gets a short message; the log keeps the type
             yield json.dumps({"stage": "error", "message": "Could not read the data for this plan."}) + "\n"
-            _finish(query_id, "failed", f"inputs: {type(error).__name__}", started)
+            if query_id:
+                _finish(query_id, "failed", f"inputs: {type(error).__name__}", started)
             return
         yield json.dumps({"stage": "inputs", "query_id": query_id, "quota_left": left, "opponent": opp_name,
                           "venue": venue_name, "date": date,
                           "likely_xi": [p["name"] for p in inputs["likely_xi"]["players"]],
-                          "window": inputs["window"], "ms": inputs["ms"]}, default=str) + "\n"
+                          "window": inputs["window"], "ms": inputs["ms"], "data": data_view(inputs)},
+                         default=str) + "\n"
+        if not model_ready:
+            yield json.dumps({"stage": "no_model", "message": "The written plan needs the plan model, which is not "
+                              "on now. The data above is the input the plan would use. Your game plans for "
+                              "today were not used."}) + "\n"
+            return
         try:
             r = make_plan(opp_id, venue_id, date, LazyProvider(), own_team_id=own_id, inputs=inputs)
         except ModelError as error:

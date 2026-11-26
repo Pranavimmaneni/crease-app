@@ -1,0 +1,103 @@
+"""Mock IPL 2027 auction, API side (PRD v2 4.5): pool, price model, team state, plans, state endpoint."""
+import pytest
+
+from app.auction import plans as plans_mod
+from app.auction import pool as pool_mod
+from app.auction import valuation as val
+from tests.warehouse_fixture import needs_warehouse
+
+pytestmark = needs_warehouse
+
+
+@pytest.fixture(scope="module")
+def pool():
+    return pool_mod.derived_pool()
+
+
+def test_overseas_slots_use_the_prd_formula():
+    teams = pool_mod.team_state()
+    assert len(teams) == 10
+    for t in teams:
+        assert t["overseas_slots"] == max(0, min(8 - t["overseas_held"], t["slots"]))
+        assert t["squad_size"] + t["slots"] == pool_mod.SQUAD_MAX
+
+
+def test_pool_is_derived_and_bands_are_ordered(pool):
+    assert pool["source"] == "derived" and "not the official register" in pool["label"]
+    assert 250 <= len(pool["players"]) <= 320
+    ids = [p["id"] for p in pool["players"]]
+    assert len(ids) == len(set(ids))
+    for p in pool["players"]:
+        assert val.MIN_PRICE_CR <= p["p10"] <= p["p50"] <= p["p90"]
+        assert p["base_cr"] in pool_mod.BASE_PRICES_CR
+        assert p["role"] in val.ROLE_CODE
+    # No private text goes to the browser: only these fields.
+    assert set(pool["players"][0]) == {"id", "player_id", "name", "nationality", "overseas", "capped", "role", "bowl",
+                                       "bowl_kind", "bat_hand", "age", "reason", "last_team", "last_price_cr",
+                                       "base_cr", "p10", "p50", "p90", "form"}
+
+
+def test_price_model_beats_the_baselines_on_the_test_seasons(pool):
+    card = pool["model_card"]
+    assert card["train"].endswith("2018-2024") and card["test"].endswith("2025-2026")
+    assert card["mae_cr"] < card["baselines"]["min_base_price"]["mae_cr"]
+    assert card["baselines"]["last_price"]["model_mae_cr_same_rows"] < card["baselines"]["last_price"]["mae_cr"]
+    assert 0.6 <= card["band_coverage_p10_p90"] <= 0.95
+    assert card["spearman"] > 0.5
+
+
+def test_features_use_no_future_data():
+    h = val.load_history()
+    x_early, f_early = val.features(h, 3374, 2022, "2022-02-12")  # Virat Kohli before the 2022 auction
+    x_late, f_late = val.features(h, 3374, 2026, "2025-12-16")
+    assert f_early["matches_3y"] <= f_late["matches_3y"] + 200
+    assert f_early["last_price_season"] is None or f_early["last_price_season"] < 2022
+
+
+def test_plans_have_the_prd_fields_and_differ_by_team(pool):
+    plans = plans_mod.make_all(pool)
+    assert len(plans) == 10
+    fields = {"team", "pool_version", "reviewed_by", "generated_at", "state", "gaps", "overseas_policy", "targets",
+              "modifiers", "history", "manual"}
+    for team, plan in plans.items():
+        assert fields <= set(plan)
+        assert plan["reviewed_by"] is None and plan["source"] == "rules"
+        assert {"purse_cr", "slots", "overseas_slots", "reserve_per_open_slot_cr", "retained"} <= set(plan["state"])
+        assert set(plan["modifiers"]) == {"indian_capped_premium", "uncapped_smat_premium", "age_horizon_yrs",
+                                          "home_venue_fit_w", "captaincy_bonus_cr", "aggression", "bid_war_tolerance"}
+        for t in plan["targets"]:
+            assert t["max_bid_cr"] <= plan["state"]["purse_cr"]
+        if plan["state"]["overseas_slots"] == 0:
+            ids = {p["id"]: p for p in pool["players"]}
+            assert not any(ids[t["player_id"]]["overseas"] for t in plan["targets"])
+    assert len({p["modifiers"]["aggression"] for p in plans.values()}) >= 5
+
+
+def test_state_endpoint_hides_unreviewed_plans(client):
+    r = client.get("/api/auction/state")
+    assert r.status_code == 200
+    j = r.json()
+    assert j["require_review"] is True and j["plans_live"] == 0
+    assert all(t["plan"] is None and t["plan_status"] == "draft" for t in j["teams"])
+    assert j["rules"]["squad_min"] == 18 and j["rules"]["overseas_max"] == 8
+
+
+def test_csv_upload_parsing():
+    rows = "name,overseas,role,player_id,base_cr\n" + "\n".join(f"Player {i},{'yes' if i % 2 else 'no'},bowler,,0.5"
+                                                                for i in range(25))
+    parsed = pool_mod.parse_upload(rows)
+    assert len(parsed) == 25 and parsed[1]["overseas"] and not parsed[0]["overseas"]
+    with pytest.raises(pool_mod.PoolError):
+        pool_mod.parse_upload("name,role\nA,bowler\n")
+    with pytest.raises(pool_mod.PoolError):
+        pool_mod.parse_upload("name,overseas,role\nA,no,bowler\n")  # too few players
+
+
+def test_fixtures_and_about(client):
+    r = client.get("/api/fixtures?days=400&include_past=true")
+    assert r.status_code == 200 and r.json()["fixtures"]
+    assert all(f["match_date"] for f in r.json()["fixtures"])
+    a = client.get("/api/about").json()
+    names = " ".join(s["name"] + s["licence"] for s in a["sources"])
+    for word in ("Cricsheet", "ODC-BY", "CC BY-SA", "CC0", "CC BY-NC"):
+        assert word in names

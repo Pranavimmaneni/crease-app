@@ -26,7 +26,8 @@ def test_sign_up_makes_a_user_and_a_session(tx_client):
     r = sign_up(tx_client, "New-User@Crease.test")
     assert r.status_code == 200
     assert r.json() == {"user": {"email": "new-user@crease.test", "role": "user"},
-                        "quota": {"used": 0, "limit": 10, "left": 10}}
+                        "quota": {"used": 0, "limit": 10, "left": 10},
+                        "game_plans": {"used": 0, "limit": 2, "left": 2}}
     cookie = r.headers["set-cookie"].lower()
     assert "crease_session=" in cookie and "httponly" in cookie and "samesite=lax" in cookie
     user = tx_client.conn.execute("SELECT * FROM users WHERE email = 'new-user@crease.test'").fetchone()
@@ -59,7 +60,7 @@ def test_sign_in_and_sign_out(tx_client):
 
     assert sign_in(tx_client, "MEMBER@crease.test").json()["user"]["email"] == "member@crease.test"
     token = tx_client.cookies.get(accounts.SESSION_COOKIE)
-    assert tx_client.post("/api/auth/signout", headers=HEADERS).json() == {"user": None, "quota": None}
+    assert tx_client.post("/api/auth/signout", headers=HEADERS).json() == {"user": None, "quota": None, "game_plans": None}
     assert tx_client.conn.execute("SELECT COUNT(*) AS n FROM sessions s JOIN users u USING (user_id) "
                                   "WHERE u.email = 'member@crease.test'").fetchone()["n"] == 0
     # The old token no longer works, even if a browser kept it.
@@ -72,7 +73,7 @@ def test_expired_session_is_a_guest(tx_client):
     sign_in(tx_client, "expired@crease.test")
     tx_client.conn.execute("UPDATE sessions SET expires_at = now() - interval '1 second' "
                            "WHERE user_id = (SELECT user_id FROM users WHERE email = 'expired@crease.test')")
-    assert tx_client.get("/api/auth/me").json() == {"user": None, "quota": None}
+    assert tx_client.get("/api/auth/me").json() == {"user": None, "quota": None, "game_plans": None}
 
 
 def test_sign_in_limit_is_10_per_15_minutes(tx_client):

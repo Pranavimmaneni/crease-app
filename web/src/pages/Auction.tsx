@@ -1,0 +1,658 @@
+// Mock IPL 2027 auction (PRD v2 4.5). The user picks 1 franchise; the 9 others are AI teams that bid with the
+// engine in src/auction/engine.ts (no model call per bid). About 50 lots run live with a timer; the rest are
+// simulated, and the user can jump in at any lot.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import {
+  aiStep,
+  closeLot,
+  createAuction,
+  nextPrice,
+  reserveNeeded,
+  simulateLot,
+  startLot,
+  summary,
+  userBid,
+  violations,
+  type Auction as AuctionState,
+  type LiveLot,
+  type LotResult,
+  type Player,
+  type Rules,
+  type TeamInit,
+} from '../auction/engine'
+import { getFresh, postJson, useApi } from '../lib/api'
+import { useAuth } from '../lib/auth'
+import { Empty, ErrorBox, Loading, Page, Tag } from '../components/ui'
+
+interface StateTeam extends TeamInit {
+  plan_status: 'reviewed' | 'draft' | 'none'
+  retained: { name: string; overseas: boolean; role: string }[]
+  total_purse_cr: number
+}
+
+interface AuctionData {
+  pool: {
+    version: number
+    label: string
+    source: string
+    derived: boolean
+    model_card: {
+      mae_cr: number
+      median_ae_cr: number
+      spearman: number
+      band_coverage_p10_p90: number
+      train: string
+      test: string
+    } | null
+  }
+  players: Player[]
+  teams: StateTeam[]
+  rules: Rules & { increments_note: string; rtm_note: string; lot_seconds: number[] }
+  plans_live: number
+  require_review: boolean
+}
+
+interface SavedRun {
+  run_id: number
+  pool_version: number
+  team: string
+  seed: number
+  created_at: string
+  summary: ReturnType<typeof summary>
+}
+
+const cr = (x: number | null | undefined) => (x === null || x === undefined ? '–' : `₹${x.toFixed(2)} cr`)
+const ROLE: Record<string, string> = { batter: 'Batter', keeper: 'Wicketkeeper', allrounder: 'All-rounder', bowler: 'Bowler' }
+const LIVE_LOTS = 50
+
+function roleText(p: Player) {
+  const kind = p.bowl && (p.role === 'bowler' || p.role === 'allrounder') ? ` (${p.bowl})` : ''
+  return `${ROLE[p.role]}${kind}`
+}
+
+// ---------------------------------------------------------------- set-up
+
+function Setup({ data, onStart }: { data: AuctionData; onStart: (team: string, seconds: number, seed: number) => void }) {
+  const [team, setTeam] = useState<string | null>(null)
+  const [seconds, setSeconds] = useState(10)
+  const [seed] = useState(() => Math.floor(Math.random() * 1_000_000))
+  const card = data.pool.model_card
+  return (
+    <Page className="py-6">
+      <p className="label text-[11px] text-volt">Mock IPL 2027 auction</p>
+      <h1 className="display mt-2 text-[44px] uppercase lg:text-[80px]">Pick your franchise</h1>
+      <p className="mt-3 max-w-[760px] text-[15px] text-muted">
+        You bid for one team. The other 9 are AI teams. Each AI team has its own purse, open slots, squad needs and
+        bidding style. The AI bids come from code in your browser, so an auction costs nothing and works offline.
+      </p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {data.pool.derived && <Tag>{data.pool.label}</Tag>}
+        <Tag tone="green">{data.players.length} players in the pool</Tag>
+        <Tag tone="green">
+          {data.plans_live} of 10 team plans reviewed{data.plans_live < 10 ? ': other teams bid on price bands and needs' : ''}
+        </Tag>
+      </div>
+
+      <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        {data.teams.map((t) => (
+          <button
+            key={t.team}
+            onClick={() => setTeam(t.team)}
+            aria-pressed={team === t.team}
+            className={`p-4 text-left ${team === t.team ? 'bg-volt text-ink' : 'bg-surface hover:bg-line'}`}
+          >
+            <p className="display text-[34px] uppercase">{t.team}</p>
+            <p className="text-[13px] font-semibold">{t.name}</p>
+            <dl className="mt-3 grid grid-cols-3 gap-1 text-[12px]">
+              <div>
+                <dt className="label text-[9px] opacity-70">Purse</dt>
+                <dd className="font-bold">₹{t.purse_cr}</dd>
+              </div>
+              <div>
+                <dt className="label text-[9px] opacity-70">Slots</dt>
+                <dd className="font-bold">{t.slots}</dd>
+              </div>
+              <div>
+                <dt className="label text-[9px] opacity-70">Overseas</dt>
+                <dd className="font-bold">{t.overseas_slots}</dd>
+              </div>
+            </dl>
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-6 flex flex-wrap items-end gap-4">
+        <fieldset>
+          <legend className="label text-[11px] text-muted">Time for each lot</legend>
+          <div className="mt-2 flex gap-1">
+            {data.rules.lot_seconds.map((s) => (
+              <button
+                key={s}
+                onClick={() => setSeconds(s)}
+                aria-pressed={seconds === s}
+                className={`h-11 min-w-14 px-3 text-sm font-bold ${seconds === s ? 'bg-paper text-ink' : 'border border-line-strong'}`}
+              >
+                {s} s
+              </button>
+            ))}
+          </div>
+        </fieldset>
+        <button
+          disabled={!team}
+          onClick={() => team && onStart(team, seconds, seed)}
+          className="display h-14 bg-volt px-8 text-[26px] text-ink uppercase disabled:opacity-40"
+        >
+          Start the auction
+        </button>
+        <p className="text-xs text-muted">Seed {seed}. The same seed gives the same AI behaviour.</p>
+      </div>
+
+      <section className="mt-8 grid gap-4 lg:grid-cols-2">
+        <div className="bg-surface p-4 text-sm">
+          <h2 className="label text-[11px]">Rules</h2>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-muted">
+            <li>
+              Squad of {data.rules.squad_min} to {data.rules.squad_max} players, at most {data.rules.overseas_max} overseas.
+            </li>
+            <li>You must keep enough purse to reach {data.rules.squad_min} players at ₹0.30 cr each.</li>
+            <li>{data.rules.increments_note}</li>
+            <li>{data.rules.rtm_note}</li>
+            <li>About {LIVE_LOTS} lots run live. The rest are simulated quickly; press "Jump in" to bid on any of them.</li>
+          </ul>
+        </div>
+        {card && (
+          <div className="bg-surface p-4 text-sm">
+            <h2 className="label text-[11px]">Price bands</h2>
+            <p className="mt-2 text-muted">
+              Each player has a P10-P90 price band from a model trained on IPL sales ({card.train}) and tested on{' '}
+              {card.test}. On the test sales the middle error was ₹{card.median_ae_cr} cr, the rank correlation{' '}
+              {card.spearman}, and {Math.round(card.band_coverage_p10_p90 * 100)}% of prices were inside the band. Prices
+              are ranges, not promises.
+            </p>
+          </div>
+        )}
+      </section>
+      <SavedRuns />
+    </Page>
+  )
+}
+
+function SavedRuns() {
+  const { user } = useAuth()
+  const [runs, setRuns] = useState<SavedRun[] | null>(null)
+  useEffect(() => {
+    if (!user) return
+    getFresh<{ runs: SavedRun[] }>('/api/auction/runs')
+      .then((r) => setRuns(r.runs))
+      .catch(() => setRuns([]))
+  }, [user])
+  if (!user || !runs?.length) return null
+  return (
+    <section className="mt-8">
+      <h2 className="display text-[28px] uppercase">Your saved runs</h2>
+      <ul className="mt-3 divide-y divide-line">
+        {runs.slice(0, 10).map((r) => {
+          const mine = r.summary.teams.find((t) => t.team === r.team)
+          return (
+            <li key={r.run_id} className="flex flex-wrap items-baseline gap-x-4 py-2 text-sm">
+              <span className="font-bold">{r.team}</span>
+              <span className="text-muted">{new Date(r.created_at).toLocaleString()}</span>
+              <span>
+                {mine?.buys.length ?? 0} buys, {cr(mine?.spend_cr)} spent, squad {mine?.squad}
+              </span>
+              <span className="text-muted">seed {r.seed}</span>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
+// ---------------------------------------------------------------- live auction
+
+function PlayerCard({ p }: { p: Player }) {
+  const f = p.form ?? {}
+  return (
+    <div>
+      <div className="flex flex-wrap gap-2">
+        <Tag>{p.overseas ? 'Overseas' : 'Indian'}</Tag>
+        <Tag tone="green">{p.capped ? 'Capped' : 'Uncapped'}</Tag>
+        {p.age !== null && <span className="label self-center text-[10px] text-muted">Age {p.age}</span>}
+      </div>
+      <h2 className="display mt-3 text-[44px] uppercase lg:text-[64px]">{p.name}</h2>
+      <p className="text-[15px] font-semibold">
+        {roleText(p)}
+        {p.nationality ? ` · ${p.nationality}` : ''}
+      </p>
+      <dl className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+        <div>
+          <dt className="label text-[10px] text-muted">Base price (est.)</dt>
+          <dd className="font-bold">{cr(p.base_cr)}</dd>
+        </div>
+        <div>
+          <dt className="label text-[10px] text-muted">Price band P10-P90</dt>
+          <dd className="font-bold">
+            ₹{p.p10}-{p.p90} cr
+          </dd>
+        </div>
+        <div>
+          <dt className="label text-[10px] text-muted">Last IPL price</dt>
+          <dd className="font-bold">{p.last_price_cr ? `${cr(p.last_price_cr)}${p.last_team ? ` (${p.last_team})` : ''}` : '–'}</dd>
+        </div>
+        <div>
+          <dt className="label text-[10px] text-muted">T20s, last 24 months</dt>
+          <dd className="font-bold">
+            {f.matches_24m ?? '–'} matches
+            {f.runs_24m ? `, ${f.runs_24m} runs` : ''}
+            {f.sr_24m ? ` (SR ${f.sr_24m})` : ''}
+            {f.wkts_24m ? `, ${f.wkts_24m} wkts` : ''}
+            {f.econ_24m ? ` (econ ${f.econ_24m})` : ''}
+          </dd>
+        </div>
+      </dl>
+      {p.reason && <p className="mt-2 text-xs text-muted">In the pool: {p.reason}.</p>}
+    </div>
+  )
+}
+
+function TeamTable({ a }: { a: AuctionState }) {
+  return (
+    <div className="scroll-x">
+      <table className="w-full min-w-[420px] text-left text-sm">
+        <thead className="label text-[10px] text-muted">
+          <tr>
+            <th className="py-2 pr-3">Team</th>
+            <th className="py-2 pr-3">Purse left</th>
+            <th className="py-2 pr-3">Squad</th>
+            <th className="py-2 pr-3">Overseas</th>
+            <th className="py-2 pr-3">Buys</th>
+          </tr>
+        </thead>
+        <tbody>
+          {a.order.map((c) => {
+            const t = a.teams[c]
+            return (
+              <tr key={c} className={`border-t border-line ${t.isUser ? 'text-volt' : ''}`}>
+                <td className="py-2 pr-3 font-bold">
+                  {c}
+                  {t.isUser ? ' (you)' : ''}
+                </td>
+                <td className="py-2 pr-3">₹{t.purse.toFixed(2)}</td>
+                <td className="py-2 pr-3">{t.squad}</td>
+                <td className="py-2 pr-3">{t.overseas}</td>
+                <td className="py-2 pr-3">{t.bought.length}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function Ticker({ results }: { results: LotResult[] }) {
+  const last = results.slice(-8).reverse()
+  if (!last.length) return null
+  return (
+    <ul className="space-y-1 text-[13px]">
+      {last.map((r) => (
+        <li key={`${r.round}-${r.no}`} className="flex justify-between gap-2 border-b border-line py-1">
+          <span className="truncate">
+            {r.no}. {r.name}
+          </span>
+          <span className={r.sold ? 'font-bold' : 'text-muted'}>{r.sold ? `${r.team} ${cr(r.price)}` : 'Unsold'}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+type Mode = 'live' | 'fast'
+
+function Live({ data, team, seconds, seed, onDone }: {
+  data: AuctionData
+  team: string
+  seconds: number
+  seed: number
+  onDone: (a: AuctionState) => void
+}) {
+  const auction = useRef<AuctionState>(createAuction({ players: data.players, teams: data.teams, rules: data.rules }, { seed, userTeam: team }))
+  const lot = useRef<LiveLot | null>(null)
+  const [, setTick] = useState(0)
+  const bump = useCallback(() => setTick((n) => n + 1), [])
+  const [mode, setMode] = useState<Mode>('live')
+  const deadlineRef = useRef(0) // when the open lot closes (ms); 0 = no clock
+  const setDeadline = (t: number) => {
+    deadlineRef.current = t
+  }
+  const [now, setNow] = useState(() => Date.now())
+  const [message, setMessage] = useState('')
+  const [banner, setBanner] = useState<LotResult | null>(null)
+  const a = auction.current
+
+  const begin = useCallback(() => {
+    const live = startLot(auction.current)
+    lot.current = live
+    setMessage('')
+    setDeadline(Date.now() + seconds * 1000)
+    bump()
+  }, [bump, seconds])
+
+  // Start the first lot (once: React runs effects twice in development).
+  const started = useRef(false)
+  useEffect(() => {
+    if (started.current) return
+    started.current = true
+    begin()
+  }, [begin])
+
+  // Clock.
+  useEffect(() => {
+    if (mode !== 'live') return
+    const id = window.setInterval(() => setNow(Date.now()), 100)
+    return () => window.clearInterval(id)
+  }, [mode])
+
+  // AI bids: one at a time, with a short human-like pause. Each bid restarts the clock. The effect runs again
+  // only when a new bid or a new lot comes in (not on every clock tick).
+  const bidKey = lot.current ? `${lot.current.lot.no}:${lot.current.bids}:${auction.current.round}` : ''
+  useEffect(() => {
+    const live = lot.current
+    if (mode !== 'live' || !live || banner) return
+    const id = window.setTimeout(() => {
+      const bid = aiStep(auction.current, live)
+      if (bid) {
+        setDeadline(Date.now() + seconds * 1000)
+        bump()
+      }
+    }, 300 + Math.random() * 500)
+    return () => window.clearTimeout(id)
+  }, [bidKey, mode, banner, seconds, bump])
+
+  const finishLot = useCallback(() => {
+    const live = lot.current
+    if (!live) return
+    const result = closeLot(auction.current, live, true)
+    lot.current = null
+    setBanner(result)
+    bump()
+    window.setTimeout(() => {
+      setBanner(null)
+      if (auction.current.round === 'done') onDone(auction.current)
+      else if (auction.current.round === 'main' && auction.current.next >= LIVE_LOTS) setMode('fast')
+      else begin()
+    }, 1400)
+  }, [begin, bump, onDone])
+
+  // Time is up: the lot closes. The deadline is read from a ref, so a stale render never closes a new lot.
+  useEffect(() => {
+    const end = deadlineRef.current
+    if (mode === 'live' && lot.current && !banner && end > 0 && now >= end) finishLot()
+  }, [now, mode, banner, finishLot])
+
+  // Fast mode: one simulated lot every 150 ms until the user jumps in or the auction ends.
+  useEffect(() => {
+    if (mode !== 'fast') return
+    lot.current = null
+    const id = window.setInterval(() => {
+      if (auction.current.round === 'done') {
+        window.clearInterval(id)
+        onDone(auction.current)
+        return
+      }
+      simulateLot(auction.current)
+      bump()
+    }, 150)
+    return () => window.clearInterval(id)
+  }, [mode, bump, onDone])
+
+  const jumpIn = () => {
+    setMode('live')
+    begin()
+  }
+  // Pass: you stop bidding; the AI teams finish the lot at once.
+  const pass = () => {
+    const open = lot.current
+    if (!open) return
+    for (let guard = 0; guard < 400 && aiStep(auction.current, open); guard++);
+    finishLot()
+  }
+  const goFast = () => {
+    const open = lot.current
+    if (open) {
+      for (let guard = 0; guard < 400 && aiStep(auction.current, open); guard++);
+      closeLot(auction.current, open)
+      lot.current = null
+    }
+    setMode('fast')
+  }
+  const toEnd = () => {
+    if (lot.current) closeLot(auction.current, lot.current)
+    lot.current = null
+    while (auction.current.round !== 'done') simulateLot(auction.current)
+    onDone(auction.current)
+  }
+
+  const live = lot.current
+  const me = a.teams[team]
+  const bid = () => {
+    if (!live) return
+    const problem = userBid(a, live)
+    setMessage(problem ?? '')
+    if (!problem) {
+      setDeadline(Date.now() + seconds * 1000)
+      bump()
+    }
+  }
+  const left = Math.max(0, deadlineRef.current - now)
+  const total = a.lots.length
+  const reserve = reserveNeeded(me, a.rules, false)
+
+  return (
+    <Page className="py-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="label text-[11px] text-muted">
+          {a.round === 'accelerated' ? 'Accelerated round' : `Lot ${Math.min(a.next + 1, total)} of ${total}`}
+          {live ? ` · ${live.lot.set}` : ''}
+        </p>
+        <div className="flex gap-2">
+          {mode === 'fast' ? (
+            <button onClick={jumpIn} className="label h-10 bg-volt px-4 text-[12px] text-ink">
+              Jump in
+            </button>
+          ) : (
+            <button onClick={goFast} className="label h-10 border border-line-strong px-4 text-[12px]">
+              Simulate quickly
+            </button>
+          )}
+          <button onClick={toEnd} className="label h-10 border border-line-strong px-4 text-[12px]">
+            Simulate to the end
+          </button>
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-6 lg:grid-cols-[1fr_380px]">
+        <section className="bg-surface p-4 lg:p-6" aria-live="polite">
+          {banner ? (
+            <div className="py-10 text-center">
+              <p className="label text-[12px] text-muted">{banner.name}</p>
+              <p className="display mt-2 text-[56px] uppercase">
+                {banner.sold ? `Sold to ${banner.team}` : 'Unsold'}
+              </p>
+              {banner.sold && <p className="display text-[40px] text-volt">{cr(banner.price)}</p>}
+            </div>
+          ) : mode === 'fast' || !live ? (
+            <div className="py-10 text-center">
+              <p className="display text-[40px] uppercase">Simulating</p>
+              <p className="mt-2 text-sm text-muted">Press "Jump in" to bid on the next lot.</p>
+            </div>
+          ) : (
+            <>
+              <PlayerCard p={live.lot.player} />
+              <div className="mt-6 flex flex-wrap items-end gap-4">
+                <div className="bg-volt px-5 py-3 text-ink">
+                  <p className="label text-[10px]">{live.holder ? `Current bid · ${live.holder}` : 'Opening bid'}</p>
+                  <p className="display text-[48px]">{cr(live.price ?? live.lot.player.base_cr)}</p>
+                </div>
+                <button
+                  onClick={bid}
+                  disabled={live.holder === team}
+                  className="display h-16 bg-blue px-6 text-[26px] text-white uppercase disabled:opacity-40"
+                >
+                  Bid {cr(nextPrice(live, a.rules))}
+                </button>
+                <button onClick={live.holder === team ? finishLot : pass} className="label h-16 border border-line-strong px-4 text-[12px]">
+                  {live.holder === team ? 'Close lot' : 'Pass'}
+                </button>
+              </div>
+              <div className="mt-4 h-2 bg-line" role="progressbar" aria-label="Time left" aria-valuenow={Math.ceil(left / 1000)} aria-valuemin={0} aria-valuemax={seconds}>
+                <div className="h-2 bg-volt transition-[width] duration-100" style={{ width: `${(100 * left) / (seconds * 1000)}%` }} />
+              </div>
+              <p className="mt-1 text-xs text-muted">{Math.ceil(left / 1000)} s left · {live.bids} bids</p>
+              {message && (
+                <p role="alert" className="mt-2 text-sm text-orange">
+                  {message}
+                </p>
+              )}
+              {live.history.length > 0 && (
+                <p className="mt-3 text-xs text-muted">
+                  Bids: {live.history.slice(-8).map((h) => `${h.team} ${h.price.toFixed(2)}`).join(' → ')}
+                </p>
+              )}
+            </>
+          )}
+        </section>
+
+        <aside className="space-y-6">
+          <div className="bg-volt p-4 text-ink">
+            <p className="label text-[10px]">You · {me.name}</p>
+            <p className="display mt-1 text-[40px]">₹{me.purse.toFixed(2)} cr</p>
+            <p className="text-sm font-semibold">
+              Squad {me.squad} of {a.rules.squad_min}-{a.rules.squad_max} · overseas {me.overseas} of {a.rules.overseas_max}
+            </p>
+            {reserve > 0 && <p className="mt-1 text-xs">Keep ₹{reserve.toFixed(2)} cr for the minimum squad.</p>}
+            {me.bought.length > 0 && (
+              <ul className="mt-2 text-[13px]">
+                {me.bought.map((b) => (
+                  <li key={b.player_id}>
+                    {b.name} · {cr(b.price)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <div>
+            <h3 className="label text-[11px]">All teams</h3>
+            <TeamTable a={a} />
+          </div>
+          <div>
+            <h3 className="label text-[11px]">Last lots</h3>
+            <Ticker results={a.results} />
+          </div>
+        </aside>
+      </div>
+    </Page>
+  )
+}
+
+// ---------------------------------------------------------------- results
+
+function Results({ a, poolVersion, onAgain }: { a: AuctionState; poolVersion: number; onAgain: () => void }) {
+  const { user } = useAuth()
+  const s = useMemo(() => summary(a), [a])
+  const problems = useMemo(() => violations(a), [a])
+  const [saved, setSaved] = useState<string>('')
+  const mine = s.teams.find((t) => t.team === a.userTeam)!
+  const save = async () => {
+    try {
+      await postJson('/api/auction/runs', { pool_version: poolVersion, team: a.userTeam, seed: a.seed, summary: s })
+      setSaved('Saved. You can see it under "Your saved runs".')
+    } catch (e) {
+      setSaved((e as Error).message)
+    }
+  }
+  return (
+    <Page className="py-6">
+      <p className="label text-[11px] text-volt">Auction over</p>
+      <h1 className="display mt-2 text-[44px] uppercase lg:text-[80px]">
+        {s.sold} sold · {s.unsold} unsold
+      </h1>
+      <p className="mt-2 text-muted">
+        The 10 teams spent {cr(s.spend_cr)}. {problems.length ? `Rule problems: ${problems.join('; ')}` : 'No rule was broken.'}
+      </p>
+
+      <section className="mt-6 bg-volt p-4 text-ink lg:p-6">
+        <h2 className="display text-[32px] uppercase">Your {a.userTeam} buys</h2>
+        {mine.buys.length ? (
+          <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
+            {mine.buys.map((b) => (
+              <li key={b.player_id}>
+                <b>{b.name}</b> · {ROLE[b.role]}
+                {b.overseas ? ' · overseas' : ''} · {cr(b.price)}
+                {b.auto ? ' (auto-filled at base price)' : ''}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-2 text-sm">You bought no players.</p>
+        )}
+        <p className="mt-3 text-sm font-semibold">
+          Spent {cr(mine.spend_cr)} · {cr(mine.purse_left_cr)} left · squad {mine.squad} · overseas {mine.overseas}
+        </p>
+      </section>
+
+      <section className="mt-6 grid gap-6 lg:grid-cols-2">
+        <div>
+          <h2 className="display text-[28px] uppercase">Top buys</h2>
+          <ol className="mt-2 space-y-1 text-sm">
+            {s.top.map((t, i) => (
+              <li key={t.name} className="flex justify-between border-b border-line py-1">
+                <span>
+                  {i + 1}. {t.name}
+                </span>
+                <span className="font-bold">
+                  {t.team} {cr(t.price)}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+        <div>
+          <h2 className="display text-[28px] uppercase">Every team</h2>
+          <TeamTable a={a} />
+        </div>
+      </section>
+
+      <div className="mt-6 flex flex-wrap gap-2">
+        <button onClick={onAgain} className="display h-12 bg-white px-5 text-[20px] text-ink uppercase">
+          New auction
+        </button>
+        {user ? (
+          <button onClick={save} disabled={!!saved} className="h-12 border border-paper px-5 text-sm font-semibold disabled:opacity-60">
+            {saved || 'Save this run'}
+          </button>
+        ) : (
+          <Link to="/signin?next=/auction" className="label flex h-12 items-center border border-line-strong px-4 text-[12px]">
+            Sign in to save runs
+          </Link>
+        )}
+      </div>
+    </Page>
+  )
+}
+
+// ---------------------------------------------------------------- page
+
+export default function Auction() {
+  const state = useApi<AuctionData>('/api/auction/state')
+  const [run, setRun] = useState<{ team: string; seconds: number; seed: number } | null>(null)
+  const [done, setDone] = useState<AuctionState | null>(null)
+  if (state.loading && !state.data) return <Loading label="Loading the auction" />
+  if (state.error || !state.data) return <ErrorBox message={state.error ?? 'The auction could not load.'} />
+  if (!state.data.players.length) return <Empty>The auction pool is empty.</Empty>
+  if (done) return <Results a={done} poolVersion={state.data.pool.version} onAgain={() => { setDone(null); setRun(null) }} />
+  if (run) return <Live data={state.data} {...run} onDone={setDone} />
+  return <Setup data={state.data} onStart={(team, seconds, seed) => setRun({ team, seconds, seed })} />
+}

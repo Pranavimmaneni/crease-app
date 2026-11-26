@@ -9,6 +9,15 @@ def provider_name() -> str:
     return (settings().get("MODEL_PROVIDER") or "ANTHROPIC").strip().upper()
 
 
+KEY_VARS = {"ANTHROPIC": "ANTHROPIC_API_KEY", "GEMINI": "GEMINI_API_KEY"}
+
+
+def configured() -> bool:
+    """True when the chosen provider has a key in the environment (the value is never read out)."""
+    var = KEY_VARS.get(provider_name())
+    return bool(var and (settings().get(var) or "").strip())
+
+
 @lru_cache
 def get_provider() -> Provider:
     name = provider_name()

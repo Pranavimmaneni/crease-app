@@ -176,6 +176,7 @@ def test_gameplan_endpoint_streams_inputs_then_a_checked_plan(tx_client, monkeyp
     x = gi.get_gameplan_inputs(22, 70, "2026-05-01", wh=warehouse())  # CSK at Wankhede
     plan = good_plan(x)
     monkeypatch.setattr(route, "LazyProvider", lambda: FakeProvider([[("submit_plan", plan)]]))
+    monkeypatch.setattr(route.llm, "configured", lambda: True)
     make_user(tx_client.conn, "planner@crease.test")
     h = {"X-Requested-With": "crease"}
     assert tx_client.post("/api/auth/signin", json={"email": "planner@crease.test", "password": "test-password-1"},
@@ -185,3 +186,22 @@ def test_gameplan_endpoint_streams_inputs_then_a_checked_plan(tx_client, monkeyp
     assert [e["stage"] for e in events] == ["inputs", "plan"], events
     assert events[0]["opponent"] == "Chennai Super Kings" and len(events[0]["likely_xi"]) == 11
     assert events[1]["plan"]["batters"][0]["weaknesses"]
+
+
+def test_gameplan_without_a_model_streams_the_data_and_keeps_the_quota(tx_client, monkeypatch):
+    import json as _json
+
+    from app.routers import gameplan as route
+    from tests.conftest import make_user
+
+    monkeypatch.setattr(route.llm, "configured", lambda: False)
+    make_user(tx_client.conn, "planner2@crease.test")
+    h = {"X-Requested-With": "crease"}
+    tx_client.post("/api/auth/signin", json={"email": "planner2@crease.test", "password": "test-password-1"}, headers=h)
+    r = tx_client.post("/api/gameplan", json={"opponent": "CSK", "venue": "Wankhede", "date": "2026-05-01"}, headers=h)
+    events = [_json.loads(line) for line in r.text.splitlines() if line.strip()]
+    assert [e["stage"] for e in events] == ["inputs", "no_model"]
+    data = events[0]["data"]
+    assert data["batters"] and data["bowlers"] and data["venue"]["first_innings"]["innings"] > 0
+    assert all(len(b["weakest"]) <= 3 for b in data["batters"])
+    assert tx_client.get("/api/auth/me").json()["game_plans"]["used"] == 0

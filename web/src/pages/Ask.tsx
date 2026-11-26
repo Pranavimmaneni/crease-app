@@ -5,7 +5,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { postJson, type AskResult } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { num } from '../lib/format'
-import { Empty, Loading, Page } from '../components/ui'
+import { Empty, Loading, Page, Tag } from '../components/ui'
 
 export const CHIPS = ['Fastest at the death', 'Who gets Kohli out?', 'Chasing at Wankhede']
 
@@ -142,6 +142,80 @@ function ResultTable({ result }: { result: AskResult }) {
   )
 }
 
+const MODE_LABEL: Record<string, string> = { stats: 'Stats from the data', text: 'Match stories and rules' }
+
+/** "Did you mean": when the router is not sure, the user picks the mode (PRD v2 4.3). */
+function ModeChips({ result }: { result: AskResult }) {
+  const navigate = useNavigate()
+  const chips = (result.chips ?? []).filter((c) => c in MODE_LABEL)
+  if (!chips.length) return null
+  return (
+    <div className="mt-4">
+      <p className="label text-[10px] text-muted">Answer it as</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {chips.map((c) => (
+          <button
+            key={c}
+            onClick={() => navigate(`/ask?q=${encodeURIComponent(result.question)}&mode=${c}`)}
+            className="min-h-11 border border-line-strong px-3 text-[13px] font-semibold hover:border-paper"
+          >
+            {MODE_LABEL[c]}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** Sample, coverage note, checks and citations under the answer sentence. */
+function AnswerFacts({ result }: { result: AskResult }) {
+  return (
+    <div className="mt-4 max-w-[820px] space-y-3">
+      <div className="flex flex-wrap gap-2">
+        {result.sample_balls !== null && result.sample_balls !== undefined && (
+          <Tag tone="green">
+            Sample: {num(result.sample_balls)} balls{result.sample_matches ? `, ${num(result.sample_matches)} matches` : ''}
+          </Tag>
+        )}
+        {result.sample_balls !== null && result.sample_balls !== undefined && result.sample_balls < 30 && <Tag>Low sample</Tag>}
+        {result.checked && <Tag tone="green">Every number checked against the data</Tag>}
+        {result.mode === 'text' && <Tag>From match stories and rules</Tag>}
+      </div>
+      {result.coverage_note && (
+        <p role="note" className="border-l-4 border-amber pl-3 text-sm text-paper">
+          {result.coverage_note}
+        </p>
+      )}
+      {result.citations?.length > 0 && (
+        <section>
+          <h2 className="label text-[11px]">Sources</h2>
+          <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm">
+            {result.citations.map((c, i) => (
+              <li key={i}>
+                {c.url ? (
+                  <a href={c.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-volt">
+                    {c.label}
+                  </a>
+                ) : (
+                  c.label
+                )}{' '}
+                <span className="text-xs text-muted">({c.licence})</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+      {result.balls_sql && (
+        <details className="bg-surface p-3 text-sm">
+          <summary className="label cursor-pointer text-[11px]">Analyst: the SQL behind the sample</summary>
+          <pre className="scroll-x mt-2 font-mono text-[12px] whitespace-pre-wrap">{result.balls_sql}</pre>
+        </details>
+      )}
+      <ModeChips result={result} />
+    </div>
+  )
+}
+
 function Answer({ result }: { result: AskResult }) {
   const [flagged, setFlagged] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -198,6 +272,7 @@ function Answer({ result }: { result: AskResult }) {
       )}
       <Page className="py-6">
         {result.sentence && <p className="max-w-[820px] text-[18px] leading-snug lg:text-[24px]">{result.sentence}</p>}
+        <AnswerFacts result={result} />
         {result.breakdown && result.breakdown.balls > 0 && <BallStrip breakdown={result.breakdown} />}
         <ResultTable result={result} />
         {result.sql && (
@@ -215,6 +290,11 @@ function Answer({ result }: { result: AskResult }) {
           <button onClick={copy} className="display h-12 bg-white px-5 text-[20px] text-ink uppercase">
             {copied ? 'Link copied' : 'Copy link'}
           </button>
+          {result.can_export && result.query_id && (
+            <a href={`/api/ask/${result.query_id}/export.csv`} className="label flex h-12 items-center border border-paper px-4 text-[12px]">
+              Download CSV
+            </a>
+          )}
           {result.query_id && (
             <button
               onClick={flag}
@@ -233,23 +313,25 @@ function Answer({ result }: { result: AskResult }) {
 export default function Ask() {
   const [params] = useSearchParams()
   const question = params.get('q') ?? ''
+  const mode = (params.get('mode') as 'stats' | 'text' | null) ?? undefined
   const draft = params.get('draft') ?? '' // "Ask about him": fill the box, do not ask yet
   const [result, setResult] = useState<AskResult | null>(null)
   const [error, setError] = useState('')
   const asked = useRef('')
   const { refresh } = useAuth()
   useEffect(() => {
-    if (question.trim().length < 3 || asked.current === question) return
-    asked.current = question // React dev mode runs effects twice; ask once
+    const key = `${mode ?? ''}:${question}`
+    if (question.trim().length < 3 || asked.current === key) return
+    asked.current = key // React dev mode runs effects twice; ask once
     setResult(null)
     setError('')
-    postJson<AskResult>('/api/ask', { question })
+    postJson<AskResult>('/api/ask', { question, mode })
       .then((answer) => {
         setResult(answer)
         if (answer.route === 'model' || answer.status === 'quota') refresh() // the quota bar changed
       })
       .catch((e: Error) => setError(e.message))
-  }, [question, refresh])
+  }, [question, mode, refresh])
   return (
     <>
       <Page className="py-4">
@@ -271,9 +353,11 @@ export default function Ask() {
         <Page className="py-6">
           <div role="status" className="bg-surface p-5">
             <p className="label text-[11px] text-volt">
-              {result.status === 'sign_in' ? 'Sign in to ask' : result.status === 'quota' ? 'No new questions left today' : 'No answer'}
+              {result.status === 'sign_in' ? 'Sign in to ask' : result.status === 'quota' ? 'No new questions left today' : result.status === 'cap' ? 'Model budget used up today' : 'No answer'}
             </p>
             <p className="mt-2 text-[17px]">{result.message || 'Ask could not answer this one.'}</p>
+            <ModeChips result={result} />
+            {result.status === 'cap' && <p className="mt-3 text-sm text-muted">Try a popular question: {CHIPS.join(', ')}.</p>}
             {result.status === 'sign_in' && (
               <>
                 <div className="mt-4 flex flex-wrap gap-2">

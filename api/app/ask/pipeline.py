@@ -134,24 +134,61 @@ def _finish(conn: Connection, query_id: int, status: str, sql: str | None, error
 
 # ---------------------------------------------------------------- quota
 
-def quota_used(conn: Connection, user_id: int) -> int:
+def quota_used(conn: Connection, user_id: int | None, *, visitor: str | None = None, kind: str = "ask") -> int:
+    """Today's model rows for a user (or, with user_id None, for a guest's visitor_hash). kind: ask or game_plan."""
+    mode_rule = "mode = 'game_plan'" if kind == "game_plan" else "mode <> 'game_plan'"
+    who = "user_id = %(user)s" if user_id is not None else "user_id IS NULL AND visitor_hash = %(visitor)s"
     return conn.execute(
-        """
+        f"""
         SELECT COUNT(*) AS n FROM query_log
-        WHERE user_id = %(user)s AND route = 'model'
+        WHERE {who} AND route = 'model' AND {mode_rule}
           AND (created_at AT TIME ZONE %(tz)s)::date = (now() AT TIME ZONE %(tz)s)::date
         """,
-        {"user": user_id, "tz": quota_timezone()},
+        {"user": user_id, "visitor": visitor, "tz": quota_timezone()},
     ).fetchone()["n"]
 
 
-def reserve(conn: Connection, user_id: int, qt_id: int, visitor: str) -> tuple[int | None, int]:
-    """Take one of today's model questions. Returns (query_id or None when the quota is used up, questions left)."""
-    limit = daily_limit()
+def quota_limit(conn: Connection, role: str, kind: str = "ask") -> int | None:
+    """Daily model quota for a role (PRD v2 section 3). None = no quota. Phase 1 DAILY_NEW_QUESTIONS still sets
+    the user's Ask quota until an admin saves a value."""
+    from app import appsettings
+
+    values = appsettings.get_all(conn)
+    key = "quota_game_plan" if kind == "game_plan" else "quota_ask"
+    if kind == "ask" and role == "user" and settings().get("DAILY_NEW_QUESTIONS") and not _saved(conn, key):
+        return daily_limit()
+    return values[key].get(role, 0)
+
+
+def _saved(conn: Connection, key: str) -> bool:
+    from app import appsettings
+
+    if not appsettings.migrated(conn):
+        return False
+    return conn.execute("SELECT 1 FROM app_settings WHERE key = %(k)s", {"k": key}).fetchone() is not None
+
+
+def quota(conn: Connection, user_id: int | None, role: str, visitor: str | None = None, kind: str = "ask") -> dict:
+    limit = quota_limit(conn, role, kind)
+    used = quota_used(conn, user_id, visitor=visitor, kind=kind)
+    return {"used": used, "limit": limit, "left": None if limit is None else max(limit - used, 0)}
+
+
+def reserve(conn: Connection, user_id: int | None, qt_id: int, visitor: str, *, role: str = "user",
+            kind: str = "ask") -> tuple[int | None, int | None]:
+    """Take one of today's model questions. Returns (query_id or None when the quota is used up, questions left;
+    None left = no quota). Guests are counted by visitor_hash, and only after db/phase3_app.sql."""
+    from app import appsettings
+
+    if user_id is None and not appsettings.migrated(conn):
+        return None, 0  # the Phase 1 schema does not allow a guest row on the model route
+    limit = quota_limit(conn, role, kind)
+    lock_key = user_id if user_id is not None else int(visitor[:7], 16)
     with conn.transaction():
-        conn.execute("SELECT pg_advisory_xact_lock(%(ns)s, %(user)s)", {"ns": QUOTA_LOCK, "user": user_id})
-        used = quota_used(conn, user_id)
-        if used >= limit:
+        conn.execute("SELECT pg_advisory_xact_lock(%(ns)s, %(key)s)",
+                     {"ns": QUOTA_LOCK + (1 if user_id is None else 0), "key": lock_key})
+        used = quota_used(conn, user_id, visitor=visitor, kind=kind)
+        if limit is not None and used >= limit:
             return None, 0
         # query_log.status has no 'pending'; the row says 'failed' until the answer is in.
         query_id = conn.execute(
@@ -162,7 +199,9 @@ def reserve(conn: Connection, user_id: int, qt_id: int, visitor: str) -> tuple[i
             """,
             {"qt": qt_id, "visitor": visitor, "user": user_id},
         ).fetchone()["query_id"]
-    return query_id, limit - used - 1
+        if kind == "game_plan" and appsettings.migrated(conn):
+            conn.execute("UPDATE query_log SET mode = 'game_plan' WHERE query_id = %(q)s", {"q": query_id})
+    return query_id, None if limit is None else limit - used - 1
 
 
 # ---------------------------------------------------------------- helpers
@@ -258,7 +297,10 @@ def model_sql(conn: Connection | None, parsed: Parsed, model: Model) -> ModelAtt
 
 # ---------------------------------------------------------------- main
 
-def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str, model: Model | None) -> AskResult:
+def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str, model: Model | None,
+        role: str | None = None, mode: str | None = None) -> AskResult:
+    """role: guest, user, analyst or admin (default: user when signed in). mode: the user's own mode choice."""
+    role = role or ("user" if user_id is not None else "guest")
     started = time.monotonic()
     question = question.strip()
     result = AskResult(question=question, route="none", status="refused", title=question)
@@ -351,30 +393,40 @@ def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str
                                len(run.rows), result.ms)
         return result
 
-    # 2. Only a signed-in user with quota left reaches the model.
-    if user_id is None or model is None:
+    # 2. Quota and the daily spend cap. Guests get a small quota per visitor_hash once the Phase 3 schema is in.
+    from app import appsettings
+
+    guest_ok = user_id is not None or (appsettings.migrated(conn) and (quota_limit(conn, "guest") or 0) > 0)
+    if model is None or not guest_ok:
         result.status = "sign_in"
-        result.message = "This is a new question. Sign in to ask it (10 new questions a day, free)."
-        result.query_id = _log(conn, qt_id, visitor, None, "template", "refused", None,
+        result.message = f"This is a new question. Sign in to ask it ({quota_limit(conn, 'user')} new questions " \
+                         "a day, free)."
+        result.query_id = _log(conn, qt_id, visitor, user_id, "template", "refused", None,
                                "new question from a guest: no saved answer or template", 0, elapsed())
+        return result
+    if appsettings.cap_reached(conn, quota_timezone()):
+        result.status, result.message = "cap", appsettings.CAP_MESSAGE
+        result.query_id = _log(conn, qt_id, visitor, user_id, "template", "refused", None, "daily spend cap", 0,
+                               elapsed())
         return result
     rules_route = None
     if not hasattr(model, "generate"):  # Ask v1: a question for another mode costs no quota
         from app.agents import router as router_mod
         from app.ask.agent_step import MODE_MESSAGES
 
-        rules_route = router_mod.route_by_rules(question)
+        rules_route = router_mod.route(question, None, mode=mode) if mode else router_mod.route_by_rules(question)
         if rules_route is not None and rules_route.mode not in ("stats", "text"):
             result.mode, result.status = rules_route.mode, "refused"
             result.message = MODE_MESSAGES.get(rules_route.mode, MODE_MESSAGES["none"])
             result.query_id = _log(conn, qt_id, visitor, user_id, "template", "refused", None,
                                    f"router rules: mode {rules_route.mode}", 0, elapsed())
             return result
-    query_id, left = reserve(conn, user_id, qt_id, visitor)
+    query_id, left = reserve(conn, user_id, qt_id, visitor, role=role)
     result.quota_left = left
     if query_id is None:
         result.status = "quota"
-        result.message = f"You have used today's {daily_limit()} new questions. They come back at midnight New York time."
+        result.message = f"You have used today's {quota_limit(conn, role)} new questions. They come back at " \
+                         "midnight New York time." + (" Sign in for more." if user_id is None else "")
         result.query_id = _log(conn, qt_id, visitor, user_id, "template", "refused", None, "daily quota used", 0,
                                elapsed())
         return result

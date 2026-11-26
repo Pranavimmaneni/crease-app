@@ -14,6 +14,7 @@ import {
 } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { num, nyTime, plural } from '../lib/format'
+import { AdminAuction, AdminCoverage, AdminEvals, AdminSettings, AdminUsers } from './AdminOps'
 
 function Shell({ children }: { children: ReactNode }) {
   const { signOut } = useAuth()
@@ -28,6 +29,7 @@ function Shell({ children }: { children: ReactNode }) {
           <nav aria-label="Admin" className="flex flex-wrap items-center gap-1">
             <a href="#health" className="label flex min-h-11 items-center px-3 text-[12px] hover:text-volt">Data health</a>
             <a href="#review" className="label flex min-h-11 items-center px-3 text-[12px] hover:text-volt">Ask review</a>
+            <a href="#coverage" className="label flex min-h-11 items-center px-3 text-[12px] hover:text-volt">Coverage</a>             <a href="#users" className="label flex min-h-11 items-center px-3 text-[12px] hover:text-volt">Users</a>             <a href="#settings" className="label flex min-h-11 items-center px-3 text-[12px] hover:text-volt">Quotas and cap</a>             <a href="#evals" className="label flex min-h-11 items-center px-3 text-[12px] hover:text-volt">Evals</a>             <a href="#auction" className="label flex min-h-11 items-center px-3 text-[12px] hover:text-volt">Auction</a>
             <Link to="/" className="label flex min-h-11 items-center px-3 text-[12px] hover:text-volt">View site</Link>
           </nav>
           <button
@@ -404,6 +406,16 @@ export default function Admin() {
       <DataHealth />
       <Heading step="Ask" id="review">Ask review</Heading>
       <AskReview />
+      <Heading step="Data" id="coverage">Coverage</Heading>
+      <AdminCoverage />
+      <Heading step="People" id="users">Users and roles</Heading>
+      <AdminUsers />
+      <Heading step="Limits" id="settings">Quotas and cap</Heading>
+      <AdminSettings />
+      <Heading step="Quality" id="evals">Evals</Heading>
+      <AdminEvals />
+      <Heading step="Auction" id="auction">Auction pool and plans</Heading>
+      <AdminAuction />
     </Shell>
   )
 }

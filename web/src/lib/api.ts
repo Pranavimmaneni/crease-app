@@ -75,7 +75,7 @@ export async function getFresh<T>(path: string): Promise<T> {
 export interface AskResult {
   question: string
   route: 'saved' | 'template' | 'model' | 'none'
-  status: 'ok' | 'no_rows' | 'failed' | 'time_limit' | 'refused' | 'sign_in' | 'quota'
+  status: 'ok' | 'no_rows' | 'failed' | 'time_limit' | 'refused' | 'sign_in' | 'quota' | 'cap'
   query_id: number | null
   title: string
   sentence: string
@@ -99,6 +99,16 @@ export interface AskResult {
   } | null
   quota_left: number | null
   model: string | null
+  // Ask v1
+  mode: 'stats' | 'text' | 'auction' | 'gameplan' | 'none'
+  chips: string[]
+  coverage_note: string | null
+  sample_balls: number | null
+  sample_matches: number | null
+  balls_sql: string | null // Analysts and admins only
+  checked: boolean
+  citations: { label: string; url: string | null; licence: string }[]
+  can_export?: boolean
 }
 
 export interface Loaded<T> {
@@ -362,9 +372,17 @@ export interface Venue {
 
 // ---------- accounts and admin (M5)
 
+/** limit and left are null when the user type has no quota (admins). */
+export interface Quota {
+  used: number
+  limit: number | null
+  left: number | null
+}
+
 export interface Me {
-  user: { email: string; role: 'user' | 'admin' } | null
-  quota: { used: number; limit: number; left: number } | null
+  user: { email: string; role: 'user' | 'analyst' | 'admin' } | null
+  quota: Quota | null
+  game_plans?: Quota | null
 }
 
 export interface HistoryItem {

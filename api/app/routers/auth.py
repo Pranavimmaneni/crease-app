@@ -21,15 +21,15 @@ class Credentials(BaseModel):
 
 
 def _quota(conn: Connection, user: User) -> dict:
-    limit = pipeline.daily_limit()
-    used = pipeline.quota_used(conn, user.user_id)
-    return {"used": used, "limit": limit, "left": max(limit - used, 0)}
+    """{used, limit, left}; limit and left are None when the role has no quota (admins)."""
+    return pipeline.quota(conn, user.user_id, user.role)
 
 
 def _me(conn: Connection, user: User | None) -> dict:
     if user is None:
-        return {"user": None, "quota": None}
-    return {"user": {"email": user.email, "role": user.role}, "quota": _quota(conn, user)}
+        return {"user": None, "quota": None, "game_plans": None}
+    return {"user": {"email": user.email, "role": user.role}, "quota": _quota(conn, user),
+            "game_plans": pipeline.quota(conn, user.user_id, user.role, kind="game_plan")}
 
 
 @router.post("/signup", dependencies=[Depends(require_csrf_header)])
@@ -75,7 +75,7 @@ def sign_in(body: Credentials, request: Request, response: Response, conn: Conne
 @router.post("/signout", dependencies=[Depends(require_csrf_header)])
 def sign_out(request: Request, response: Response, conn: Connection = Depends(get_conn)) -> dict:
     accounts.end_session(conn, request, response)
-    return {"user": None, "quota": None}
+    return {"user": None, "quota": None, "game_plans": None}
 
 
 @router.get("/me")

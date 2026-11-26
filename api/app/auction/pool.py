@@ -1,0 +1,264 @@
+"""Auction pool and team state for the mock IPL 2027 auction (PRD v2 4.5 steps 1-2).
+
+Pool version 1 is derived from the warehouse (stg_auction_pool_2027 + mart_auction_player_2027) and is labelled
+"derived, not the official register". An admin uploads a CSV for a new version (the official list, about 9 Dec);
+it is stored in auction_pools with no redeploy. The browser gets only what the engine needs: names, roles,
+flags, price bands and a few form numbers. No private text and no source rows.
+
+The private tables are read on the API server only. The derived pool is cached on disk next to the warehouse
+snapshot (never in git), and in memory.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import threading
+from pathlib import Path
+
+from psycopg import Connection
+from psycopg.types.json import Jsonb
+
+from app import appsettings
+from app.auction import valuation as val
+from app.data.warehouse import duckdb_path, page_warehouse
+
+SQUAD_MIN, SQUAD_MAX, OVERSEAS_MAX = 18, 25, 8
+DERIVED_LABEL = "Derived pool (not the official register)"
+# Bid increments: 2024-25 values; the 2027 values are not confirmed (ARCHITECTURE.md 6.4, auction rule 5).
+INCREMENTS = [{"from_cr": 0.0, "step_cr": 0.05}, {"from_cr": 1.0, "step_cr": 0.1}, {"from_cr": 2.0, "step_cr": 0.2},
+              {"from_cr": 3.0, "step_cr": 0.25}]
+BASE_PRICES_CR = [2.0, 1.5, 1.25, 1.0, 0.75, 0.5, 0.4, 0.3]
+TEAM_IDS = {"CSK": [22], "DC": [24, 25], "GT": [27], "KKR": [30], "LSG": [31], "MI": [32], "PBKS": [34, 28],
+            "RCB": [39, 38], "RR": [35], "SRH": [40]}
+_lock = threading.Lock()
+_cache: dict = {}
+
+
+def cache_dir() -> Path:
+    d = duckdb_path().parent.parent / "auction"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def base_price(p10: float, capped: bool) -> float:
+    """Estimated base price: the highest slab at or below P10 (uncapped players start at 0.3 cr)."""
+    if not capped:
+        return 0.3
+    return next((b for b in BASE_PRICES_CR if b <= p10 + 1e-9), 0.3)
+
+
+def _capped(label: str | None, intl_capped: bool) -> bool:
+    text = (label or "").lower()
+    if text.startswith("uncapped") or text.startswith("associate"):
+        return False
+    if text.startswith("capped"):
+        return True
+    return intl_capped
+
+
+def _short_reason(reason: str | None) -> str:
+    r = (reason or "").lower()
+    if r.startswith("released"):
+        return "Released for 2027"
+    if "unsold" in r:
+        return "Unsold at an earlier auction"
+    if "official" in r and "list" in r:
+        return "On an earlier auction list"
+    return "Derived candidate"
+
+
+# ---------------------------------------------------------------- derived pool (version 1)
+
+def build_derived(model: val.PriceModel | None = None, history: val.History | None = None) -> dict:
+    wh = page_warehouse()
+    h = history or val.load_history(wh)
+    model = model or val.train(h, wh)
+    rows = wh.query(
+        """
+        SELECT p.candidate_id, p.player, p.player_id, p.nationality, p.overseas, p.pool_reason, p.last_ipl_team,
+               p.last_ipl_fee_lakh, p.capped_status_2027, p.withdrawal_ban_flag,
+               m.playing_role, m.bowl_kind, m.pace_or_spin, m.batting_hand, m.age_at_auction,
+               m.t20_matches_24m, m.t20_runs_24m, m.t20_sr_24m, m.t20_wkts_24m, m.t20_econ_24m
+        FROM stg_auction_pool_2027 p
+        LEFT JOIN mart_auction_player_2027 m ON m.player_id = p.player_id
+        ORDER BY p.candidate_id
+        """, max_rows=None).dicts()
+    players = []
+    for r in rows:
+        if r["withdrawal_ban_flag"]:
+            continue  # the reported 2-season ban covers 2027
+        x, facts = val.features(h, r["player_id"], 2027, val.AUCTION_2027, overseas=bool(r["overseas"]),
+                                role=val.norm_role(r["playing_role"]) if r["playing_role"] else None)
+        p10, p50, p90 = model.band(x)
+        capped = _capped(r["capped_status_2027"], facts["intl_capped"])
+        kind = (r["pace_or_spin"] or "").lower() or None
+        players.append({
+            "id": int(r["player_id"] or 1_000_000 + r["candidate_id"]), "player_id": r["player_id"],
+            "name": r["player"], "nationality": r["nationality"], "overseas": bool(r["overseas"]), "capped": capped,
+            "role": facts["role"], "bowl": kind if kind in ("pace", "spin") else None,
+            "bowl_kind": r["bowl_kind"], "bat_hand": r["batting_hand"],
+            "age": round(float(r["age_at_auction"]), 1) if r["age_at_auction"] is not None else facts["age"],
+            "reason": _short_reason(r["pool_reason"]), "last_team": r["last_ipl_team"],
+            "last_price_cr": round(r["last_ipl_fee_lakh"] / 100, 2) if r["last_ipl_fee_lakh"] else None,
+            "base_cr": base_price(p10, capped), "p10": p10, "p50": p50, "p90": p90,
+            "form": {"matches_24m": r["t20_matches_24m"], "runs_24m": r["t20_runs_24m"],
+                     "sr_24m": r["t20_sr_24m"], "wkts_24m": r["t20_wkts_24m"], "econ_24m": r["t20_econ_24m"]},
+        })
+    players.sort(key=lambda p: (-p["p50"], p["name"]))
+    return {"pool_version": 1, "label": DERIVED_LABEL, "source": "derived", "players": players,
+            "model_card": model.card}
+
+
+def derived_pool() -> dict:
+    with _lock:
+        if "derived" in _cache:
+            return _cache["derived"]
+        path = cache_dir() / "pool_v1.json"
+        if path.exists() and path.stat().st_mtime >= duckdb_path().stat().st_mtime:
+            pool = json.loads(path.read_text(encoding="utf-8"))
+        else:
+            pool = build_derived()
+            path.write_text(json.dumps(pool), encoding="utf-8")
+        _cache["derived"] = pool
+        return pool
+
+
+# ---------------------------------------------------------------- active pool and uploads
+
+def active_pool(conn: Connection | None) -> dict:
+    if conn is not None and appsettings.table_exists(conn, "auction_pools"):
+        row = conn.execute("SELECT pool_version, label, source, players, model_card FROM auction_pools "
+                           "WHERE is_active").fetchone()
+        if row:
+            return dict(row)
+    return derived_pool()
+
+
+def pools(conn: Connection) -> list[dict]:
+    if not appsettings.table_exists(conn, "auction_pools"):
+        p = derived_pool()
+        return [{"pool_version": 1, "label": p["label"], "source": "derived", "players": len(p["players"]),
+                 "is_active": True, "created_at": None, "stored": False}]
+    rows = conn.execute("SELECT pool_version, label, source, jsonb_array_length(players) AS players, is_active, "
+                        "created_at, true AS stored FROM auction_pools ORDER BY pool_version DESC").fetchall()
+    return rows or [{"pool_version": 1, "label": DERIVED_LABEL, "source": "derived",
+                     "players": len(derived_pool()["players"]), "is_active": True, "created_at": None,
+                     "stored": False}]
+
+
+CSV_COLUMNS = {"name", "overseas", "role"}
+
+
+class PoolError(ValueError):
+    pass
+
+
+def parse_upload(text: str) -> list[dict]:
+    """CSV with columns name, overseas (yes/no), role (batter, keeper, allrounder, bowler) and optional
+    player_id, nationality, capped (yes/no), base_cr, bowl (pace/spin). Prices come from the price model when
+    player_id is known; else from the base price."""
+    reader = csv.DictReader(io.StringIO(text))
+    cols = {c.strip().lower() for c in reader.fieldnames or []}
+    if not CSV_COLUMNS <= cols:
+        raise PoolError(f"The CSV needs the columns {', '.join(sorted(CSV_COLUMNS))}.")
+    yes = lambda v: str(v or "").strip().lower() in ("1", "y", "yes", "true")  # noqa: E731
+    out = []
+    for n, raw in enumerate(reader, start=2):
+        r = {k.strip().lower(): (v or "").strip() for k, v in raw.items() if k}
+        if not r.get("name"):
+            raise PoolError(f"Row {n}: the name is empty.")
+        role = val.norm_role(r.get("role"))
+        try:
+            pid = int(r["player_id"]) if r.get("player_id") else None
+            base = float(r["base_cr"]) if r.get("base_cr") else None
+        except ValueError:
+            raise PoolError(f"Row {n}: player_id and base_cr must be numbers.") from None
+        out.append({"player_id": pid, "name": r["name"][:80], "overseas": yes(r.get("overseas")),
+                    "capped": yes(r.get("capped")) if r.get("capped") else None, "role": role,
+                    "nationality": r.get("nationality") or None, "base_cr": base,
+                    "bowl": r.get("bowl", "").lower() if r.get("bowl", "").lower() in ("pace", "spin") else None})
+    if not 20 <= len(out) <= 1000:
+        raise PoolError("A pool needs from 20 to 1000 players.")
+    return out
+
+
+def build_from_upload(rows: list[dict]) -> list[dict]:
+    h = val.load_history()
+    model = val.train(h)
+    players = []
+    for i, r in enumerate(rows):
+        x, facts = val.features(h, r["player_id"], 2027, val.AUCTION_2027, overseas=r["overseas"], role=r["role"])
+        p10, p50, p90 = model.band(x)
+        capped = r["capped"] if r["capped"] is not None else facts["intl_capped"]
+        base = r["base_cr"] or base_price(p10, capped)
+        if r["player_id"] is None or not facts["matches_3y"]:  # no form in the data: the band starts at the base
+            p10, p50, p90 = base, round(base * 1.3, 2), round(base * 2.5, 2)
+        players.append({"id": int(r["player_id"] or 2_000_000 + i), "player_id": r["player_id"], "name": r["name"],
+                        "nationality": r["nationality"], "overseas": r["overseas"], "capped": bool(capped),
+                        "role": r["role"], "bowl": r["bowl"], "bowl_kind": None, "bat_hand": None,
+                        "age": facts["age"] if r["player_id"] else None, "reason": "Official register",
+                        "last_team": None, "last_price_cr": facts["last_price_cr"], "base_cr": base,
+                        "p10": max(p10, base), "p50": max(p50, base), "p90": max(p90, base),
+                        "form": {"matches_24m": None, "runs_24m": None, "sr_24m": facts["bat_sr"],
+                                 "wkts_24m": None, "econ_24m": facts["bowl_econ"]}})
+    players.sort(key=lambda p: (-p["p50"], p["name"]))
+    return players
+
+
+def store_pool(conn: Connection, label: str, source: str, players: list[dict], card: dict | None,
+               user_id: int, activate: bool = True) -> int:
+    with conn.transaction():
+        if not conn.execute("SELECT 1 FROM auction_pools LIMIT 1").fetchone() and source != "derived":
+            d = derived_pool()  # keep version 1 (derived) in the table, so versions stay numbered from 1
+            conn.execute("INSERT INTO auction_pools (pool_version, label, source, players, model_card, is_active, "
+                         "created_by) VALUES (1, %(l)s, 'derived', %(p)s, %(c)s, false, %(u)s)",
+                         {"l": d["label"], "p": Jsonb(d["players"]), "c": Jsonb(d["model_card"]), "u": user_id})
+        version = conn.execute("SELECT COALESCE(MAX(pool_version), 0) + 1 AS v FROM auction_pools").fetchone()["v"]
+        if activate:
+            conn.execute("UPDATE auction_pools SET is_active = false WHERE is_active")
+        conn.execute("INSERT INTO auction_pools (pool_version, label, source, players, model_card, is_active, "
+                     "created_by) VALUES (%(v)s, %(l)s, %(s)s, %(p)s, %(c)s, %(a)s, %(u)s)",
+                     {"v": version, "l": label[:120], "s": source, "p": Jsonb(players), "c": Jsonb(card),
+                      "a": activate, "u": user_id})
+    return version
+
+
+# ---------------------------------------------------------------- teams
+
+def team_state() -> list[dict]:
+    """Purse, slots and squad make-up for the 10 franchises. Overseas slots = min(8 - overseas held, open slots)
+    (PRD v2 4.5 step 1; the source column adds up to a different total)."""
+    wh = page_warehouse()
+    teams = wh.query("SELECT * FROM mart_auction_team_2027 ORDER BY team").dicts()
+    retained = wh.query(
+        """
+        SELECT team_2027 AS team, player_id, player_name, overseas, playing_role, pace_or_spin, retained_salary_cr,
+               age_at_auction
+        FROM mart_auction_player_2027 WHERE status_2027 = 'retained' ORDER BY team_2027, retained_salary_cr DESC
+        """, max_rows=None).dicts()
+    out = []
+    for t in teams:
+        squad = [{"player_id": r["player_id"], "name": r["player_name"], "overseas": bool(r["overseas"]),
+                  "role": val.norm_role(r["playing_role"]), "bowl": (r["pace_or_spin"] or "").lower() or None,
+                  "salary_cr": r["retained_salary_cr"]} for r in retained if r["team"] == t["team"]]
+        slots = int(t["slots_left"])
+        out.append({
+            "team": t["team"], "name": t["team_name"], "purse_cr": float(t["purse_left_cr"]),
+            "total_purse_cr": float(t["total_purse_cr"]), "squad_size": int(t["players_held"]),
+            "overseas_held": int(t["overseas_held"]), "slots": slots,
+            "overseas_slots": max(0, min(OVERSEAS_MAX - int(t["overseas_held"]), slots)),
+            "overseas_slots_source": int(t["overseas_slots_left"]),
+            "counts": {"batter": int(t["batters"]), "keeper": int(t["keepers"]), "allrounder": int(t["all_rounders"]),
+                       "bowler": int(t["bowlers"]), "pace": int(t["pace_bowlers_specialist_or_ar"]),
+                       "spin": int(t["spinners_specialist_or_ar"]), "unknown": int(t["role_unknown"])},
+            "median_age": t["median_age"], "retained": squad,
+        })
+    return out
+
+
+def rules() -> dict:
+    return {"squad_min": SQUAD_MIN, "squad_max": SQUAD_MAX, "overseas_max": OVERSEAS_MAX, "increments": INCREMENTS,
+            "increments_note": "2024-25 values. The 2027 increments are not confirmed.",
+            "rtm": False, "rtm_note": "No right-to-match card in this mini auction (reported).",
+            "lot_seconds": [5, 10, 25]}
