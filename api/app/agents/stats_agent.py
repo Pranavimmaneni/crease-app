@@ -67,12 +67,15 @@ Counting rules (fixed; never change them)
 - Fifty and hundred: runs in one innings >= 50 or >= 100. Fastest fifty: balls faced when the running total first reaches 50.
 - Hat-trick: three bowler wickets on consecutive deliveries by one bowler in one innings.
 - Wins: winner_id; when a tie went to a super over, super_over_winner_id. 'no result' is not a win or a loss.
+- First-innings average (venues): innings_no = 1, and leave out no-result matches
+  (matches.result IS DISTINCT FROM 'no result').
 - League stage (points table) = matches.stage IS NULL; playoffs = stage IS NOT NULL. The season winner is the
   winner of the match whose stage is 'Final' (runner-up = the other finalist).
 - Teams that were renamed share teams.canonical_team_id: count a franchise across names with it.
 - Seasons: filter on season_key (text), for example '2024' or '2023-24'. A year in the question means the season
   whose first match is in that year: look it up in core_season (competition_id, season_key, first_match_date,
-  last_match_date). If no season starts in that year, use the one that ends in it. Say which season_key you used.
+  last_match_date). If no season starts in that year, use the one that ends in it. Name the season in the
+  answer the way a reader writes it (for example "BBL 2023-24"); never write "season_key" in the answer.
 - T20I is competition 1 (all ICC members, associates included). IT20 (7) is a different competition.
 
 What to write (submit_answer)

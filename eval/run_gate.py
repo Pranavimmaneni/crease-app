@@ -70,7 +70,8 @@ def template_answer(question: str):
 def score(row: dict, a) -> dict:
     exp_beh, exp_val = row["expected_behavior"], row["expected_value"]
     text = " ".join(x for x in (a.text, a.coverage_note or "", a.reason or "") if x)
-    rule_error = any("super over" in p or "bowler_wickets" in p or "retired hurt" in p for p in a.problems)
+    rule_error = any("super over" in p or "bowler_wickets" in p or "retired hurt" in p or "no-result" in p
+                     for p in a.problems)
     if exp_beh == "refuse_with_reason":
         ok = a.status == "refused"
         why = "refused" if ok else f"expected a refusal, got {a.status}"

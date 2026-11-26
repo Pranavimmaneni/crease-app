@@ -113,6 +113,9 @@ def rule_problems(sql: str) -> list[str]:
                         "not is_wicket (run outs are not the bowler's)")
     if re.search(r"\bplayer_out_id\b", low) and "retired hurt" not in low:
         problems.append("when counting dismissals, leave out wicket_kind = 'retired hurt' (it is not out)")
+    if re.search(r"\bavg\s*\(", low) and re.search(r"\binnings_no\s*=\s*1\b", low) and "no result" not in low:
+        problems.append("a first-innings average leaves out no-result matches: join matches and add "
+                        "m.result IS DISTINCT FROM 'no result'")
     return problems
 
 

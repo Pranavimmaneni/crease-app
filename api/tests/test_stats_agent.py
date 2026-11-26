@@ -442,3 +442,12 @@ def test_missing_main_query_id_uses_the_last_run_sql():
     p = FakeProvider([[("run_sql", {"sql": KOHLI_SQL, "purpose": "runs"})], wrong, wrong, wrong])
     a = stats_agent.answer(Q_KOHLI, p, ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
     assert a.status == "unchecked"
+
+
+def test_first_innings_average_must_leave_out_no_result_matches():
+    """Q056 (26 Nov): Claude averaged first innings with the no-result match in (168.6 over 67, not 168.3 over 66)."""
+    bad = ("SELECT v.name, AVG(s.runs) FROM core_innings_summary s JOIN matches m ON m.match_id = s.match_id "
+           "JOIN core_venue v ON v.venue_id = m.venue_id WHERE s.innings_no = 1 AND NOT s.is_super_over GROUP BY v.name")
+    assert any("no-result" in p for p in ac.rule_problems(bad))
+    good = bad.replace("NOT s.is_super_over", "NOT s.is_super_over AND m.result IS DISTINCT FROM 'no result'")
+    assert not any("no-result" in p for p in ac.rule_problems(good))
