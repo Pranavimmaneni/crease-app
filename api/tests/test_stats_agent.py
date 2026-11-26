@@ -139,7 +139,7 @@ Q_KOHLI = "How many runs did Virat Kohli score in IPL 2016?"
 def kohli_script(answer_text, *, balls_sql=KOHLI_BALLS, sample=640, fix=None):
     def submit(res):
         main, balls = last(res, "run_sql")["query_id"], last(res, "get_balls")["query_id"]
-        return [("submit_answer", {"status": "answered", "answer": answer_text, "main_query_id": main,
+        return [("submit_answer", {"balls_sql": "", "status": "answered", "answer": answer_text, "main_query_id": main,
                                    "balls_query_id": balls, "sample_balls": sample, "sample_matches": 16})]
     script = [[("resolve_entities", {"mentions": ["Virat Kohli", "IPL"]})],
               [("run_sql", {"sql": KOHLI_SQL, "purpose": "runs"}), ("get_balls", {"balls_sql": balls_sql, "limit": 5})],
@@ -168,7 +168,7 @@ def test_agent_wrong_number_is_sent_back_then_fixed():
     def fix(res):
         assert "974" in last(res, "submit_answer")["error"]
         main, balls = last(res, "run_sql")["query_id"], last(res, "get_balls")["query_id"]
-        return [("submit_answer", {"status": "answered", "answer": "Kohli scored 973 runs in IPL 2016.",
+        return [("submit_answer", {"balls_sql": "", "status": "answered", "answer": "Kohli scored 973 runs in IPL 2016.",
                                    "main_query_id": main, "balls_query_id": balls, "sample_balls": 640})]
     p = FakeProvider(kohli_script("Kohli scored 974 runs in IPL 2016.", fix=fix))
     a = stats_agent.answer(Q_KOHLI, p, ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
@@ -181,7 +181,7 @@ def test_agent_sample_must_equal_get_balls_count():
     def fix(res):
         err = last(res, "submit_answer")["error"]
         assert "count of balls_sql" in err
-        return [("submit_answer", {"status": "refused", "answer": "", "reason": "gave up"})]
+        return [("submit_answer", {"balls_sql": "", "status": "refused", "answer": "", "reason": "gave up"})]
     p = FakeProvider(kohli_script("Kohli scored 973 runs in IPL 2016.", balls_sql=wide, fix=fix))
     a = stats_agent.answer(Q_KOHLI, p, ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
     assert a.status == "refused"
@@ -193,9 +193,9 @@ def test_agent_low_coverage_must_refuse():
            "WHERE b.competition_id = 2 AND b.season_key = '2025' AND NOT b.is_super_over AND l.pitch_line IS NOT NULL")
     script = [[("check_coverage", {"layer": "line_length", "competition": "IPL", "season_key": "2025"}),
                ("run_sql", {"sql": sql, "purpose": "x"})],
-              lambda res: [("submit_answer", {"status": "answered", "answer": "Not much.",
+              lambda res: [("submit_answer", {"balls_sql": "", "status": "answered", "answer": "Not much.",
                                               "main_query_id": last(res, "run_sql")["query_id"]})],
-              lambda res: [("submit_answer", {"status": "refused", "answer": "Line and length cover 0% of IPL 2025.",
+              lambda res: [("submit_answer", {"balls_sql": "", "status": "refused", "answer": "Line and length cover 0% of IPL 2025.",
                                               "reason": "coverage 0%"})]]
     ctx = ToolContext(warehouse=warehouse(), pages=warehouse())
     a = stats_agent.answer("Line and length in IPL 2025?", FakeProvider(script), ctx=ctx)
@@ -206,7 +206,7 @@ def test_agent_low_coverage_must_refuse():
 
 @needs_warehouse
 def test_agent_gives_up_after_three_failed_submits():
-    bad = lambda res: [("submit_answer", {"status": "answered", "answer": "He made 99999 runs."})]  # noqa: E731
+    bad = lambda res: [("submit_answer", {"balls_sql": "", "status": "answered", "answer": "He made 99999 runs."})]  # noqa: E731
     a = stats_agent.answer(Q_KOHLI, FakeProvider([bad, bad, bad]),
                            ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
     assert a.status == "unchecked" and a.problems
@@ -276,7 +276,7 @@ def test_agent_step_fills_the_result_and_log(monkeypatch):
     assert finished[0][2] == "ok" and "is_super_over" in finished[0][3]
 
     result = AskResult(question=Q_KOHLI, route="model", status="failed")
-    bad = lambda res: [("submit_answer", {"status": "answered", "answer": "He made 99999 runs."})]  # noqa: E731
+    bad = lambda res: [("submit_answer", {"balls_sql": "", "status": "answered", "answer": "He made 99999 runs."})]  # noqa: E731
     agent_step.run(FakeConn(), result, Q_KOHLI, FakeProvider([bad, bad, bad]), 2, lambda: 5,
                    lambda *a: finished.append(a))
     assert result.status == "failed" and "99999" not in result.sentence + result.message
@@ -408,3 +408,20 @@ def test_balls_sql_goes_through_the_sql_guard():
     first = next(c for c in a.tool_calls if c["tool"] == "submit_answer")
     assert first["error"] and "balls_sql" in first["message"]
     assert a.status != "answered"
+
+
+@needs_warehouse
+def test_a_later_submit_in_the_same_turn_cannot_replace_the_answer():
+    """Claude sent a second submit_answer ("x") in the same turn as the accepted one (Q007, 26 Nov)."""
+    def submit_twice(res):
+        good = {"status": "answered", "answer": "Virat Kohli scored 973 runs off 640 balls in 16 matches in IPL 2016.",
+                "main_query_id": last(res, "run_sql")["query_id"], "balls_sql": KOHLI_BALLS,
+                "sample_balls": 640, "sample_matches": 16}
+        return [("submit_answer", good), ("submit_answer", {"status": "answered", "answer": "x", "balls_sql": ""})]
+    p = FakeProvider([[("run_sql", {"sql": KOHLI_SQL, "purpose": "runs"})], submit_twice])
+    a = stats_agent.answer(Q_KOHLI, p, ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
+    assert a.status == "answered" and "973" in a.text, a.problems
+
+
+def test_balls_sql_is_a_required_field():
+    assert "balls_sql" in stats_agent.SUBMIT_SCHEMA["required"]

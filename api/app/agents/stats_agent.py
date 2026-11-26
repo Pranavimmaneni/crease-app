@@ -175,13 +175,15 @@ def data_end_date() -> str:
 
 
 SUBMIT_SCHEMA = {
-    "type": "object", "additionalProperties": False, "required": ["status", "answer"],
+    # balls_sql is required: as an optional field Claude left it out three times in a row (Q007, 26 Nov).
+    "type": "object", "additionalProperties": False, "required": ["status", "answer", "balls_sql"],
     "properties": {
         "status": {"type": "string", "enum": ["answered", "no_rows", "refused", "clarify"]},
         "answer": {"type": "string", "description": "1-3 short sentences; only numbers from tool results"},
         "main_query_id": {"type": "integer", "description": "run_sql query_id whose rows hold the answer"},
         "balls_sql": {"type": "string", "description": "SELECT that returns delivery_id for exactly the balls in "
-                                                       "the stated sample; code counts it"},
+                                                       "the stated sample; code counts it. Empty string only "
+                                                       "when the answer states no ball sample"},
         "balls_query_id": {"type": "integer", "description": "only if you called get_balls yourself"},
         "sample_balls": {"type": "integer", "description": "the balls value from the answer rows"},
         "sample_matches": {"type": "integer"},
@@ -207,6 +209,8 @@ def _count_balls_in_code(ctx: ToolContext, answer: dict) -> str | None:
 
 def submit_tool(question: str) -> Tool:
     def submit_answer(ctx: ToolContext, **answer) -> dict:
+        if ctx.answer is not None:  # a later call in the same turn must not replace the accepted answer
+            return {"error": "an answer is already submitted; stop"}
         ctx.submits += 1
         balls_error = _count_balls_in_code(ctx, answer)
         problems = ([balls_error] if balls_error else []) + answer_check.check(answer, ctx, question)
@@ -252,7 +256,7 @@ def _call_log(ctx: ToolContext) -> list[dict]:
         if c.name in ("run_sql", "get_balls"):
             item["sql"] = (c.input.get("sql") or c.input.get("balls_sql") or "")[:2000]
             item["query_id"] = c.output.get("query_id")
-        elif c.name != "submit_answer":
+        else:  # submit_answer too: what the model sent (its own text and ids; no data rows)
             item["input"] = c.input
         if c.is_error:
             item["message"] = str(c.output.get("error"))[:300]
