@@ -249,3 +249,16 @@ def test_gemini_moves_a_busy_chat_to_the_fallback_model(monkeypatch):
     with pytest.raises(ModelError) as e:
         chat.step()
     assert e.value.kind == "server"
+
+
+def test_anthropic_key_comes_from_settings(monkeypatch):
+    """The key is read from settings (.env locally), not only from the shell; a missing key is a config error."""
+    from app.config import settings
+    from app.llm.base import ModelError
+
+    monkeypatch.setitem(settings(), "ANTHROPIC_API_KEY", "")
+    with pytest.raises(ModelError) as e:
+        ap.AnthropicProvider()
+    assert e.value.kind == "config"
+    monkeypatch.setitem(settings(), "ANTHROPIC_API_KEY", "sk-ant-test-not-real")
+    assert ap.AnthropicProvider()._client.api_key == "sk-ant-test-not-real"

@@ -11,6 +11,7 @@ Held-out rule: look at held-out failures only to fix bugs in code or data, never
 questions or answers to the prompt or the examples.
 
 Usage (repo root): api/.venv/Scripts/python.exe eval/run_gate.py [--split dev|held_out|all] [--qids Q007,Q012]
+    [--max-usd 5]  (stop before the next question once the estimated cost reaches this)
 Writes eval/results/gate_<split>_<UTC time>.jsonl and .md (answers and SQL; no secrets, no ESPN text).
 A busy or failed model call (503 after retries and the fallback model) is written as an error for that
 question and the run goes on; a daily quota, a key or a config error stops the run.
@@ -94,6 +95,7 @@ def main() -> int:
     ap.add_argument("--qids", default="")
     ap.add_argument("--agent-only", action="store_true", help="skip templates (score the agent alone)")
     ap.add_argument("--templates-only", action="store_true", help="no model: questions without a template are skipped")
+    ap.add_argument("--max-usd", type=float, default=None, help="stop once the estimated cost reaches this")
     a = ap.parse_args()
     rows = list(csv.DictReader(open(GATE, encoding="utf-8")))
     if a.qids:
@@ -110,12 +112,17 @@ def main() -> int:
     results, cost, stopped = [], 0.0, None
     with open(jl, "w", encoding="utf-8") as f:
         for row in rows:
+            if a.max_usd is not None and cost >= a.max_usd:
+                stopped = f"{row['qid']}: cost ${cost:.3f} reached --max-usd {a.max_usd}"
+                print(f"STOP at {stopped}", flush=True)
+                break
             tmpl = None if a.agent_only else template_answer(row["question"])
             if tmpl is None and a.templates_only:
                 print(f"{row['qid']} {row['split']:8s} SKIP  needs the model", flush=True)
                 continue
             route = router_mod.Route("stats", 1.0, "template") if tmpl else router_mod.route(row["question"], provider)
             if route.mode != "stats":
+                cost += route.cost_usd
                 rec = {"qid": row["qid"], "split": row["split"], "route": route.intent, "pass": False,
                        "why": f"routed to {route.intent}", "counting_rule_error": False}
             else:
@@ -141,7 +148,7 @@ def main() -> int:
                        "balls_sql": ans.balls_sql, "problems": ans.problems, "expected": row["expected_value"],
                        "expected_behavior": row["expected_behavior"], "models": ans.models, "turns": ans.turns,
                        "tool_calls": ans.tool_calls, "cost_usd": round(ans.cost_usd, 5), "ms": ans.ms,
-                       "input_tokens": ans.usage.input_tokens, "cache_read_tokens": ans.usage.cache_read_tokens,
+                       "input_tokens": ans.usage.input_tokens, "output_tokens": ans.usage.output_tokens, "cache_read_tokens": ans.usage.cache_read_tokens,
                        **score(row, ans)}
             results.append(rec)
             f.write(json.dumps(rec, default=str) + "\n")

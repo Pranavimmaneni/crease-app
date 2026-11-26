@@ -167,7 +167,10 @@ class AnthropicProvider:
         if client is None:
             import anthropic
 
-            client = anthropic.Anthropic(max_retries=2, timeout=120.0)  # credentials from the environment
+            key = (settings().get("ANTHROPIC_API_KEY") or "").strip()  # .env locally, environment on Render
+            if not key:
+                raise ModelError("ANTHROPIC_API_KEY is not set", kind="config")
+            client = anthropic.Anthropic(api_key=key, max_retries=2, timeout=120.0)
         self._client = client
 
     def role(self, role: str) -> RoleConfig:
