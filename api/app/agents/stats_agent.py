@@ -18,7 +18,7 @@ from functools import lru_cache
 from app.agents import answer_check
 from app.llm.base import Provider, Usage
 from app.llm.loop import run_tool_loop
-from app.tools.base import Tool, ToolContext
+from app.tools.base import Tool, ToolContext, run_tool
 from app.tools.stats_tools import COLUMN_NOTES, STATS_TOOLS
 
 MAX_DATA_TOOL_CALLS = 8
@@ -33,19 +33,26 @@ CARD_TABLES = [
 
 RULES = """You are the stats agent of Crease, a men's T20 cricket stats app. You answer one question with numbers from SQL.
 
-How to work
-1. Call resolve_entities for every player, team, venue and competition name. Use the returned ids in SQL, never names.
+How to work (every turn is one model request: use as few turns as you can)
+1. The user message lists the names that code already resolved (ids, competition, season_key). Use those ids.
+   Call resolve_entities only for a name that is not in that list. Use ids in SQL, never names.
    If a name is ambiguous and the question does not make it clear, submit status 'clarify' with one short question.
-2. Call lookup_glossary for cricket terms you are not sure of, and use the formula exactly.
+2. Call lookup_glossary only for a cricket term you are not sure of, and use the formula exactly.
 3. Call check_coverage when the SQL uses line or length, shot type, wagon wheel, bowling style or kind (pace, spin,
    wrist spin, left-arm ...), batting hand, commentary tags or weather. Use the competition and season of the question.
 4. Write one SELECT (or WITH ... SELECT) and call run_sql. Plain ANSI SQL that runs on Postgres and DuckDB:
    CASE WHEN, CAST, COALESCE, NULLIF, window functions. No '::', no FILTER, no ILIKE, no DuckDB-only functions.
    Integer division truncates: write 100.0 * a / NULLIF(b, 0).
-5. When the answer states a ball sample, call get_balls with a balls_sql that returns delivery_id for exactly
-   those balls (the same filters as the answer SQL). Batting samples count balls faced (is_ball_faced);
+   Put the answer and its sample in the same query: a balls column (balls faced or legal balls) and a matches column.
+   Do not run SQL only to look at values or to test a column: the schema card and the column notes list them.
+5. Make tool calls that do not need each other's results in the same turn: for example check_coverage together
+   with run_sql, or two run_sql queries.
+6. Call submit_answer as soon as the rows answer the question. When the answer states a ball sample, put in
+   balls_sql a query that returns delivery_id for exactly those balls (the same filters as the answer SQL), and
+   sample_balls = the balls value from your answer rows. Code counts balls_sql and checks that it equals
+   sample_balls; do not call get_balls for this. Batting samples count balls faced (is_ball_faced);
    bowling samples count legal balls (is_legal).
-6. Call submit_answer. If it returns an error, fix the problem it names and call submit_answer again.
+   If submit_answer returns an error, fix the problem it names and call submit_answer again.
 At most 8 data tool calls. submit_answer does not count.
 
 Counting rules (fixed; never change them)
@@ -72,8 +79,8 @@ What to write (submit_answer)
 - status 'answered': answer = 1 to 3 short sentences in plain English. Name the scope (competition, season, filters).
   Use only numbers that a tool returned; round as the tool did or to fewer decimals. Never compute a number yourself:
   if you need a sum, a difference or a rate, get it from SQL.
-  main_query_id = the run_sql query_id whose rows hold the answer. balls_query_id and sample_balls = the get_balls
-  query_id and its ball_count. sample_matches = its matches.
+  main_query_id = the run_sql query_id whose rows hold the answer. balls_sql and sample_balls as in step 6;
+  sample_matches = the matches value from your answer rows.
 - A low sample (under 30 balls) must be said in the answer.
 - coverage_note: copy the coverage_note from check_coverage when it is not null.
 - status 'refused' with a reason when the data cannot answer: coverage below 20% for the scope, no column for it
@@ -92,33 +99,35 @@ Data limits to know
 EXAMPLES = """Worked examples (patterns only; ids come from resolve_entities)
 
 Q: Jasprit Bumrah's economy in the death overs in IPL 2024
-resolve_entities(["Jasprit Bumrah", "IPL"]) -> player 1001 (example id), competition 2
-run_sql: SELECT SUM(CASE WHEN b.is_legal THEN 1 ELSE 0 END) AS legal_balls, SUM(b.bowler_runs) AS runs,
+(resolved in code: player 1001 (example id), competition 2, season_key '2024')
+turn 1, run_sql: SELECT SUM(CASE WHEN b.is_legal THEN 1 ELSE 0 END) AS balls, SUM(b.bowler_runs) AS runs,
   ROUND(6.0 * SUM(b.bowler_runs) / NULLIF(SUM(CASE WHEN b.is_legal THEN 1 ELSE 0 END), 0), 2) AS economy,
   COUNT(DISTINCT b.match_id) AS matches
   FROM core_ball b WHERE b.bowler_id = 1001 AND b.competition_id = 2 AND b.season_key = '2024'
   AND b.phase = 3 AND NOT b.is_super_over
-get_balls: SELECT b.delivery_id FROM core_ball b WHERE b.bowler_id = 1001 AND b.competition_id = 2
-  AND b.season_key = '2024' AND b.phase = 3 AND NOT b.is_super_over AND b.is_legal
-submit_answer(status 'answered', answer 'In IPL 2024 (season_key 2024) Bumrah's death-over economy was ... from ...
-  legal balls in ... matches.', main_query_id, balls_query_id, sample_balls = ball_count)
+turn 2, submit_answer(status 'answered', answer 'In IPL 2024 (season_key 2024) Bumrah's death-over economy was ...
+  from ... legal balls in ... matches.', main_query_id, sample_balls = balls, sample_matches = matches,
+  balls_sql 'SELECT b.delivery_id FROM core_ball b WHERE b.bowler_id = 1001 AND b.competition_id = 2
+  AND b.season_key = ''2024'' AND b.phase = 3 AND NOT b.is_super_over AND b.is_legal')
 
 Q: Highest individual score in SA20
-run_sql: SELECT p.scorecard_name, b.match_date, SUM(b.runs_batter) AS runs,
+turn 1, run_sql: SELECT b.innings_id, p.player_id, p.scorecard_name, b.match_date, SUM(b.runs_batter) AS runs,
   SUM(CASE WHEN b.is_ball_faced THEN 1 ELSE 0 END) AS balls
   FROM core_ball b JOIN core_player p ON p.player_id = b.batter_id
   WHERE b.competition_id = 9 AND NOT b.is_super_over
   GROUP BY b.innings_id, b.match_date, p.player_id, p.scorecard_name ORDER BY runs DESC, balls ASC LIMIT 5
-get_balls for the top innings: SELECT b.delivery_id FROM core_ball b WHERE b.innings_id = <innings_id>
-  AND b.batter_id = <player_id> AND b.is_ball_faced AND NOT b.is_super_over   (select innings_id in run_sql first)
+turn 2, submit_answer with balls_sql for the top innings: SELECT b.delivery_id FROM core_ball b
+  WHERE b.innings_id = <innings_id> AND b.batter_id = <player_id> AND b.is_ball_faced AND NOT b.is_super_over
 
 Q: Strike rate of left-handers against off-spin in BBL 2024-25
-check_coverage(layer 'styles', competition 'BBL', season_key '2024-25') and check_coverage(layer 'batting_hand', ...)
-run_sql: SELECT SUM(b.runs_batter) AS runs, SUM(CASE WHEN b.is_ball_faced THEN 1 ELSE 0 END) AS balls,
-  ROUND(100.0 * SUM(b.runs_batter) / NULLIF(SUM(CASE WHEN b.is_ball_faced THEN 1 ELSE 0 END), 0), 1) AS strike_rate
+turn 1, all three in one turn: check_coverage(layer 'styles', competition 'BBL', season_key '2024-25'),
+  check_coverage(layer 'batting_hand', ...) and
+  run_sql: SELECT SUM(b.runs_batter) AS runs, SUM(CASE WHEN b.is_ball_faced THEN 1 ELSE 0 END) AS balls,
+  ROUND(100.0 * SUM(b.runs_batter) / NULLIF(SUM(CASE WHEN b.is_ball_faced THEN 1 ELSE 0 END), 0), 1) AS strike_rate,
+  COUNT(DISTINCT b.match_id) AS matches
   FROM core_ball b WHERE b.competition_id = 4 AND b.season_key = '2024-25' AND NOT b.is_super_over
   AND b.batter_hand = 'L' AND b.bowl_kind = 'off-spin'
-Put the coverage notes in coverage_note when they are not null.
+turn 2, submit_answer: put the coverage notes in coverage_note when they are not null.
 
 Q: How many matches did Royal Challengers win chasing at the Chinnaswamy in the IPL?
 run_sql: SELECT COUNT(*) AS chases, SUM(CASE WHEN c.chase_won THEN 1 ELSE 0 END) AS chase_wins
@@ -171,8 +180,10 @@ SUBMIT_SCHEMA = {
         "status": {"type": "string", "enum": ["answered", "no_rows", "refused", "clarify"]},
         "answer": {"type": "string", "description": "1-3 short sentences; only numbers from tool results"},
         "main_query_id": {"type": "integer", "description": "run_sql query_id whose rows hold the answer"},
-        "balls_query_id": {"type": "integer", "description": "get_balls query_id for the stated sample"},
-        "sample_balls": {"type": "integer", "description": "ball_count from get_balls"},
+        "balls_sql": {"type": "string", "description": "SELECT that returns delivery_id for exactly the balls in "
+                                                       "the stated sample; code counts it"},
+        "balls_query_id": {"type": "integer", "description": "only if you called get_balls yourself"},
+        "sample_balls": {"type": "integer", "description": "the balls value from the answer rows"},
         "sample_matches": {"type": "integer"},
         "coverage_note": {"type": "string", "description": "coverage_note from check_coverage, if any"},
         "reason": {"type": "string", "description": "why: for refused, no_rows or clarify"},
@@ -180,19 +191,34 @@ SUBMIT_SCHEMA = {
 }
 
 
+def _count_balls_in_code(ctx: ToolContext, answer: dict) -> str | None:
+    """balls_sql in the submission: run get_balls here (no model turn) and put its query_id in the answer.
+    Returns an error text when the balls_sql fails the guard or does not run."""
+    balls_sql = (answer.pop("balls_sql", None) or "").strip()
+    if not balls_sql or answer.get("balls_query_id") is not None:
+        return None
+    get_balls = next(t for t in STATS_TOOLS if t.name == "get_balls")
+    out, is_error = run_tool(ctx, get_balls, {"balls_sql": balls_sql, "limit": 50})
+    if is_error:
+        return f"balls_sql: {out.get('error')}"
+    answer["balls_query_id"] = out["query_id"]
+    return None
+
+
 def submit_tool(question: str) -> Tool:
     def submit_answer(ctx: ToolContext, **answer) -> dict:
         ctx.submits += 1
-        problems = answer_check.check(answer, ctx, question)
+        balls_error = _count_balls_in_code(ctx, answer)
+        problems = ([balls_error] if balls_error else []) + answer_check.check(answer, ctx, question)
         if problems and ctx.submits < MAX_SUBMITS:
             return {"error": "answer check failed: " + " | ".join(problems)}
         ctx.answer = {**answer, "problems": problems, "checked": not problems}
         return {"accepted": not problems}
 
     return Tool("submit_answer",
-                "Submit the final answer. Code checks it: every number must be in a tool result, the sample must "
-                "equal the get_balls ball_count, and coverage notes or refusals must follow check_coverage. "
-                "Call it once at the end; if it returns an error, fix the problem and call it again.",
+                "Submit the final answer. Code checks it: every number must be in a tool result, code counts "
+                "balls_sql and the count must equal sample_balls, and coverage notes or refusals must follow "
+                "check_coverage. Call it once at the end; if it returns an error, fix the problem and call it again.",
                 SUBMIT_SCHEMA, submit_answer)
 
 
@@ -234,13 +260,41 @@ def _call_log(ctx: ToolContext) -> list[dict]:
     return out
 
 
+def resolved_in_code(question: str) -> str:
+    """Names, competition and seasons that the template parser found as exact aliases (no model turn).
+    Empty when it found none, or when the parse fails (the model then calls resolve_entities)."""
+    try:
+        from app.ask.templates_v2 import parse
+
+        p = parse(question)
+    except Exception:  # noqa: BLE001 - no warehouse or an odd question: the model resolves names itself
+        return ""
+    lines = []
+    for e in p.players:
+        lines.append(f"- player '{e.name}': player_id {e.id}")
+    for e in p.teams:
+        ids = ", ".join(str(i) for i in (e.team_ids or (e.id,)))
+        lines.append(f"- team '{e.name}': team_id {e.id} (all names of this franchise: team_id IN ({ids}))")
+    for e in p.venues:
+        lines.append(f"- venue '{e.name}': venue_id {e.id}")
+    if p.comp_id is not None:
+        lines.append(f"- competition {p.comp}: competition_id {p.comp_id}")
+    if p.season_keys:
+        lines.append(f"- season_key: {', '.join(repr(s) for s in p.season_keys)}")
+    if not lines:
+        return ""
+    note = " Some words may still be names that are not listed: resolve those." if p.unclear_name else ""
+    return "Resolved in code (exact matches; do not call resolve_entities for these):\n" + "\n".join(lines) + note
+
+
 def answer(question: str, provider: Provider, *, ctx: ToolContext | None = None,
            today: datetime.date | None = None) -> AgentAnswer:
     started = time.monotonic()
     ctx = ctx or ToolContext()
     tools = STATS_TOOLS + [submit_tool(question)]
+    resolved = resolved_in_code(question)
     user = (f"Question: {question.strip()}\n\nToday is {(today or datetime.date.today()).isoformat()}. "
-            f"The data runs to {data_end_date()}.")
+            f"The data runs to {data_end_date()}." + (f"\n\n{resolved}" if resolved else ""))
     chat = provider.chat("stats", system=system_blocks(), tools=[t.spec() for t in tools], user=user)
     loop = run_tool_loop(chat, tools, ctx, max_tool_calls=MAX_DATA_TOOL_CALLS, free=frozenset({"submit_answer"}),
                          done=lambda: ctx.answer is not None)

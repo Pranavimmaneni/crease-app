@@ -180,7 +180,7 @@ def test_agent_sample_must_equal_get_balls_count():
     wide = KOHLI_BALLS.replace(" AND b.is_ball_faced", "")  # counts wides too: not the stated 640
     def fix(res):
         err = last(res, "submit_answer")["error"]
-        assert "ball_count" in err
+        assert "count of balls_sql" in err
         return [("submit_answer", {"status": "refused", "answer": "", "reason": "gave up"})]
     p = FakeProvider(kohli_script("Kohli scored 973 runs in IPL 2016.", balls_sql=wide, fix=fix))
     a = stats_agent.answer(Q_KOHLI, p, ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
@@ -350,3 +350,61 @@ def test_saved_agent_answer_is_served_only_while_rows_match(monkeypatch):
     assert agent_step.serve_saved(cached) is None
     agent_step.save_answer(RecConn(), "h2", stats_agent.AgentAnswer("refused", "", reason="x"))
     assert len(saved) == 1  # only answered, checked answers are saved
+
+
+# ---------------------------------------------------------------- fewer model requests (names and balls in code)
+
+def two_turn_script(answer_text, *, balls_sql=KOHLI_BALLS, sample=640, fix=None):
+    """The short path: run_sql in turn 1, submit_answer with balls_sql in turn 2 (code counts the balls)."""
+    def submit(res):
+        return [("submit_answer", {"status": "answered", "answer": answer_text,
+                                   "main_query_id": last(res, "run_sql")["query_id"], "balls_sql": balls_sql,
+                                   "sample_balls": sample, "sample_matches": 16})]
+    script = [[("run_sql", {"sql": KOHLI_SQL, "purpose": "runs"})], submit]
+    if fix:
+        script.append(fix)
+    return script
+
+
+@needs_warehouse
+def test_names_are_resolved_in_code_and_sent_in_the_first_message():
+    text = stats_agent.resolved_in_code(Q_KOHLI)
+    assert "player_id 4196" in text and "competition_id 2" in text and "'2016'" in text
+    p = FakeProvider(two_turn_script("Virat Kohli scored 973 runs off 640 balls in 16 matches in IPL 2016."))
+    stats_agent.answer(Q_KOHLI, p, ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
+    assert "player_id 4196" in p.chats[0]["user"]
+    assert stats_agent.resolved_in_code("What is a free hit?") == ""
+
+
+@needs_warehouse
+def test_two_requests_when_code_counts_the_balls():
+    p = FakeProvider(two_turn_script("Virat Kohli scored 973 runs off 640 balls in 16 matches in IPL 2016."))
+    a = stats_agent.answer(Q_KOHLI, p, ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
+    assert a.status == "answered", a.problems
+    assert a.turns == 2  # was 3 or more: resolve_entities and get_balls no longer take a model turn
+    assert (a.sample_balls, a.sample_matches) == (640, 16) and a.balls_sql and a.balls
+    assert [c["tool"] for c in a.tool_calls] == ["run_sql", "get_balls", "submit_answer"]
+
+
+@needs_warehouse
+def test_balls_sql_count_is_still_checked():
+    wrong = KOHLI_BALLS.replace(" AND b.is_ball_faced", "")  # counts wides too: not the stated sample
+
+    def fix(res):
+        return [("submit_answer", {"status": "answered", "answer": "Virat Kohli scored 973 runs off 640 balls.",
+                                   "main_query_id": last(res, "run_sql")["query_id"], "balls_sql": KOHLI_BALLS,
+                                   "sample_balls": 640, "sample_matches": 16})]
+    p = FakeProvider(two_turn_script("Virat Kohli scored 973 runs off 640 balls.", balls_sql=wrong, fix=fix))
+    a = stats_agent.answer(Q_KOHLI, p, ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
+    first = next(c for c in a.tool_calls if c["tool"] == "submit_answer")
+    assert first["error"] and "count of balls_sql" in first["message"]
+    assert a.status == "answered" and a.turns == 3
+
+
+@needs_warehouse
+def test_balls_sql_goes_through_the_sql_guard():
+    p = FakeProvider(two_turn_script("Virat Kohli scored 973 runs off 640 balls.", balls_sql="SELECT * FROM users"))
+    a = stats_agent.answer(Q_KOHLI, p, ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
+    first = next(c for c in a.tool_calls if c["tool"] == "submit_answer")
+    assert first["error"] and "balls_sql" in first["message"]
+    assert a.status != "answered"

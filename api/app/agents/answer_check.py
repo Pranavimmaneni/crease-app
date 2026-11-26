@@ -153,10 +153,10 @@ def check(submission: dict, ctx: ToolContext, question: str) -> list[str]:
     ball_level = bool(main and BALL_TABLES & set(main.get("tables", [])))
     if balls_id is None:
         if submission.get("sample_balls") is not None:
-            problems.append("sample_balls needs balls_query_id: call get_balls for exactly those balls")
+            problems.append("sample_balls needs balls_sql: give a balls_sql that returns exactly those balls")
         elif ball_level:
-            problems.append("the answer comes from ball-level SQL: call get_balls with a balls_sql for exactly the "
-                            "balls in the stated sample, then give its query_id as balls_query_id")
+            problems.append("the answer comes from ball-level SQL: give balls_sql (delivery_id for exactly the balls "
+                            "in the stated sample) and sample_balls")
     else:
         bq = ctx.queries.get(balls_id)
         if bq is None or not bq.get("balls_sql"):
@@ -165,9 +165,9 @@ def check(submission: dict, ctx: ToolContext, question: str) -> list[str]:
             used_sql.append(bq["sql"])
             stated = submission.get("sample_balls")
             if stated is None:
-                problems.append("state the sample: sample_balls must be the ball_count from get_balls")
+                problems.append("state the sample: sample_balls must equal the count of balls_sql")
             elif int(stated) != int(bq.get("ball_count") or 0):
-                problems.append(f"sample_balls {stated} is not the get_balls ball_count {bq.get('ball_count')}; "
+                problems.append(f"sample_balls {stated} is not the count of balls_sql ({bq.get('ball_count')}); "
                                 "fix the balls_sql so it returns exactly the balls behind the number")
     if main_id is None and ctx.queries and any(not q.get("balls_sql") for q in ctx.queries.values()):
         problems.append("give main_query_id: the run_sql query_id whose rows hold the answer")
