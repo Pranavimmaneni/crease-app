@@ -39,36 +39,47 @@ JUDGE_SYSTEM = ("You check a cricket answer against its sources. Split the answe
                 "Return only the JSON object.")
 
 
-def judge(provider, answer: str, sources: dict[str, str]) -> tuple[int, int]:
+def judge(provider, answer: str, sources: dict[str, str]) -> tuple[int, int, float]:
     src = "\n\n".join(f"[{k}] {v[:3000]}" for k, v in sources.items())
-    data, _ = provider.structured("router", system=[JUDGE_SYSTEM],
-                                  user=f"Answer:\n{answer}\n\nSources:\n{src}", schema=JUDGE_SCHEMA)
+    data, reply = provider.structured("router", system=[JUDGE_SYSTEM],
+                                      user=f"Answer:\n{answer}\n\nSources:\n{src}", schema=JUDGE_SCHEMA)
     claims = data.get("claims") or []
-    return sum(1 for c in claims if c.get("supported")), len(claims)
+    return sum(1 for c in claims if c.get("supported")), len(claims), reply.cost_usd or 0.0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--qids", default="", help="comma list, for example E001,E042")
     ap.add_argument("--judge", action="store_true")
+    ap.add_argument("--max-usd", type=float, default=None, help="stop before the next question at this cost")
     a = ap.parse_args()
     rows = [json.loads(x) for x in open(SET, encoding="utf-8")]
+    if a.qids:
+        want = set(a.qids.split(","))
+        rows = [r for r in rows if r["qid"] in want]
     if a.limit:
         rows = rows[:a.limit]
     provider = LazyProvider()
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     OUT.mkdir(exist_ok=True)
     path = OUT / f"text_{stamp}.jsonl"
-    recs, stopped = [], None
+    recs, stopped, cost = [], None, 0.0
     with open(path, "w", encoding="utf-8") as f:
         for r in rows:
+            if a.max_usd is not None and cost >= a.max_usd:
+                stopped = f"{r['qid']}: cost ${cost:.3f} reached --max-usd {a.max_usd}"
+                print(f"STOP at {stopped}", flush=True)
+                break
             ctx = ToolContext(allowed=frozenset())
             try:
                 ans = text_agent.answer(r["question"], provider, ctx=ctx)
                 sup = tot = None
+                judge_usd = 0.0
                 if a.judge and ans.status == "answered":
                     srcs = {f"{c['n']}": ctx.texts[c["ref"]]["text"] for c in ans.citations}
-                    sup, tot = judge(provider, ans.text, srcs)
+                    sup, tot, judge_usd = judge(provider, ans.text, srcs)
+                cost += (ans.cost_usd or 0.0) + judge_usd
             except ModelError as error:
                 stopped = f"{r['qid']}: {error}"
                 print(f"STOP at {stopped}", flush=True)
@@ -79,10 +90,14 @@ def main() -> int:
                    "cited_gold": bool(gold & set(ans.chunk_ids)),
                    "found_gold": bool(gold & {t["chunk_id"] for t in ctx.texts.values()}),
                    "quote_ok": ans.status != "unchecked", "problems": ans.problems, "supported": sup, "claims": tot,
-                   "models": ans.models, "turns": ans.turns, "ms": ans.ms}
+                   "models": ans.models, "turns": ans.turns, "ms": ans.ms,
+                   "cost_usd": round((ans.cost_usd or 0.0) + judge_usd, 5),
+                   "input_tokens": ans.usage.input_tokens, "output_tokens": ans.usage.output_tokens,
+                   "cache_read_tokens": ans.usage.cache_read_tokens}
             recs.append(rec)
             f.write(json.dumps(rec, default=str) + "\n")
-            print(f"{r['qid']} {ans.status:10s} cited_gold={rec['cited_gold']} {ans.ms / 1000:.1f}s", flush=True)
+            print(f"{r['qid']} {ans.status:10s} cited_gold={rec['cited_gold']} {ans.ms / 1000:.1f}s "
+                  f"(requests {ans.turns}, ${rec['cost_usd']:.4f}, total ${cost:.3f})", flush=True)
     n = len(recs)
     if not n:
         print("no answers")
@@ -99,6 +114,7 @@ def main() -> int:
              (f"- Groundedness (judge): {sum(x['supported'] for x in judged)} of {sum(x['claims'] for x in judged)} claims"
               if judged else "- Groundedness: not judged (use --judge)"),
              f"- Latency p50 {ms[n // 2] / 1000:.1f} s, p90 {ms[int(n * 0.9)] / 1000:.1f} s",
+             f"- Cost: ${cost:.3f} (agent and judge)",
              f"- Stopped early: {stopped}" if stopped else "- Ran all questions"]
     path.with_suffix(".md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
