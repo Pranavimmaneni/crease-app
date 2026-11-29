@@ -139,6 +139,13 @@ export interface LiveLot {
 }
 
 const MIN_PRICE = 0.3
+// Calibration (29 Nov, 200 AI-only runs on the real pool against the 2026 mini auction measured with the same
+// price model): before, the median sale was 0.79 x P50 and 20% sold below P10 (real: 1.07 and 12.5%), and the top 10
+// sold at 1.5 x P50 (real: 2.6). These four values moved it to 0.91, 13.5%, 1.9, with 7.9% above P90 (real 7.8%).
+const MARKET = 1.3 // AI teams value players above the model's P50: real auctions sell at about P50 overall
+const NOISE_SD = 0.4 // spread of team-to-team valuations (log scale)
+const NEED_FLOOR = 0.4 // was 0.25; weight for a player who fills no gap (depth still has a value)
+const ENFORCE_P = 0.6 // chance a team with spare purse pushes a good player's price toward his P10
 // The same balanced-squad targets as the API's team plans (api/app/auction/plans.py).
 const TARGET: Record<string, number> = { keeper: 2, batter: 6, allrounder: 5, bowler: 8, pace: 6, spin: 4 }
 const DEFAULT_MODS: Plan['modifiers'] = {
@@ -315,7 +322,7 @@ export function canAfford(t: TeamState, p: Player, price: number, rules: Rules):
 }
 
 function needWeight(t: TeamState, p: Player): number {
-  let w = 0.25
+  let w = NEED_FLOOR
   for (const g of t.needs) {
     if (g.count <= 0) continue
     const fits =
@@ -340,14 +347,14 @@ export function willingness(a: Auction, t: TeamState, p: Player, rng: () => numb
   const open = rules.squad_max - t.squad
   const short = Math.max(0, rules.squad_min - t.squad)
   // A full-enough squad with no gap for this role rarely buys depth.
-  if (need <= 0.25 && t.squad >= rules.squad_min && open <= 2 && !t.targets.has(p.id)) return 0
-  let band = p.p50 * m.aggression
+  if (need <= NEED_FLOOR && t.squad >= rules.squad_min && open <= 2 && !t.targets.has(p.id)) return 0
+  let band = p.p50 * MARKET * m.aggression
   if (!p.overseas && p.capped) band *= m.indian_capped_premium
   if (!p.capped) band *= m.uncapped_smat_premium
   if (p.age !== null && p.age > 30 + m.age_horizon_yrs) band *= 0.85
   const target = t.targets.get(p.id)
   if (target) band *= target.tier === 1 ? 1.25 : target.tier === 2 ? 1.1 : 1.0
-  const noise = Math.exp(0.28 * normal(rng))
+  const noise = Math.exp(NOISE_SD * normal(rng))
   // A team with a big purse for each open slot pays more for a player it needs.
   const left = Math.max(1, lotsLeft(a))
   const perSlot = t.purse / Math.max(1, Math.min(open, left))
@@ -378,7 +385,7 @@ export function startLot(a: Auction): LiveLot | null {
     limits[code] = willingness(a, t, lot.player, rng)
     // Price-enforcing bids (rule 2): a team with purse to spare pushes a good player toward his value.
     const m = t.plan?.modifiers ?? DEFAULT_MODS
-    if (limits[code] < lot.player.p10 && t.purse > 8 && rng() < 0.25 * m.aggression && canAfford(t, lot.player, lot.player.p10, a.rules))
+    if (limits[code] < lot.player.p10 && t.purse > 8 && rng() < ENFORCE_P * m.aggression && canAfford(t, lot.player, lot.player.p10, a.rules))
       enforcer[code] = round2(Math.min(lot.player.p10 * (0.8 + 0.4 * rng()), lot.player.p50 * 0.6))
   }
   return { lot, price: null, holder: null, bids: 0, history: [], limits, enforcer, warUsed: {}, rng }
