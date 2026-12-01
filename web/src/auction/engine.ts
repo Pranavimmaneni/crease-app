@@ -1,9 +1,12 @@
 // Mock IPL 2027 auction engine (PRD v2 4.5 step 5). Runs in the browser: no model call for a bid.
 //
-// AI willingness for a player = min(price band x modifiers x need x noise, target max bid, purse - reserve).
-// Realism rules: (1) needs update after each buy; (2) teams with spare purse bid to raise a price they will not
-// pay in full (price-enforcing bids); (3) two-team bidding wars can stretch a limit once; (4) late in the auction,
-// teams with purse to spare spend more and teams short of players save for the minimum squad.
+// Market gate: a player opens only if the market wants him. Each lot draws u (seeded); if u > p_sell (sell model,
+// api/app/auction/sell.py), no AI team bids. The user may still bid; then the AI teams stay out.
+// AI willingness for a player = min(P50 x need x modifiers x noise, P90 cap or target max, budget cap,
+// purse - reserve). Budget cap = a share of the spendable purse that depends on the gap (high / medium / none).
+// Realism rules: (1) needs update after each buy; (2) a team with spare purse may push a price up, but only to a
+// price it would itself pay for the player; (3) two-team bidding wars can stretch a limit once (at most 10%);
+// (4) late in the auction, teams with purse to spare spend more and teams short of players save.
 // Every random number comes from a seeded generator, so a run with the same seed gives the same result.
 // Plain TypeScript with no imports: Node runs the tests on this file directly (web/tests/engine.test.ts).
 
@@ -27,6 +30,11 @@ export interface Player {
   reason?: string
   nationality?: string | null
   form?: Record<string, number | null>
+  p_sell?: number // sell model: chance any team buys him (1 when the pool has no sell model)
+  sell_drivers?: { label: string; effect: 'up' | 'down'; logit: number }[]
+  ipl_last_season?: number | null
+  ipl_matches_2y?: number
+  last_auction?: { season: number; called: boolean } | null
 }
 
 export interface Gap {
@@ -135,17 +143,29 @@ export interface LiveLot {
   limits: Record<string, number>
   enforcer: Record<string, number>
   warUsed: Record<string, boolean>
+  market: { p_sell: number; draw: number; open: boolean } // the market gate for this lot
   rng: () => number
 }
 
 const MIN_PRICE = 0.3
-// Calibration (29 Nov, 200 AI-only runs on the real pool against the 2026 mini auction measured with the same
-// price model): before, the median sale was 0.79 x P50 and 20% sold below P10 (real: 1.07 and 12.5%), and the top 10
-// sold at 1.5 x P50 (real: 2.6). These four values moved it to 0.91, 13.5%, 1.9, with 7.9% above P90 (real 7.8%).
-const MARKET = 1.3 // AI teams value players above the model's P50: real auctions sell at about P50 overall
-const NOISE_SD = 0.4 // spread of team-to-team valuations (log scale)
-const NEED_FLOOR = 0.4 // was 0.25; weight for a player who fills no gap (depth still has a value)
-const ENFORCE_P = 0.6 // chance a team with spare purse pushes a good player's price toward his P10
+// Calibration (1 Dec): 200 AI-only runs on the real pool; gates in web/tests/engine.test.ts.
+// The 29 Nov values (MARKET 1.3, noise sd 0.4, a 'rich' purse-per-slot factor up to 2.2) gave 8x price spreads
+// and bought lapsed veterans in every run; the sell-model gate and the budget cap replace them.
+const NOISE_SD = 0.12 // spread of team-to-team valuations (log scale)
+const NEED_FLOOR = 0.4 // weight for a player who fills no gap (depth still has a value)
+const NEED_HIGH = 1.05 // value premium for a player who fills a high-priority gap
+const NEED_MEDIUM = 0.9
+const CAP_SHARE = { high: 0.45, medium: 0.3, none: 0.15 } // largest share of spendable purse for one player
+const P90_CAP = 1.35 // a limit is at most 1.35 x P90 (target max bid when the team plan has one)
+// Purse pressure: in a mini auction a team with a lot of purse for each open slot pays more for a player it
+// needs (real 2026: teams spent 91% of their purse). Pressure = purse per open slot / PRESSURE_REF, in
+// [PRESSURE_MIN, PRESSURE_MAX]; only for a player who fills a gap. The caps above still apply.
+const PRESSURE_REF = 2.5
+const PRESSURE_MIN = 0.85
+const PRESSURE_MAX = 2.4
+const STAR_FROM = 1.5 // pressure starts at P50 1.5 cr ...
+const STAR_SPAN = 4 // ... and is full at P50 5.5 cr
+const ENFORCE_P = 0.5 // chance a team with spare purse pushes a good player's price up
 // The same balanced-squad targets as the API's team plans (api/app/auction/plans.py).
 const TARGET: Record<string, number> = { keeper: 2, batter: 6, allrounder: 5, bowler: 8, pace: 6, spin: 4 }
 const DEFAULT_MODS: Plan['modifiers'] = {
@@ -321,7 +341,7 @@ export function canAfford(t: TeamState, p: Player, price: number, rules: Rules):
   return t.purse - price >= reserveNeeded(t, rules) - 1e-9
 }
 
-function needWeight(t: TeamState, p: Player): number {
+export function needWeight(t: TeamState, p: Player): number {
   let w = NEED_FLOOR
   for (const g of t.needs) {
     if (g.count <= 0) continue
@@ -331,6 +351,18 @@ function needWeight(t: TeamState, p: Player): number {
     if (fits) w = Math.max(w, g.priority === 'high' ? 1 : 0.6)
   }
   return w
+}
+
+/** Purse the team can spend now and still reach the minimum squad. */
+export function spendable(t: TeamState, rules: Rules): number {
+  return Math.max(0, t.purse - reserveNeeded(t, rules))
+}
+
+/** Largest price the team will pay for one player, from its purse and how much it needs him. */
+export function budgetCap(t: TeamState, p: Player, rules: Rules): number {
+  const need = needWeight(t, p)
+  const share = need >= 1 ? CAP_SHARE.high : need >= 0.6 ? CAP_SHARE.medium : CAP_SHARE.none
+  return round2(spendable(t, rules) * share)
 }
 
 function lotsLeft(a: Auction): number {
@@ -348,24 +380,26 @@ export function willingness(a: Auction, t: TeamState, p: Player, rng: () => numb
   const short = Math.max(0, rules.squad_min - t.squad)
   // A full-enough squad with no gap for this role rarely buys depth.
   if (need <= NEED_FLOOR && t.squad >= rules.squad_min && open <= 2 && !t.targets.has(p.id)) return 0
-  let band = p.p50 * MARKET * m.aggression
+  let band = p.p50 * m.aggression * (need >= 1 ? NEED_HIGH : need >= 0.6 ? NEED_MEDIUM : NEED_FLOOR)
   if (!p.overseas && p.capped) band *= m.indian_capped_premium
   if (!p.capped) band *= m.uncapped_smat_premium
   if (p.age !== null && p.age > 30 + m.age_horizon_yrs) band *= 0.85
   const target = t.targets.get(p.id)
   if (target) band *= target.tier === 1 ? 1.25 : target.tier === 2 ? 1.1 : 1.0
   const noise = Math.exp(NOISE_SD * normal(rng))
-  // A team with a big purse for each open slot pays more for a player it needs.
   const left = Math.max(1, lotsLeft(a))
   const perSlot = t.purse / Math.max(1, Math.min(open, left))
-  const rich = need >= 0.6 ? Math.min(2.2, Math.max(0.8, perSlot / 3)) : 1
   // Late auction: spend or save (rule 4).
   let late = 1
-  if (left < 60 && perSlot > p.p50 * 1.5) late = 1 + 0.4 * (1 - left / 60) // purse to spare: spend
+  if (left < 60 && perSlot > p.p50 * 1.5) late = 1 + 0.3 * (1 - left / 60) // purse to spare: spend
   if (short > 0 && t.purse / short < 1.0) late *= 0.6 // short of players and money: save
-  let w = band * need * noise * late * rich
-  const cap = (target ? target.max : p.p90 * m.aggression * 1.15) * Math.max(1, rich * 0.9)
-  w = Math.min(w, cap, t.purse - reserveNeeded(t, rules))
+  // Teams put spare purse into the best players, not into every player: the pressure grows with P50.
+  const star = Math.min(1, Math.max(0, (p.p50 - STAR_FROM) / STAR_SPAN))
+  const raw = Math.min(PRESSURE_MAX, Math.max(PRESSURE_MIN, spendable(t, rules) / Math.max(1, Math.min(open, left)) / PRESSURE_REF))
+  const pressure = need >= 0.6 ? 1 + (raw - 1) * (raw > 1 ? star : 1) : 1
+  let w = band * noise * late * pressure
+  const cap = target ? target.max : p.p90 * m.aggression * P90_CAP
+  w = Math.min(w, cap, budgetCap(t, p, rules), spendable(t, rules))
   // A team short of the minimum squad must buy: it bids at least the base price.
   if (a.round === 'accelerated' && short > 0) w = Math.max(w, p.base_cr)
   return w >= p.base_cr ? round2(w) : 0
@@ -377,18 +411,33 @@ export function startLot(a: Auction): LiveLot | null {
   const lot = a.round === 'main' ? a.lots[a.next] : a.accelerated[0]
   if (!lot) return null
   const rng = rngFrom(mix(a.seed, lot.no, a.round === 'main' ? 1 : 2))
+  const p = lot.player
+  // Market gate: a separate seeded stream, so the gate does not shift the other draws.
+  const draw = rngFrom(mix(a.seed, lot.no, a.round === 'main' ? 11 : 12))()
+  const pSell = p.p_sell ?? 1
+  const market = { p_sell: pSell, draw: round2(draw), open: draw <= pSell }
   const limits: Record<string, number> = {}
   const enforcer: Record<string, number> = {}
   for (const code of a.order) {
     const t = a.teams[code]
     if (t.isUser) continue
-    limits[code] = willingness(a, t, lot.player, rng)
-    // Price-enforcing bids (rule 2): a team with purse to spare pushes a good player toward his value.
+    limits[code] = willingness(a, t, p, rng)
+    if (!market.open) {
+      // No market for him, except a team that must still reach the minimum squad in the accelerated round.
+      const short = a.round === 'accelerated' && t.squad < a.rules.squad_min
+      if (!short) limits[code] = 0
+      continue
+    }
+    // Price-enforcing bids (rule 2): a team with purse to spare pushes a good player's price up. Only a team
+    // with a gap for his role does it, and only to a price it would itself pay, so a win is still a fair buy.
     const m = t.plan?.modifiers ?? DEFAULT_MODS
-    if (limits[code] < lot.player.p10 && t.purse > 8 && rng() < ENFORCE_P * m.aggression && canAfford(t, lot.player, lot.player.p10, a.rules))
-      enforcer[code] = round2(Math.min(lot.player.p10 * (0.8 + 0.4 * rng()), lot.player.p50 * 0.6))
+    const push = round2(Math.min(p.p10 * (0.8 + 0.4 * rng()), p.p50 * 0.6))
+    const need = needWeight(t, p)
+    if (need >= 0.6 && limits[code] < p.p10 && t.purse > 8 && rng() < ENFORCE_P * m.aggression && push <= p.p50 * need &&
+        canAfford(t, p, push, a.rules))
+      enforcer[code] = push
   }
-  return { lot, price: null, holder: null, bids: 0, history: [], limits, enforcer, warUsed: {}, rng }
+  return { lot, price: null, holder: null, bids: 0, history: [], limits, enforcer, warUsed: {}, market, rng }
 }
 
 function aiLimit(live: LiveLot, code: string): number {

@@ -3,16 +3,24 @@
 //    api/scripts/dump_auction_state.py has written it, on the real pool and team plans.
 // 2. The shuffle test: each AI team's buys fit its own needs better than another team's needs.
 // 3. The same seed gives the same auction.
+// 4. The market gate: a player with p_sell 0 gets no AI bid; the user can still buy him at the base price.
+// 5. Realism gates on the real pool (1 Dec fix plan): lapsed veterans, price vs band, one-buy share of purse,
+//    price pushes, need fit, median sale / P50. Thresholds and the values measured on 1 Dec are in each line.
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
+  aiStep,
+  closeLot,
   createAuction,
   increment,
+  needWeight,
   rngFrom,
   simulateAll,
+  startLot,
   summary,
+  userBid,
   violations,
   type Player,
   type Rules,
@@ -142,4 +150,64 @@ test('shuffle test: each team buys for its own needs, not like a random team', {
   const report = Object.keys(own).map((k) => `${k} ${mean(own[k]).toFixed(2)} vs ${mean(other[k]).toFixed(2)}`)
   console.log('own-need fit vs random team:', report.join('; '))
   for (const k of Object.keys(own)) assert.ok(mean(own[k]) > mean(other[k]), report.join('; '))
+})
+
+test('market gate: a player the market does not want gets no AI bid, but the user can buy him', () => {
+  const init = synthetic(3)
+  init.players = init.players.map((p) => ({ ...p, p_sell: 0 }))
+  const a = createAuction(init, { seed: 3 })
+  for (let i = 0; i < 20; i++) {
+    const live = startLot(a)!
+    assert.equal(live.market.open, false)
+    assert.equal(aiStep(a, live), null)
+    assert.equal(closeLot(a, live).sold, false)
+  }
+  const b = createAuction(init, { seed: 3, userTeam: 'TA' })
+  const live = startLot(b)!
+  assert.equal(userBid(b, live), null)
+  assert.equal(aiStep(b, live), null)
+  const r = closeLot(b, live, true)
+  assert.ok(r.sold && r.team === 'TA' && r.price === live.lot.player.base_cr)
+})
+
+test('realism gates on the real pool, 200 AI-only runs', { skip: !real && 'no state.json' }, () => {
+  const init = { ...real!, teams: real!.teams.map((t) => ({ ...t, plan: null })) } // as live: no reviewed plans
+  const byId = new Map(real!.players.map((p) => [p.id, p]))
+  const purse = new Map(real!.teams.map((t) => [t.team, t.purse_cr]))
+  const stale = (p: Player) => !p.ipl_last_season || p.ipl_last_season < 2025
+  let sold = 0, vets = 0, overP90 = 0, bigBuy = 0, pushNoNeed = 0, fit = 0
+  const ratio: number[] = []
+  for (let seed = 1; seed <= 200; seed++) {
+    const a = createAuction(init, { seed })
+    while (a.round !== 'done') {
+      const live = startLot(a)
+      if (!live) break
+      for (let g = 0; g < 400; g++) if (!aiStep(a, live)) break
+      const need = live.holder ? needWeight(a.teams[live.holder], live.lot.player) : 0
+      const viaPush = live.holder ? (live.limits[live.holder] ?? 0) < (live.price ?? 0) - 1e-9 : false
+      const r = closeLot(a, live)
+      if (!r.sold) continue
+      const p = byId.get(r.player_id)!
+      sold++
+      if (stale(p) && (p.age ?? 0) >= 34) vets++
+      if (r.price! > p.p90 + 1e-9) overP90++
+      if (r.price! / purse.get(r.team!)! >= 0.5) bigBuy++
+      if (viaPush && need <= 0.4) pushNoNeed++
+      if (need >= 0.6) fit++
+      ratio.push(r.price! / p.p50)
+    }
+    assert.deepEqual(violations(a), [], `seed ${seed}`)
+  }
+  ratio.sort((x, y) => x - y)
+  const median = ratio[Math.floor(ratio.length / 2)]
+  const line = `vets/run ${(vets / 200).toFixed(2)}, >P90 ${((100 * overP90) / sold).toFixed(1)}%, big buys ${bigBuy}, ` +
+    `pushes with no need ${pushNoNeed}, need fit ${((100 * fit) / sold).toFixed(1)}%, median sale/P50 ${median.toFixed(2)}`
+  console.log('realism gates:', line)
+  assert.ok(real!.players.every((p) => !['MS Dhoni', 'Ajinkya Rahane'].includes(p.name)), 'retired players in the pool')
+  assert.ok(vets / 200 <= 3, line) // was 13.1 a run; real 2024-26: 2, 1, 2; 1 Dec: 2.40
+  assert.ok(overP90 / sold <= 0.05, line) // was about 8%; 1 Dec: 3.5%
+  assert.ok(bigBuy / (200 * real!.teams.length) <= 0.05, line) // was 36% of team-runs; 1 Dec: 0
+  assert.equal(pushNoNeed, 0, line) // was 7.4% of sales
+  assert.ok(fit / sold >= 0.6, line) // 1 Dec: 93.7%
+  assert.ok(median >= 0.9 && median <= 1.25, line) // real 2026: 1.07; 1 Dec: 1.09
 })

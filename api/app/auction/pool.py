@@ -20,6 +20,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from app import appsettings
+from app.auction import sell
 from app.auction import valuation as val
 from app.data.warehouse import duckdb_path, page_warehouse
 
@@ -77,22 +78,35 @@ def build_derived(model: val.PriceModel | None = None, history: val.History | No
     rows = wh.query(
         """
         SELECT p.candidate_id, p.player, p.player_id, p.nationality, p.overseas, p.pool_reason, p.last_ipl_team,
-               p.last_ipl_fee_lakh, p.capped_status_2027, p.withdrawal_ban_flag,
+               p.last_ipl_fee_lakh, p.capped_status_2027, p.withdrawal_ban_flag, p.last_auction_outcome,
+               p.last_auction_season, COALESCE(r.retired, false) AS retired,
                m.playing_role, m.bowl_kind, m.pace_or_spin, m.batting_hand, m.age_at_auction,
                m.t20_matches_24m, m.t20_runs_24m, m.t20_sr_24m, m.t20_wkts_24m, m.t20_econ_24m
         FROM stg_auction_pool_2027 p
         LEFT JOIN mart_auction_player_2027 m ON m.player_id = p.player_id
+        LEFT JOIN (SELECT player_id, MAX(CASE WHEN retired THEN 1 ELSE 0 END) = 1 AS retired
+                   FROM stg_auction2027_released GROUP BY player_id) r ON r.player_id = p.player_id
         ORDER BY p.candidate_id
         """, max_rows=None).dicts()
-    players = []
+    seller = sell.load()
+    players, left_out = [], []
     for r in rows:
         if r["withdrawal_ban_flag"]:
-            continue  # the reported 2-season ban covers 2027
+            left_out.append({"name": r["player"], "why": "2-season IPL ban covers 2027"})
+            continue
+        if r["retired"]:
+            left_out.append({"name": r["player"], "why": "retired (official release list)"})
+            continue
         x, facts = val.features(h, r["player_id"], 2027, val.AUCTION_2027, overseas=bool(r["overseas"]),
                                 role=val.norm_role(r["playing_role"]) if r["playing_role"] else None)
         p10, p50, p90 = model.band(x)
         capped = _capped(r["capped_status_2027"], facts["intl_capped"])
         kind = (r["pace_or_spin"] or "").lower() or None
+        called = (r["last_auction_outcome"] or "").startswith("called")
+        recent = r["last_auction_outcome"] is not None and (r["last_auction_season"] or 0) >= 2024
+        sx, sf = sell.features(h, r["player_id"], 2027, val.AUCTION_2027, overseas=bool(r["overseas"]),
+                               unsold_last=recent, called_unsold_last=called and recent)
+        p_sell = round(float(seller[0].predict(sx[None, :])[0]), 3) if seller else 1.0
         players.append({
             "id": int(r["player_id"] or 1_000_000 + r["candidate_id"]), "player_id": r["player_id"],
             "name": r["player"], "nationality": r["nationality"], "overseas": bool(r["overseas"]), "capped": capped,
@@ -104,18 +118,26 @@ def build_derived(model: val.PriceModel | None = None, history: val.History | No
             "base_cr": base_price(p10, capped), "p10": p10, "p50": p50, "p90": p90,
             "form": {"matches_24m": r["t20_matches_24m"], "runs_24m": r["t20_runs_24m"],
                      "sr_24m": r["t20_sr_24m"], "wkts_24m": r["t20_wkts_24m"], "econ_24m": r["t20_econ_24m"]},
+            "p_sell": p_sell, "sell_drivers": sell.drivers(seller[0], sx) if seller else [],
+            "ipl_last_season": sf["ipl_last_season"], "ipl_matches_2y": sf["ipl_matches_2y"],
+            "last_auction": ({"season": r["last_auction_season"], "called": called}
+                             if r["last_auction_outcome"] else None),
         })
     players.sort(key=lambda p: (-p["p50"], p["name"]))
+    card = {**model.card, "sell_model": seller[1] if seller else None, "left_out": left_out,
+            "expected_sold": round(sum(p["p_sell"] for p in players), 1)}
     return {"pool_version": 1, "label": DERIVED_LABEL, "source": "derived", "players": players,
-            "model_card": model.card}
+            "model_card": card}
 
 
 def derived_pool() -> dict:
     with _lock:
         if "derived" in _cache:
             return _cache["derived"]
-        path = cache_dir() / "pool_v1.json"
-        if path.exists() and path.stat().st_mtime >= duckdb_path().stat().st_mtime:
+        path = cache_dir() / "pool_v1_sell.json"  # v1 + sell model; rebuilt when the warehouse or model changes
+        newest = max(duckdb_path().stat().st_mtime,
+                     sell.MODEL_PATH.stat().st_mtime if sell.MODEL_PATH.exists() else 0)
+        if path.exists() and path.stat().st_mtime >= newest:
             pool = json.loads(path.read_text(encoding="utf-8"))
         else:
             pool = build_derived()
@@ -186,8 +208,17 @@ def parse_upload(text: str) -> list[dict]:
 def build_from_upload(rows: list[dict]) -> list[dict]:
     h = val.load_history()
     model = val.train(h)
+    seller = sell.load()
+    # The official register has no auction history: take it from the derived pool table, by player_id.
+    past = {pid: (outcome, season) for pid, outcome, season in page_warehouse().query(
+        "SELECT player_id, last_auction_outcome, last_auction_season FROM stg_auction_pool_2027 "
+        "WHERE player_id IS NOT NULL", max_rows=None).rows}
     players = []
     for i, r in enumerate(rows):
+        outcome, season = past.get(r["player_id"], (None, None))
+        recent = outcome is not None and (season or 0) >= 2024
+        sx, sf = sell.features(h, r["player_id"], 2027, val.AUCTION_2027, overseas=r["overseas"],
+                               unsold_last=recent, called_unsold_last=recent and str(outcome).startswith("called"))
         x, facts = val.features(h, r["player_id"], 2027, val.AUCTION_2027, overseas=r["overseas"], role=r["role"])
         p10, p50, p90 = model.band(x)
         capped = r["capped"] if r["capped"] is not None else facts["intl_capped"]
@@ -201,7 +232,12 @@ def build_from_upload(rows: list[dict]) -> list[dict]:
                         "last_team": None, "last_price_cr": facts["last_price_cr"], "base_cr": base,
                         "p10": max(p10, base), "p50": max(p50, base), "p90": max(p90, base),
                         "form": {"matches_24m": None, "runs_24m": None, "sr_24m": facts["bat_sr"],
-                                 "wkts_24m": None, "econ_24m": facts["bowl_econ"]}})
+                                 "wkts_24m": None, "econ_24m": facts["bowl_econ"]},
+                        "p_sell": round(float(seller[0].predict(sx[None, :])[0]), 3) if seller else 1.0,
+                        "sell_drivers": sell.drivers(seller[0], sx) if seller else [],
+                        "ipl_last_season": sf["ipl_last_season"], "ipl_matches_2y": sf["ipl_matches_2y"],
+                        "last_auction": ({"season": season, "called": str(outcome).startswith("called")}
+                                         if outcome else None)})
     players.sort(key=lambda p: (-p["p50"], p["name"]))
     return players
 

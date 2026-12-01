@@ -1,0 +1,151 @@
+{
+ "model": {
+  "features": [
+   "ipl_ever",
+   "years_since_ipl",
+   "log_ipl_matches_2y",
+   "log_matches_1y",
+   "log_intl_1y",
+   "log_league_1y",
+   "log_smat_1y",
+   "bat_sr_1y_z",
+   "bowl_econ_1y_z",
+   "age",
+   "age_34_plus",
+   "overseas",
+   "intl_capped",
+   "log_last_price_decayed",
+   "unsold_last",
+   "called_unsold_last",
+   "mega"
+  ],
+  "mu": [
+   0.4233782513318709,
+   4.418990911939831,
+   0.5902160189792214,
+   1.613214202773047,
+   0.49211699175754164,
+   0.6835558682233422,
+   0.4936628704316507,
+   -0.02953619554998431,
+   0.05770291444688149,
+   27.71542996848381,
+   0.10216233155750548,
+   0.4224381071764337,
+   0.4080225634597305,
+   0.2931585349789437,
+   0.43403321842682546,
+   0.07207771858351614,
+   0.4597304920087747
+  ],
+  "sd": [
+   0.4940942305059172,
+   2.130261963691171,
+   1.0283837859979816,
+   1.1921208375783923,
+   0.9208465672202665,
+   1.1296635611398025,
+   0.8079814675007941,
+   0.5854504776403272,
+   0.835603518207891,
+   4.737739704192536,
+   0.30286166838006995,
+   0.4939475212707643,
+   0.4914673459655308,
+   0.5341209053360602,
+   0.49562928154027197,
+   0.25861655319129073,
+   0.4983757294681226
+  ],
+  "w": [
+   0.12703556930128707,
+   0.0294337929824304,
+   0.6856260944956073,
+   0.2146238602166977,
+   0.2923482090707335,
+   -0.04248140766248777,
+   0.013685659380013863,
+   0.3854826391882782,
+   0.17334933242321374,
+   -0.5226720803592513,
+   -0.04610812197286285,
+   -0.47088434350811104,
+   0.1048414492489682,
+   0.39379891745327866,
+   0.051431643798366046,
+   0.008068821651202606,
+   0.25253742139998964
+  ],
+  "b": -1.1687006984686674,
+  "l2": 5.0
+ },
+ "card": {
+  "model": "logistic regression (numpy), L2 = 5, standardised features",
+  "label": "sold at that year's auction (stg_ipl_auction_sales)",
+  "rows": "players on the official registers 2018-2026 matched to a master player",
+  "train": "2473 register rows, 2018-2024",
+  "test": "718 register rows, 2025-2026",
+  "features": [
+   "ipl_ever",
+   "years_since_ipl",
+   "log_ipl_matches_2y",
+   "log_matches_1y",
+   "log_intl_1y",
+   "log_league_1y",
+   "log_smat_1y",
+   "bat_sr_1y_z",
+   "bowl_econ_1y_z",
+   "age",
+   "age_34_plus",
+   "overseas",
+   "intl_capped",
+   "log_last_price_decayed",
+   "unsold_last",
+   "called_unsold_last",
+   "mega"
+  ],
+  "test_auc": 0.793,
+  "test_log_loss": 0.496,
+  "test_f1_at_0_5": 0.596,
+  "baseline_played_ipl_last_season": {
+   "f1": 0.589,
+   "auc": 0.687
+  },
+  "test_by_year": {
+   "2025": {
+    "register": 464,
+    "sold": 171,
+    "expected_sold": 177.9
+   },
+   "2026": {
+    "register": 254,
+    "sold": 63,
+    "expected_sold": 53.1
+   }
+  },
+  "limits": [
+   "register players not matched to a master player are left out (mostly uncapped, mostly unsold)",
+   "registers for 2014-2017 are missing, so 'unsold at a recent auction' is partial for 2018",
+   "SMAT data ends Dec 2024, so form for uncapped Indian players is old"
+  ],
+  "coefficients_per_sd": {
+   "ipl_ever": 0.127,
+   "years_since_ipl": 0.029,
+   "log_ipl_matches_2y": 0.686,
+   "log_matches_1y": 0.215,
+   "log_intl_1y": 0.292,
+   "log_league_1y": -0.042,
+   "log_smat_1y": 0.014,
+   "bat_sr_1y_z": 0.385,
+   "bowl_econ_1y_z": 0.173,
+   "age": -0.523,
+   "age_34_plus": -0.046,
+   "overseas": -0.471,
+   "intl_capped": 0.105,
+   "log_last_price_decayed": 0.394,
+   "unsold_last": 0.051,
+   "called_unsold_last": 0.008,
+   "mega": 0.253
+  }
+ }
+}

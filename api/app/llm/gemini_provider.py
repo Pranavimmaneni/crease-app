@@ -8,6 +8,10 @@ The model's content goes back unchanged (it carries thought signatures).
 503 (busy): wait 2, 5, 10 and 30 s, then move the chat to a fallback model (GEMINI_FALLBACK_MODEL, else
 FALLBACK_MODELS; "none" turns it off). Thought signatures belong to one model, so a chat that moves starts
 again from the question on the fallback model. ModelReply.model says which model served each turn.
+Game plan (fix plan of 1 Dec): a chat can carry `deadline` (time.monotonic() value) and `allow_restart = False`.
+With a deadline, a retry wait that would end past it is not done (the error goes up at once), and each request
+gets an HTTP timeout of the time left. With allow_restart False, the chat moves to the fallback model only
+before its first turn, so it never starts again from the question.
 The key comes from GEMINI_API_KEY. It is never logged.
 """
 from __future__ import annotations
@@ -106,24 +110,44 @@ def fallback_model(model: str) -> str | None:
     return None if not alt or alt.lower() == "none" or alt == model else alt
 
 
-def _call(client, model: str, contents, config, *, sleep=time.sleep):
+MIN_CALL_S = 3.0  # with a deadline, a retry needs at least this much time left after its wait
+
+
+def _with_timeout(config, seconds: float):
+    """A copy of the request config with an HTTP timeout (google-genai takes milliseconds)."""
+    if config is None or not hasattr(config, "model_copy"):
+        return config
+    from google.genai import types
+
+    return config.model_copy(update={"http_options": types.HttpOptions(timeout=max(1000, int(seconds * 1000)))})
+
+
+def _call(client, model: str, contents, config, *, sleep=time.sleep, deadline: float | None = None,
+          clock=time.monotonic):
     tries_5xx, tries_429 = list(RETRY_5XX), list(RETRY_429)
     while True:
+        if deadline is not None and clock() >= deadline:
+            raise ModelError("Gemini call stopped: the deadline passed", kind="timeout")
         try:
-            return client.models.generate_content(model=model, contents=contents, config=config)
+            cfg = config if deadline is None else _with_timeout(config, deadline - clock())
+            return client.models.generate_content(model=model, contents=contents, config=cfg)
         except Exception as e:  # google-genai raises its own errors.APIError family; map by status code
             code = getattr(e, "code", None)
             kind = ("rate_limit" if code == 429 else "auth" if code in (401, 403)
                     else "server" if (code or 0) >= 500 else "error")
             text = str(e).lower()
             daily = code == 429 and ("per day" in text or "perday" in text or "per_day" in text)
-            if kind == "server" and tries_5xx:
-                sleep(tries_5xx.pop(0))
+            if deadline is not None and code is None and clock() >= deadline - 0.5:
+                raise ModelError("Gemini call stopped at the deadline (HTTP timeout)", kind="timeout") from e
+            wait = (tries_5xx[0] if kind == "server" and tries_5xx else
+                    tries_429[0] if kind == "rate_limit" and tries_429 and not daily else None)
+            if wait is not None and (deadline is None or clock() + wait + MIN_CALL_S <= deadline):
+                (tries_5xx if kind == "server" else tries_429).pop(0)
+                sleep(wait)
                 continue
-            if kind == "rate_limit" and tries_429 and not daily:
-                sleep(tries_429.pop(0))
-                continue
+            late = wait is not None  # a retry was due but would not fit before the deadline
             raise ModelError(f"Gemini call failed: {type(e).__name__} {code or ''}{' (daily quota)' if daily else ''}"
+                             f"{' (no time left to retry before the deadline)' if late else ''}"
                              .strip(), retryable=kind in ("rate_limit", "server") and not daily,
                              kind="daily_quota" if daily else kind) from e
 
@@ -137,19 +161,24 @@ class GeminiChat:
         self._config = build_config(types, cfg, system=system, tools=tools)
         self.contents: list = [types.Content(role="user", parts=[types.Part(text=user)])]
         self._names: dict[str, str] = {}
+        self.deadline: float | None = None  # time.monotonic() value; the game plan sets it
+        self.allow_restart = True  # False: move to the fallback model only before the first turn
 
     def step(self) -> ModelReply:
         try:
-            response = _call(self._client, self.cfg.model, self.contents, self._config)
+            response = _call(self._client, self.cfg.model, self.contents, self._config, deadline=self.deadline)
         except ModelError as e:
             alt = fallback_model(self.cfg.model)
             if e.kind != "server" or alt is None:
                 raise
+            if not self.allow_restart and len(self.contents) > 1:
+                raise ModelError(f"{e} (no fallback: the chat already has turns, and it may not start again)",
+                                 retryable=False, kind=e.kind) from e
             self.cfg = RoleConfig(alt, self.cfg.effort, self.cfg.max_tokens)
             self._config = build_config(self._types, self.cfg, system=self._system, tools=self._tools)
             self.contents = self.contents[:1]  # signatures are per model: start again from the question
             self._names.clear()
-            response = _call(self._client, alt, self.contents, self._config)
+            response = _call(self._client, alt, self.contents, self._config, deadline=self.deadline)
         reply, content = parse_reply(response, self.cfg.model)
         if content is not None:
             self.contents.append(content)  # unchanged: keeps thought signatures

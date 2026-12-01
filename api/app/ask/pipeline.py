@@ -4,6 +4,7 @@
 2. Quota: only a signed-in user with quota left reaches the model. One transaction with a per-user advisory
    lock counts today's model rows and inserts this one, so the 11th question is blocked even when two
    requests arrive at once. A model row counts even if it fails; the retry does not count again.
+   Game plans are the exception: a plan that fails on our side is marked NOT_COUNTED and is free.
 3-7. Ask v1 (PRD v2 4.1), when `model` is a provider (app.llm): router -> stats agent with tools ->
    answer check in code -> log (app/ask/agent_step.py). Agent answers are not saved in ask_cache yet.
 3-7. Phase 1, when `model` has generate() (ASK_ENGINE=phase1 and the Phase 1 tests): prompt, model call,
@@ -134,17 +135,26 @@ def _finish(conn: Connection, query_id: int, status: str, sql: str | None, error
 
 # ---------------------------------------------------------------- quota
 
+# A game plan that fails on our side (model error, model quota, timeout, failed plan check, data error) is logged
+# with error_text starting with this mark. It does not use the user's quota (fix plan of 1 Dec, Day 1 item 4).
+NOT_COUNTED = "not counted: "
+
+
 def quota_used(conn: Connection, user_id: int | None, *, visitor: str | None = None, kind: str = "ask") -> int:
-    """Today's model rows for a user (or, with user_id None, for a guest's visitor_hash). kind: ask or game_plan."""
+    """Today's model rows for a user (or, with user_id None, for a guest's visitor_hash). kind: ask or game_plan.
+    Game plans: a row that ended on our side (status not 'ok' and error_text starting with NOT_COUNTED) is free.
+    A row still in progress counts, so two plans at once cannot pass the limit."""
     mode_rule = "mode = 'game_plan'" if kind == "game_plan" else "mode <> 'game_plan'"
+    free_rule = ("AND NOT (status <> 'ok' AND COALESCE(error_text, '') LIKE %(free)s)" if kind == "game_plan"
+                 else "")
     who = "user_id = %(user)s" if user_id is not None else "user_id IS NULL AND visitor_hash = %(visitor)s"
     return conn.execute(
         f"""
         SELECT COUNT(*) AS n FROM query_log
-        WHERE {who} AND route = 'model' AND {mode_rule}
+        WHERE {who} AND route = 'model' AND {mode_rule} {free_rule}
           AND (created_at AT TIME ZONE %(tz)s)::date = (now() AT TIME ZONE %(tz)s)::date
         """,
-        {"user": user_id, "visitor": visitor, "tz": quota_timezone()},
+        {"user": user_id, "visitor": visitor, "tz": quota_timezone(), "free": NOT_COUNTED + "%"},
     ).fetchone()["n"]
 
 

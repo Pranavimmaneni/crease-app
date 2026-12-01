@@ -6,27 +6,33 @@ import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { Empty, Page, Tag } from '../components/ui'
 
+// A cell compares the batter with the expected rate: the league rate for the same competition, season, bowler
+// kind and phase as the balls he faced. The API sends only cells below expected in `weakest`.
 interface Cell {
+  evidence_id: string
+  scope: 'all' | 'ipl'
   kind: string
   phase: number
   phase_name: string
   balls: number
   sr: number
   sr_shrunk: number
-  league_sr: number
+  expected_sr: number
+  delta: number
+  below_expected: boolean
   outs_per_100: number
-  league_outs_per_100: number
+  expected_outs_per_100: number
   low_sample: boolean
-  gap: number
 }
 
 interface PhaseLine {
+  evidence_id: string
   phase: number
   phase_name: string
   balls: number
   wickets: number
   economy: number
-  league_economy: number
+  expected_economy: number | null
   low_sample: boolean
 }
 
@@ -67,7 +73,7 @@ interface Plan {
 type Event =
   | InputsEvent
   | { stage: 'plan'; plan: Plan; citations: { label: string; url: string | null }[]; ms: number }
-  | { stage: 'error' | 'no_model'; message: string }
+  | { stage: 'error' | 'no_model'; message: string; reason?: string; counted?: boolean }
 
 const PHASE = ['', 'Powerplay', 'Middle', 'Death']
 const EXAMPLES = [
@@ -113,8 +119,9 @@ function Inputs({ e }: { e: InputsEvent }) {
       <section className="mt-8">
         <h2 className="display text-[30px] uppercase lg:text-[40px]">Where their batters are weakest</h2>
         <p className="mt-1 text-xs text-muted">
-          Strike rate against each bowler kind and phase, shrunk toward the batter's own rate (60-ball prior), against the
-          league rate for the same kind and phase. Data from {e.window.from} to the day before the match.
+          Strike rate against each bowler kind and phase, shrunk toward the batter's own level (60-ball prior), against the
+          expected rate: the league rate for the same competition, season, kind and phase as the balls he faced. Only cells
+          below expected are listed. Data from {e.window.from} to the day before the match.
         </p>
         <div className="scroll-x mt-3">
           <table className="w-full min-w-[640px] text-left text-sm">
@@ -122,7 +129,7 @@ function Inputs({ e }: { e: InputsEvent }) {
               <tr>
                 <th className="py-2 pr-3">Batter</th>
                 <th className="py-2 pr-3">Balls · SR</th>
-                <th className="py-2 pr-3">Weakest cells (shrunk SR vs league)</th>
+                <th className="py-2 pr-3">Below expected (shrunk SR vs expected)</th>
               </tr>
             </thead>
             <tbody>
@@ -134,14 +141,15 @@ function Inputs({ e }: { e: InputsEvent }) {
                     {b.weakest.length ? (
                       <ul className="space-y-1">
                         {b.weakest.map((c) => (
-                          <li key={`${c.kind}-${c.phase}`}>
-                            <span className="font-semibold">{c.kind}, {c.phase_name}</span>: {c.sr_shrunk} vs {c.league_sr} ({c.balls} balls)
+                          <li key={c.evidence_id}>
+                            <span className="font-semibold">{c.kind}, {c.phase_name}</span>: {c.sr_shrunk} vs {c.expected_sr} ({c.balls} balls)
+                            {c.scope === 'ipl' && <span className="label ml-2 text-[9px] text-muted">IPL only</span>}
                             {c.low_sample && <span className="label ml-2 text-[9px] text-amber">Low sample</span>}
                           </li>
                         ))}
                       </ul>
                     ) : (
-                      <span className="text-muted">Not enough balls in any cell</span>
+                      <span className="text-muted">{b.balls ? 'No cell below expected' : 'Not enough balls in any cell'}</span>
                     )}
                   </td>
                 </tr>
@@ -160,7 +168,7 @@ function Inputs({ e }: { e: InputsEvent }) {
                 <th className="py-2 pr-3">Bowler</th>
                 <th className="py-2 pr-3">Kind</th>
                 <th className="py-2 pr-3">Balls · wkts · econ</th>
-                <th className="py-2 pr-3">Economy by phase (league)</th>
+                <th className="py-2 pr-3">Economy by phase (expected)</th>
               </tr>
             </thead>
             <tbody>
@@ -173,8 +181,8 @@ function Inputs({ e }: { e: InputsEvent }) {
                   </td>
                   <td className="py-2 pr-3">
                     {w.by_phase.map((p) => (
-                      <span key={p.phase} className="mr-3 inline-block">
-                        {PHASE[p.phase]} {p.economy} ({p.league_economy}){p.low_sample ? '*' : ''}
+                      <span key={p.evidence_id} className="mr-3 inline-block">
+                        {PHASE[p.phase]} {p.economy} ({p.expected_economy ?? '–'}){p.low_sample ? '*' : ''}
                       </span>
                     ))}
                   </td>

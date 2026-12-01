@@ -3,6 +3,7 @@ import pytest
 
 from app.auction import plans as plans_mod
 from app.auction import pool as pool_mod
+from app.auction import sell
 from app.auction import valuation as val
 from tests.warehouse_fixture import needs_warehouse
 
@@ -34,7 +35,8 @@ def test_pool_is_derived_and_bands_are_ordered(pool):
     # No private text goes to the browser: only these fields.
     assert set(pool["players"][0]) == {"id", "player_id", "name", "nationality", "overseas", "capped", "role", "bowl",
                                        "bowl_kind", "bat_hand", "age", "reason", "last_team", "last_price_cr",
-                                       "base_cr", "p10", "p50", "p90", "form"}
+                                       "base_cr", "p10", "p50", "p90", "form", "p_sell", "sell_drivers",
+                                       "ipl_last_season", "ipl_matches_2y", "last_auction"}
 
 
 def test_price_model_beats_the_baselines_on_the_test_seasons(pool):
@@ -101,3 +103,42 @@ def test_fixtures_and_about(client):
     names = " ".join(s["name"] + s["licence"] for s in a["sources"])
     for word in ("Cricsheet", "ODC-BY", "CC BY-SA", "CC0", "CC BY-NC"):
         assert word in names
+
+
+def test_retired_and_banned_players_are_left_out(pool):
+    names = {p["name"] for p in pool["players"]}
+    assert not names & {"MS Dhoni", "Ajinkya Rahane"}
+    why = {x["name"]: x["why"] for x in pool["model_card"]["left_out"]}
+    assert why.get("MS Dhoni", "").startswith("retired") and why.get("Ajinkya Rahane", "").startswith("retired")
+
+
+def test_sell_model_beats_the_played_last_season_baseline():
+    loaded = sell.load()
+    assert loaded is not None, "run scripts/train_p_sell.py"
+    card = loaded[1]
+    assert card["train"].endswith("2018-2024") and card["test"].endswith("2025-2026")
+    assert card["test_auc"] > card["baseline_played_ipl_last_season"]["auc"] + 0.05
+    for year in card["test_by_year"].values():  # expected sales within 25% of the real count
+        assert abs(year["expected_sold"] - year["sold"]) <= 0.25 * year["sold"]
+
+
+def test_p_sell_is_low_for_lapsed_veterans_and_high_for_current_ipl_players(pool):
+    by = {p["name"]: p for p in pool["players"]}
+    for name in ("Chris Lynn", "Sam Billings", "Steve Smith", "David Warner"):
+        assert by[name]["p_sell"] < 0.2, (name, by[name]["p_sell"])
+    for name in ("Travis Head", "Shimron Hetmyer", "Matheesha Pathirana"):
+        assert by[name]["p_sell"] > 0.8, (name, by[name]["p_sell"])
+    assert 30 <= pool["model_card"]["expected_sold"] <= 90
+
+
+def test_p_sell_goes_down_without_recent_ipl_matches(pool):
+    model, _ = sell.load()
+    h = val.load_history()
+    i = sell.FEATURES.index("log_ipl_matches_2y")
+    active = [p for p in pool["players"] if p["player_id"] and p["ipl_matches_2y"] >= 5]
+    assert len(active) >= 20
+    for p in active[:50]:
+        x, _ = sell.features(h, p["player_id"], 2027, val.AUCTION_2027, overseas=p["overseas"], unsold_last=False)
+        fewer = x.copy()
+        fewer[i] = 0.0
+        assert model.predict(x[None, :])[0] > model.predict(fewer[None, :])[0], p["name"]
