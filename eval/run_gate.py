@@ -12,6 +12,7 @@ questions or answers to the prompt or the examples.
 
 Usage (repo root): api/.venv/Scripts/python.exe eval/run_gate.py [--split dev|held_out|all] [--qids Q007,Q012]
     [--max-usd 5]  (stop before the next question once the estimated cost reaches this)
+--qids runs the questions in the order given.
 Writes eval/results/gate_<split>_<UTC time>.jsonl and .md (answers and SQL; no secrets, no ESPN text).
 A busy or failed model call (503 after retries and the fallback model) is written as an error for that
 question and the run goes on; a daily quota, a key or a config error stops the run.
@@ -100,8 +101,14 @@ def main() -> int:
     a = ap.parse_args()
     rows = list(csv.DictReader(open(GATE, encoding="utf-8")))
     if a.qids:
-        want = set(a.qids.split(","))
-        rows = [r for r in rows if r["qid"] in want]
+        # run in the order given (a daily quota run puts the questions that failed before last)
+        by_qid = {r["qid"]: r for r in rows}
+        want = list(dict.fromkeys(q.strip() for q in a.qids.split(",") if q.strip()))
+        unknown = [q for q in want if q not in by_qid]
+        if unknown:
+            print(f"unknown qids: {', '.join(unknown)}", flush=True)
+            return 2
+        rows = [by_qid[q] for q in want]
     elif a.split != "all":
         rows = [r for r in rows if r["split"] == a.split]
     from app.llm import LazyProvider
