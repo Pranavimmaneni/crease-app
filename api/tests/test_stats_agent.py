@@ -526,14 +526,16 @@ def test_gate_runner_grades_the_method_when_the_question_sets_no_minimum():
     A, note = stats_agent.AgentAnswer, "Bowler style known for 95.6%"
     good = "Of the batters with at least 150 balls, 38 have a strike rate below 110."
 
-    def why(text, sql=LIMIT_SQL, note=note, status="answered"):
+    def why(text, sql=LIMIT_SQL, note=note, status="answered", row=row):
         r = rg.score(row, A(status, text, coverage_note=note, sql=sql))
         return r["pass"], r["why"]
     assert why(good)[0] and "check by hand" in why(good)[1]
     assert why("38 batters have a strike rate below 110.") == (False, "no minimum stated")
     assert why(good, sql=LIMIT_SQL.replace("150", "20")) == (False, "stated minimum is not in the SQL")
     assert why(good, sql=LIMIT_SQL.replace("110", "120")) == (False, "a limit in the question is not in the SQL")
-    assert why(good, note=None) == (False, "no coverage note")
+    assert why(good, note=None)[0]  # Q140 needs no coverage note: 95.6% is above the 90% rule (2 Dec)
+    needs_note = {**row, "expected_behavior": "answer_with_coverage_note"}
+    assert why(good, note=None, row=needs_note) == (False, "no coverage note")
     assert why(good, status="refused") == (False, "status refused")
 
 

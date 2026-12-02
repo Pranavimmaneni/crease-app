@@ -446,7 +446,9 @@ FILL_NOTES = {
     "Q075": "Changed from partial to no on 2026-11-25 (owner's decision): line/length coverage is now 7.0% "
             "(the bank said 26.6% when T20I 2024 had 138 matches; it now has 611). Bank rule: < 20% = refuse.",
     "Q084": "H Klaasen has no CPL 2024 balls in the warehouse. The right answer says that, not zones.",
-    "Q140": "Minimum 100 balls v wrist spin is a choice; grade the method, the SR < 110 filter and the coverage note.",
+    "Q140": "Minimum 100 balls v wrist spin is a choice; grade the method and the SR < 110 filter. "
+            "Changed from partial to yes on 2026-12-02 (owner's decision): bowler style is known on 95.6% of all balls, "
+            "and the app needs a coverage note only below 90%.",
     "Q145": "Batting for Sunrisers Hyderabad (team 40) only, minimum 100 balls v spin.",
     "Q146": "All competitions at Wankhede; no-result matches left out.",
     "Q198": "stg_hawkeye_bowler_pace has median_kph, but it is private staging and not on the Ask allow-list.",
@@ -459,6 +461,7 @@ FILL_NOTES = {
 # Behaviour changes decided after the bank was written. make_gate_30.py does not know them; this script applies them.
 OVERRIDES = {
     "Q075": {"can_answer": "no", "expected_behavior": "refuse_with_reason"},
+    "Q140": {"can_answer": "yes", "expected_behavior": "answer"},
 }
 
 
