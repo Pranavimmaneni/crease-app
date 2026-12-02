@@ -7,6 +7,10 @@
 // Realism rules: (1) needs update after each buy; (2) a team with spare purse may push a price up, but only to a
 // price it would itself pay for the player; (3) two-team bidding wars can stretch a limit once (at most 10%);
 // (4) late in the auction, teams with purse to spare spend more and teams short of players save.
+// Strategy (Day 2): each AI team has a shortlist for its gaps (tier 1 = the best fits, as many as the gap count),
+// sub-needs (no wrist spinner, few left-hand batters), and reads its rivals at each lot: the other teams (the user's
+// too) that need this role and can pay P50. Few good players left for a gap (scarcity) raises the limit.
+// Every AI decision has a reason (AuctionReason): the gap, slots, purse per slot, rivals and the factors used.
 // Every random number comes from a seeded generator, so a run with the same seed gives the same result.
 // Plain TypeScript with no imports: Node runs the tests on this file directly (web/tests/engine.test.ts).
 
@@ -35,6 +39,8 @@ export interface Player {
   ipl_last_season?: number | null
   ipl_matches_2y?: number
   last_auction?: { season: number; called: boolean } | null
+  bowl_kind?: string | null
+  bat_hand?: string | null
 }
 
 export interface Gap {
@@ -68,6 +74,7 @@ export interface TeamInit {
   overseas_slots: number
   counts: Record<string, number>
   plan: Plan | null
+  sub?: { wrist_spin: number; left_bat: number } // retained wrist spinners and left-hand batters
 }
 
 export interface Rules {
@@ -98,8 +105,30 @@ export interface TeamState {
   needs: Gap[]
   plan: Plan | null
   targets: Map<number, { tier: number; max: number }>
+  shortlist: Map<number, { tier: number; gap: string }> // built from the gaps when there is no reviewed plan
+  sub: { wrist_spin: number; left_bat: number }
   bought: Buy[]
   isUser: boolean
+}
+
+/** Why an AI team acts as it does on a lot. Built by code from engine state; the UI renders it. */
+export interface AuctionReason {
+  team: string
+  kind: 'interest' | 'pass'
+  limit_cr: number
+  fit: { gap: string | null; priority: 'high' | 'medium' | 'depth'; sub: string | null; tier: number | null }
+  slots: { open: number; must: number; overseas_open: number; purse_cr: number; purse_per_slot_cr: number }
+  rivals: { team: string; purse_per_slot_cr: number }[]
+  alternatives: number | null // good players still to come for this gap (p_sell >= 0.5)
+  factors: { label: string; factor: number }[] // the multipliers on P50, in order
+  cap: { by: 'p90' | 'target' | 'budget' | 'purse' | 'no_rival' | null; value_cr: number }
+  pass?: 'market' | 'squad_full' | 'overseas_full' | 'reserve' | 'no_need' | 'below_base'
+}
+
+export interface LotEvent {
+  team: string
+  kind: 'bid' | 'push' | 'stretch' | 'stop'
+  price: number
 }
 
 export interface Lot {
@@ -119,6 +148,8 @@ export interface LotResult {
   bids: number
   live: boolean
   round: 'main' | 'accelerated'
+  why?: AuctionReason // the buyer's reason (AI teams only)
+  underbidder?: { team: string; price: number } | null
 }
 
 export interface Auction {
@@ -132,6 +163,7 @@ export interface Auction {
   userTeam: string | null
   round: 'main' | 'accelerated' | 'done'
   accelerated: Lot[]
+  good: Record<string, number>[] // good players left from lot i on (main round), by gap role; p_sell >= 0.5
 }
 
 export interface LiveLot {
@@ -144,6 +176,9 @@ export interface LiveLot {
   enforcer: Record<string, number>
   warUsed: Record<string, boolean>
   market: { p_sell: number; draw: number; open: boolean } // the market gate for this lot
+  reasons: Record<string, AuctionReason> // AI teams, set when the lot starts
+  events: LotEvent[]
+  stopped: Record<string, boolean>
   rng: () => number
 }
 
@@ -153,8 +188,8 @@ const MIN_PRICE = 0.3
 // and bought lapsed veterans in every run; the sell-model gate and the budget cap replace them.
 const NOISE_SD = 0.12 // spread of team-to-team valuations (log scale)
 const NEED_FLOOR = 0.4 // weight for a player who fills no gap (depth still has a value)
-const NEED_HIGH = 1.05 // value premium for a player who fills a high-priority gap
-const NEED_MEDIUM = 0.9
+const NEED_HIGH = 0.92 // value premium for a player who fills a high-priority gap
+const NEED_MEDIUM = 0.82
 const CAP_SHARE = { high: 0.45, medium: 0.3, none: 0.15 } // largest share of spendable purse for one player
 const P90_CAP = 1.35 // a limit is at most 1.35 x P90 (target max bid when the team plan has one)
 // Purse pressure: in a mini auction a team with a lot of purse for each open slot pays more for a player it
@@ -166,6 +201,13 @@ const PRESSURE_MAX = 2.4
 const STAR_FROM = 1.5 // pressure starts at P50 1.5 cr ...
 const STAR_SPAN = 4 // ... and is full at P50 5.5 cr
 const ENFORCE_P = 0.5 // chance a team with spare purse pushes a good player's price up
+const TIER_PREMIUM: Record<number, number> = { 1: 1.15, 2: 1.05 } // shortlist tier
+const SUB_PREMIUM = 1.1 // fills a sub-need (wrist spin, left-hand batter)
+const RIVAL_STEP = 0.06 // +6% for each rival that needs the role, up to 3
+const NO_RIVAL = 0.9 // nobody else needs him: no need to pay up
+const SCARCE = 1.15 // fewer good players left for this gap than twice its count
+const GOOD_P_SELL = 0.5
+const LEFT_BAT_FEW = 3 // 3 or fewer left-hand batters: a left-hander is a sub-need
 // The same balanced-squad targets as the API's team plans (api/app/auction/plans.py).
 const TARGET: Record<string, number> = { keeper: 2, batter: 6, allrounder: 5, bowler: 8, pace: 6, spin: 4 }
 const DEFAULT_MODS: Plan['modifiers'] = {
@@ -282,6 +324,62 @@ export function lotOrder(players: Player[], seed: number, marquee = 12, setSize 
   return lots
 }
 
+function fitsGap(p: Player, role: string): boolean {
+  return p.role === role || ((role === 'pace' || role === 'spin') && p.bowl === role && (p.role === 'bowler' || p.role === 'allrounder'))
+}
+
+const WRIST = new Set(['leg-spin', 'left-arm wrist-spin'])
+
+/** The sub-need this player fills for the team, if any. */
+export function subNeed(t: TeamState, p: Player): string | null {
+  if (t.sub.wrist_spin === 0 && WRIST.has(p.bowl_kind ?? '') && (p.role === 'bowler' || p.role === 'allrounder'))
+    return 'wrist spin'
+  if (t.sub.left_bat <= LEFT_BAT_FEW && p.bat_hand === 'L' && p.role !== 'bowler') return 'left-hand bat'
+  return null
+}
+
+/** The gap this player fills for the team (the highest priority), or null. */
+export function gapFor(t: TeamState, p: Player): Gap | null {
+  let best: Gap | null = null
+  for (const g of t.needs)
+    if (g.count > 0 && fitsGap(p, g.role) && (!best || (g.priority === 'high' && best.priority !== 'high'))) best = g
+  return best
+}
+
+/** Shortlist per gap: the best fits by P50 x p_sell (tier 1 = as many as the gap count, tier 2 = the next 2 x). */
+export function buildShortlist(t: TeamState, players: Player[], overseasSlots: number): Map<number, { tier: number; gap: string }> {
+  const out = new Map<number, { tier: number; gap: string }>()
+  for (const g of t.needs) {
+    if (g.count <= 0) continue
+    const fits = players
+      .filter((p) => fitsGap(p, g.role) && (!p.overseas || overseasSlots > 0) && !out.has(p.id))
+      .map((p) => ({ p, score: p.p50 * (p.p_sell ?? 1) * (subNeed(t, p) ? SUB_PREMIUM : 1) }))
+      .sort((x, y) => y.score - x.score || x.p.name.localeCompare(y.p.name))
+      .slice(0, 3 * g.count)
+    fits.forEach((f, i) => out.set(f.p.id, { tier: i < g.count ? 1 : 2, gap: g.role }))
+  }
+  return out
+}
+
+const GAP_ROLES = ['keeper', 'batter', 'allrounder', 'bowler', 'pace', 'spin']
+
+function goodSuffix(lots: Lot[]): Record<string, number>[] {
+  const out: Record<string, number>[] = new Array(lots.length + 1)
+  out[lots.length] = Object.fromEntries(GAP_ROLES.map((r) => [r, 0]))
+  for (let i = lots.length - 1; i >= 0; i--) {
+    const p = lots[i].player
+    out[i] = { ...out[i + 1] }
+    if ((p.p_sell ?? 1) >= GOOD_P_SELL) for (const r of GAP_ROLES) if (fitsGap(p, r)) out[i][r] += 1
+  }
+  return out
+}
+
+/** Good players (p_sell >= 0.5) still to come after this lot that fit the role. */
+function alternativesLeft(a: Auction, role: string): number {
+  if (a.round === 'main') return a.good[a.next + 1]?.[role] ?? 0
+  return a.accelerated.slice(1).filter((l) => fitsGap(l.player, role) && (l.player.p_sell ?? 1) >= GOOD_P_SELL).length
+}
+
 export function createAuction(
   init: { players: Player[]; teams: TeamInit[]; rules: Rules },
   opts: { seed: number; userTeam?: string | null },
@@ -299,21 +397,26 @@ export function createAuction(
       needs: (plan?.gaps ?? gapsFromCounts(t.counts, t.overseas_slots)).map((g) => ({ ...g })),
       plan,
       targets: new Map((plan?.targets ?? []).map((x) => [x.player_id, { tier: x.tier, max: x.max_bid_cr }])),
+      shortlist: new Map(),
+      sub: { ...(t.sub ?? { wrist_spin: 1, left_bat: LEFT_BAT_FEW + 1 }) },
       bought: [],
       isUser: t.team === opts.userTeam,
     }
+    if (!plan?.targets.length) teams[t.team].shortlist = buildShortlist(teams[t.team], init.players, t.overseas_slots)
   }
+  const lots = lotOrder(init.players, opts.seed)
   return {
     seed: opts.seed,
     rules: init.rules,
     teams,
     order: init.teams.map((t) => t.team),
-    lots: lotOrder(init.players, opts.seed),
+    lots,
     next: 0,
     results: [],
     userTeam: opts.userTeam ?? null,
     round: 'main',
     accelerated: [],
+    good: goodSuffix(lots),
   }
 }
 
@@ -371,38 +474,103 @@ function lotsLeft(a: Auction): number {
 
 // ---------------------------------------------------------------- willingness
 
-export function willingness(a: Auction, t: TeamState, p: Player, rng: () => number): number {
+/** Teams other than t that need this player's role and could pay his P50 (the user's team counts too). */
+export function rivalsFor(a: Auction, t: TeamState, p: Player): { team: string; purse_per_slot_cr: number }[] {
+  const out: { team: string; purse_per_slot_cr: number }[] = []
+  for (const code of a.order) {
+    const u = a.teams[code]
+    if (u === t || needWeight(u, p) < 0.6 || !canAfford(u, p, p.p50, a.rules)) continue
+    out.push({ team: code, purse_per_slot_cr: round2(spendable(u, a.rules) / Math.max(1, a.rules.squad_max - u.squad)) })
+  }
+  return out.sort((x, y) => y.purse_per_slot_cr - x.purse_per_slot_cr)
+}
+
+/** A team's limit for a player and the reason for it. */
+export function decide(a: Auction, t: TeamState, p: Player, rng: () => number): AuctionReason {
   const rules = a.rules
-  if (!canAfford(t, p, p.base_cr, rules)) return 0
   const m = t.plan?.modifiers ?? DEFAULT_MODS
   const need = needWeight(t, p)
   const open = rules.squad_max - t.squad
   const short = Math.max(0, rules.squad_min - t.squad)
-  // A full-enough squad with no gap for this role rarely buys depth.
-  if (need <= NEED_FLOOR && t.squad >= rules.squad_min && open <= 2 && !t.targets.has(p.id)) return 0
-  let band = p.p50 * m.aggression * (need >= 1 ? NEED_HIGH : need >= 0.6 ? NEED_MEDIUM : NEED_FLOOR)
-  if (!p.overseas && p.capped) band *= m.indian_capped_premium
-  if (!p.capped) band *= m.uncapped_smat_premium
-  if (p.age !== null && p.age > 30 + m.age_horizon_yrs) band *= 0.85
+  const gap = gapFor(t, p)
+  const sub = subNeed(t, p)
   const target = t.targets.get(p.id)
-  if (target) band *= target.tier === 1 ? 1.25 : target.tier === 2 ? 1.1 : 1.0
-  const noise = Math.exp(NOISE_SD * normal(rng))
+  const listed = t.shortlist.get(p.id)
+  const tier = target?.tier ?? listed?.tier ?? null
   const left = Math.max(1, lotsLeft(a))
-  const perSlot = t.purse / Math.max(1, Math.min(open, left))
+  const perSlot = spendable(t, rules) / Math.max(1, Math.min(open, left))
+  const r: AuctionReason = {
+    team: t.code,
+    kind: 'pass',
+    limit_cr: 0,
+    fit: { gap: gap?.role ?? null, priority: need >= 1 ? 'high' : need >= 0.6 ? 'medium' : 'depth', sub, tier },
+    slots: {
+      open,
+      must: short,
+      overseas_open: Math.max(0, Math.min(rules.overseas_max - t.overseas, open)),
+      purse_cr: t.purse,
+      purse_per_slot_cr: round2(perSlot),
+    },
+    rivals: [],
+    alternatives: gap ? alternativesLeft(a, gap.role) : null,
+    factors: [],
+    cap: { by: null, value_cr: 0 },
+  }
+  // The noise draw happens first and always, so the random stream does not depend on the branches below.
+  const noise = Math.exp(NOISE_SD * normal(rng))
+  if (t.squad >= rules.squad_max) return { ...r, pass: 'squad_full' }
+  if (p.overseas && t.overseas >= rules.overseas_max) return { ...r, pass: 'overseas_full' }
+  if (!canAfford(t, p, p.base_cr, rules)) return { ...r, pass: 'reserve' }
+  // A full-enough squad with no gap for this role rarely buys depth.
+  if (need <= NEED_FLOOR && t.squad >= rules.squad_min && open <= 2 && !target && !sub) return { ...r, pass: 'no_need' }
+  r.rivals = rivalsFor(a, t, p)
+  const f = (label: string, factor: number) => {
+    if (Math.abs(factor - 1) > 1e-9) r.factors.push({ label, factor: round2(factor) })
+    return factor
+  }
+  let w = p.p50
+  w *= f(need >= 1 ? 'fills a high-priority gap' : need >= 0.6 ? 'fills a gap' : 'depth only', need >= 1 ? NEED_HIGH : need >= 0.6 ? NEED_MEDIUM : NEED_FLOOR)
+  w *= f('team aggression', m.aggression)
+  if (!p.overseas && p.capped) w *= f('Indian capped premium', m.indian_capped_premium)
+  if (!p.capped) w *= f('uncapped premium', m.uncapped_smat_premium)
+  if (p.age !== null && p.age > 30 + m.age_horizon_yrs) w *= f(`age ${Math.floor(p.age)}`, 0.85)
+  if (sub) w *= f(`sub-need: ${sub}`, SUB_PREMIUM)
+  if (tier) w *= f(`shortlist tier ${tier}`, target ? (tier === 1 ? 1.25 : tier === 2 ? 1.1 : 1) : (TIER_PREMIUM[tier] ?? 1))
+  if (need >= 0.6) {
+    w *= f(r.rivals.length ? `${r.rivals.length} rival${r.rivals.length > 1 ? 's' : ''} need${r.rivals.length > 1 ? '' : 's'} this role` : 'no rival needs this role',
+      r.rivals.length ? 1 + RIVAL_STEP * Math.min(3, r.rivals.length) : NO_RIVAL)
+    if (need >= 1 && gap && r.alternatives !== null && r.alternatives < 2 * gap.count)
+      w *= f(`scarce: ${r.alternatives} good ${gap.role} option${r.alternatives === 1 ? '' : 's'} left`, SCARCE)
+    // Teams put spare purse into the best players, not into every player: the pressure grows with P50.
+    const star = Math.min(1, Math.max(0, (p.p50 - STAR_FROM) / STAR_SPAN))
+    const raw = Math.min(PRESSURE_MAX, Math.max(PRESSURE_MIN, perSlot / PRESSURE_REF))
+    // Full pressure only for a high-priority gap; half for a medium gap.
+    w *= f(`purse ${round2(perSlot)} cr per open slot`, 1 + (raw - 1) * (raw > 1 ? star * (need >= 1 ? 1 : 0.5) : 1))
+  }
   // Late auction: spend or save (rule 4).
-  let late = 1
-  if (left < 60 && perSlot > p.p50 * 1.5) late = 1 + 0.3 * (1 - left / 60) // purse to spare: spend
-  if (short > 0 && t.purse / short < 1.0) late *= 0.6 // short of players and money: save
-  // Teams put spare purse into the best players, not into every player: the pressure grows with P50.
-  const star = Math.min(1, Math.max(0, (p.p50 - STAR_FROM) / STAR_SPAN))
-  const raw = Math.min(PRESSURE_MAX, Math.max(PRESSURE_MIN, spendable(t, rules) / Math.max(1, Math.min(open, left)) / PRESSURE_REF))
-  const pressure = need >= 0.6 ? 1 + (raw - 1) * (raw > 1 ? star : 1) : 1
-  let w = band * noise * late * pressure
-  const cap = target ? target.max : p.p90 * m.aggression * P90_CAP
-  w = Math.min(w, cap, budgetCap(t, p, rules), spendable(t, rules))
+  if (left < 60 && perSlot > p.p50 * 1.5) w *= f('late: purse to spare', 1 + 0.3 * (1 - left / 60))
+  if (short > 0 && t.purse / short < 1.0) w *= f('short of players and money', 0.6)
+  w *= f("team's own view", noise)
+  const caps: [AuctionReason['cap']['by'], number][] = [
+    [target ? 'target' : 'p90', target ? target.max : p.p90 * m.aggression * P90_CAP],
+    ['budget', budgetCap(t, p, rules)],
+    ['purse', spendable(t, rules)],
+  ]
+  if (need >= 0.6 && !r.rivals.length && !(tier === 1)) caps.push(['no_rival', p.p50 * NEED_HIGH])
+  for (const [by, value] of caps)
+    if (w > value) {
+      w = value
+      r.cap = { by, value_cr: round2(value) }
+    }
   // A team short of the minimum squad must buy: it bids at least the base price.
   if (a.round === 'accelerated' && short > 0) w = Math.max(w, p.base_cr)
-  return w >= p.base_cr ? round2(w) : 0
+  if (w < p.base_cr) return { ...r, pass: 'below_base', limit_cr: 0 }
+  return { ...r, kind: 'interest', limit_cr: round2(w) }
+}
+
+/** A team's limit for a player (see decide). */
+export function willingness(a: Auction, t: TeamState, p: Player, rng: () => number): number {
+  return decide(a, t, p, rng).limit_cr
 }
 
 // ---------------------------------------------------------------- one lot
@@ -418,14 +586,19 @@ export function startLot(a: Auction): LiveLot | null {
   const market = { p_sell: pSell, draw: round2(draw), open: draw <= pSell }
   const limits: Record<string, number> = {}
   const enforcer: Record<string, number> = {}
+  const reasons: Record<string, AuctionReason> = {}
   for (const code of a.order) {
     const t = a.teams[code]
     if (t.isUser) continue
-    limits[code] = willingness(a, t, p, rng)
+    reasons[code] = decide(a, t, p, rng)
+    limits[code] = reasons[code].limit_cr
     if (!market.open) {
       // No market for him, except a team that must still reach the minimum squad in the accelerated round.
       const short = a.round === 'accelerated' && t.squad < a.rules.squad_min
-      if (!short) limits[code] = 0
+      if (!short) {
+        limits[code] = 0
+        reasons[code] = { ...reasons[code], kind: 'pass', limit_cr: 0, pass: 'market' }
+      }
       continue
     }
     // Price-enforcing bids (rule 2): a team with purse to spare pushes a good player's price up. Only a team
@@ -437,7 +610,8 @@ export function startLot(a: Auction): LiveLot | null {
         canAfford(t, p, push, a.rules))
       enforcer[code] = push
   }
-  return { lot, price: null, holder: null, bids: 0, history: [], limits, enforcer, warUsed: {}, market, rng }
+  return { lot, price: null, holder: null, bids: 0, history: [], limits, enforcer, warUsed: {}, market, reasons,
+    events: [], stopped: {}, rng }
 }
 
 function aiLimit(live: LiveLot, code: string): number {
@@ -448,21 +622,33 @@ function aiLimit(live: LiveLot, code: string): number {
 export function aiStep(a: Auction, live: LiveLot): { team: string; price: number } | null {
   const price = nextPrice(live, a.rules)
   const p = live.lot.player
+  // A team that was in the bidding and cannot go on drops out (one 'stop' event each).
+  for (const c of new Set(live.history.map((h) => h.team)))
+    if (c !== live.holder && !a.teams[c].isUser && !live.stopped[c] && aiLimit(live, c) < price - 1e-9) {
+      live.stopped[c] = true
+      live.events.push({ team: c, kind: 'stop', price: live.history.filter((h) => h.team === c).slice(-1)[0].price })
+    }
   const candidates = a.order.filter((c) => {
     const t = a.teams[c]
     return !t.isUser && c !== live.holder && aiLimit(live, c) >= price - 1e-9 && canAfford(t, p, price, a.rules)
   })
   if (!candidates.length) {
-    // Bidding war (rule 3): the holder's last rival may stretch its limit once.
+    // Bidding war (rule 3): the holder's last rival may stretch its limit once, if he is a tier-1 pick or scarce.
     if (live.holder && live.price !== null && live.price > p.p50) {
       const rival = live.history.slice().reverse().find((h) => h.team !== live.holder)?.team
-      if (rival && !a.teams[rival].isUser && !live.warUsed[rival]) {
+      const why = rival ? live.reasons[rival] : undefined
+      const keen = !!why && (why.fit.tier === 1 || why.factors.some((x) => x.label.startsWith('scarce')))
+      if (rival && keen && !a.teams[rival].isUser && !live.warUsed[rival]) {
         live.warUsed[rival] = true
         const tol = a.teams[rival].plan?.modifiers.bid_war_tolerance ?? 0.5
         const stretched = round2(live.limits[rival] * (1 + 0.2 * tol))
         if (live.rng() < tol && stretched >= price && canAfford(a.teams[rival], p, price, a.rules)) {
           live.limits[rival] = Math.min(stretched, a.teams[rival].purse - reserveNeeded(a.teams[rival], a.rules))
-          if (live.limits[rival] >= price) return place(live, rival, price)
+          if (live.limits[rival] >= price) {
+            live.events.push({ team: rival, kind: 'stretch', price })
+            live.stopped[rival] = false
+            return place(live, rival, price)
+          }
         }
       }
     }
@@ -471,6 +657,7 @@ export function aiStep(a: Auction, live: LiveLot): { team: string; price: number
   // The keenest team usually bids next; sometimes another one does.
   const sorted = candidates.sort((x, y) => aiLimit(live, y) - aiLimit(live, x) || x.localeCompare(y))
   const pick = live.rng() < 0.6 || sorted.length === 1 ? sorted[0] : sorted[1 + Math.floor(live.rng() * (sorted.length - 1))]
+  live.events.push({ team: pick, kind: (live.limits[pick] ?? 0) >= price - 1e-9 ? 'bid' : 'push', price })
   return place(live, pick, price)
 }
 
@@ -493,6 +680,7 @@ export function userBid(a: Auction, live: LiveLot): string | null {
   if (!canAfford(t, live.lot.player, price, a.rules))
     return `Keep ${reserveNeeded(t, a.rules).toFixed(2)} cr to reach ${a.rules.squad_min} players.`
   place(live, a.userTeam, price)
+  live.events.push({ team: a.userTeam, kind: 'bid', price })
   return null
 }
 
@@ -512,6 +700,8 @@ function applyBuy(t: TeamState, p: Player, price: number, lotNo: number, auto = 
       if (g.count === 1 && g.priority === 'high') g.priority = 'medium'
     }
   }
+  if (WRIST.has(p.bowl_kind ?? '') && (p.role === 'bowler' || p.role === 'allrounder')) t.sub.wrist_spin += 1
+  if (p.bat_hand === 'L' && p.role !== 'bowler') t.sub.left_bat += 1
   t.bought.push({ player_id: p.id, name: p.name, role: p.role, bowl: p.bowl, overseas: p.overseas, price, lot: lotNo, auto })
 }
 
@@ -519,6 +709,7 @@ function applyBuy(t: TeamState, p: Player, price: number, lotNo: number, auto = 
 export function closeLot(a: Auction, live: LiveLot, isLive = false): LotResult {
   const p = live.lot.player
   const sold = live.holder !== null && live.price !== null
+  const under = sold ? live.history.slice().reverse().find((h) => h.team !== live.holder) ?? null : null
   if (sold) applyBuy(a.teams[live.holder!], p, live.price!, live.lot.no)
   const result: LotResult = {
     no: live.lot.no,
@@ -531,6 +722,8 @@ export function closeLot(a: Auction, live: LiveLot, isLive = false): LotResult {
     bids: live.bids,
     live: isLive,
     round: a.round === 'accelerated' ? 'accelerated' : 'main',
+    why: sold ? live.reasons[live.holder!] : undefined,
+    underbidder: under ? { team: under.team, price: under.price } : null,
   }
   // A repeat lot in the accelerated round replaces the first 'unsold' result.
   if (a.round === 'accelerated') {

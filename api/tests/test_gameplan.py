@@ -1,4 +1,5 @@
-"""Game plan inputs: no future data (PRD v2 4.4 leakage test on 10 backtest matches), shrinkage, speed."""
+"""Game plan: inputs with no future data (PRD v2 4.4 leakage test on 10 backtest matches), shrinkage, likely XI and
+batting order, the rule-based plan and its number check, the model text rewrite, quota and run log (fake models)."""
 import re
 
 import pytest
@@ -48,7 +49,8 @@ def test_backtest_match_has_no_leakage(k):
     x = gi.get_gameplan_inputs(team2, venue, date, wh=wh)
     start = x["window"]["from"]
     for p in x["likely_xi"]["players"] + x["likely_xi"]["bench"]:
-        assert p["last_played"] < date  # the XI comes from earlier matches only
+        # the XI comes from earlier matches only (a squad player with no appearance yet has no date)
+        assert p["last_played"] is None or p["last_played"] < date
     played_here = {r[0] for r in wh.query("SELECT DISTINCT batter_id FROM core_ball WHERE match_id = :m", {"m": match_id}).rows}
     checked = 0
     for b in x["batters"]:
@@ -64,10 +66,22 @@ def test_backtest_match_has_no_leakage(k):
                             {"p": b["player_id"], "d": date, "s": start}).scalar()
             assert incl >= b["balls"]  # the match itself is not counted
             checked += 1
-    assert x["venue"]["first_innings"]["innings"] == wh.query(
+    win = x["venue"]["window"]
+    assert x["venue"]["first_innings"]["innings"] == win["innings"] == wh.query(
         "SELECT COUNT(*) FROM core_innings_summary s JOIN matches m ON m.match_id = s.match_id WHERE m.venue_id = :v "
-        "AND s.innings_no = 1 AND NOT s.is_super_over AND m.result IS DISTINCT FROM 'no result' AND m.match_date < :d",
-        {"v": venue, "d": date}).scalar()
+        "AND s.innings_no = 1 AND NOT s.is_super_over AND m.result IS DISTINCT FROM 'no result' AND m.match_date < :d "
+        "AND m.match_date >= :s", {"v": venue, "d": date, "s": win["from"]}).scalar()
+    # venue window: 5 seasons, widened only while under 20 innings (or until no older innings exist)
+    assert win["seasons"] >= 5 and (win["innings"] >= 20 or win["innings"] == win["all_innings_before"])
+    if win["seasons"] > 5:  # widened: one season less had under 20 innings
+        assert gi._window(date, win["seasons"] - 1) > win["from"]
+        assert wh.query("SELECT COUNT(*) FROM core_innings_summary s JOIN matches m ON m.match_id = s.match_id "
+                        "WHERE m.venue_id = :v AND s.innings_no = 1 AND NOT s.is_super_over AND m.result IS DISTINCT "
+                        "FROM 'no result' AND m.match_date < :d AND m.match_date >= :s",
+                        {"v": venue, "d": date, "s": gi._window(date, win["seasons"] - 1)}).scalar() < 20
+    for b in x["batters"]:
+        if b.get("form"):
+            assert b["form"]["evidence_id"] == f"form:{b['player_id']}" and b["form"]["as_of"] < date
 
 
 def test_shrinkage_low_sample_and_ranking():
@@ -89,11 +103,64 @@ def test_shrinkage_low_sample_and_ranking():
     assert x["ms"] < 3000  # PRD: inputs under 3 s
 
 
-# ---------------------------------------------------------------- agent and plan check (fake model)
+# ---------------------------------------------------------------- likely XI and batting order (fix plan, Day 2 item 7)
+
+def test_rcb_april_2026_xi_comes_from_the_squad_and_this_season():
+    """RCB before 10 Apr 2026: Livingstone and Mayank Agarwal are not in the 2026 squad; Yash Dayal is in it but
+    played none of RCB's 2026 matches before the date (8 of the last 10 were in 2025)."""
+    xi = gi.get_likely_xi(39, "2026-04-10", wh=warehouse())
+    ids = {p["player_id"] for p in xi["players"]}
+    assert len(ids) == 11 and not ids & {1784, 25, 2519}  # Livingstone, MA Agarwal, Yash Dayal
+    assert {"LS Livingstone", "MA Agarwal"} <= set(xi["not_in_squad"])
+    assert xi["squad_source"].startswith("stg_ipl_squads") and not xi["retained_only"]
+    assert {4196, 1330, 4491} <= ids  # Kohli, Salt, Patidar
+
+
+def test_batting_order_is_from_the_first_ball_and_non_batters_go_last():
+    wh = warehouse()
+    xi = gi.get_likely_xi(39, "2026-04-10", wh=wh)
+    order = xi["players"]
+    top7 = order[:7]
+    assert all(p["batting_innings"] > 0 for p in top7)
+    did_not_bat = [p for p in order if not p["batting_innings"]]
+    assert did_not_bat and order[-len(did_not_bat):] == did_not_bat  # e.g. Suyash Sharma: last, not top 7
+    assert 3322 not in {p["player_id"] for p in top7}  # Suyash Sharma (a bowler who did not bat)
+    positions = [p["usual_position"] for p in order if p["usual_position"] is not None]
+    assert positions == sorted(positions)
+    # The opener on strike at ball 1 of RCB's innings on 5 Apr 2026 is position 1 in that innings.
+    tl, tp = gi._in("tm", gi.team_ids(wh, 39))
+    first = wh.query("SELECT b.batter_id FROM core_ball b WHERE b.match_id = 5584 AND b.batting_team_id = 39 "
+                     "ORDER BY b.over_no, b.ball_seq LIMIT 1").scalar()
+    pos = gi.batting_positions(wh, tl, tp, "2026-04-10", n=1)
+    assert pos[first] == [1]
+
+
+def test_2027_squad_is_retained_players_only():
+    xi = gi.get_likely_xi(32, "2027-03-24", wh=warehouse())
+    assert xi["retained_only"] and "auction buys unknown" in xi["label"]
+    squad = {r[0] for r in warehouse().query("SELECT player_id FROM stg_ipl_squads WHERE team_id = 32 AND "
+                                             "season = 2027").rows}
+    assert {p["player_id"] for p in xi["players"] + xi["bench"]} <= squad
+
+
+def test_own_team_bowlers_are_read_by_kind_and_phase():
+    x = gi.get_gameplan_inputs(22, 70, "2026-05-01", own_team_id=32, wh=warehouse())
+    own = x["own"]
+    assert own["team_id"] == 32 and own["bowlers"]
+    for w in own["bowlers"]:
+        assert w["evidence_id"] == f"own:bowl:{w['player_id']}"
+        assert all(p["evidence_id"] == f"own:bowl:{w['player_id']}:{p['phase']}" and p["kind"] for p in w["by_phase"])
+    ids = gi.evidence_ids(x)
+    assert len(ids) == len(set(ids))
+
+
+# ---------------------------------------------------------------- rule-based plan (fix plan, Day 2 item 6)
 
 from app.gameplan import agent as ga  # noqa: E402
-from app.tools.base import ToolContext  # noqa: E402
+from app.gameplan import rules_plan as rp  # noqa: E402
 from tests.test_stats_agent import FakeProvider  # noqa: E402
+
+FIXTURES = [(32, 70, "2027-03-24", 22), (22, 70, "2026-05-01", 32), (39, 61, "2026-04-10", 30)]
 
 
 def _inputs():
@@ -101,67 +168,104 @@ def _inputs():
     return m, gi.get_gameplan_inputs(m[3], m[4], m[1], wh=warehouse())
 
 
-def good_plan(x):
-    b = next(b for b in x["batters"] if any(c["below_expected"] for c in b.get("weakest_vs_kind_phase", [])))
-    c = b["weakest_vs_kind_phase"][0]
-    v = x["venue"]
-    bowler = x["bowlers"][0]
-    return {
-        "summary": f"Attack {b['name']} with {c['kind']}.",
-        "batters": [{"player_id": b["player_id"], "name": b["name"], "plan": "Use this matchup early.",
-                     "weaknesses": [{"finding": f"Strike rate {c['sr_shrunk']} (shrunk) against {c['kind']} vs league "
-                                                f"{c['league_sr']}, {c['balls']} balls.",
-                                     "evidence_id": c["evidence_id"], "kind": c["kind"],
-                                     "phase": c["phase"], "balls": c["balls"], "sr_shrunk": c["sr_shrunk"],
-                                     "league_sr": c["league_sr"], "low_sample": c["low_sample"]}]}],
-        "bowler_threats": [{"player_id": bowler["player_id"], "name": bowler["name"],
-                            "finding": f"Economy {bowler['economy']} in {bowler['balls']} balls."}],
-        "bowling_plan": [{"phase": 1, "plan": "New-ball pace."}],
-        "toss": {"call": "bowl", "reason": f"Chasing sides won {v['toss_chase']['chase_wins']} of "
-                                           f"{v['toss_chase']['results']} here."},
-        "conditions": f"Average first innings {v['first_innings']['avg_first_innings']}.",
-        "caveats": ["Likely XI from recent matches; no availability data."],
-    }
+@pytest.mark.parametrize("fx", FIXTURES + [None])
+def test_every_plan_item_cites_evidence_that_exists_and_its_own_numbers(fx):
+    if fx is None:
+        _, x = _inputs()
+    else:
+        x = gi.get_gameplan_inputs(fx[0], fx[1], fx[2], own_team_id=fx[3], wh=warehouse())
+    plan = rp.build_rules_plan(x)
+    index = gi.evidence_index(x)
+    types = {it["type"] for it in plan["items"]}
+    assert {"weakness", "phase", "toss", "conditions"} <= types
+    assert len({it["id"] for it in plan["items"]}) == len(plan["items"])
+    for it in plan["items"]:
+        assert it["text_source"] == "rules" and it["evidence"], it["id"]
+        for e in it["evidence"]:
+            assert e["cell_id"] in index, (it["id"], e["cell_id"])
+            cell = index[e["cell_id"]]
+            for k, v in e["numbers"].items():
+                assert cell[k] == v, (it["id"], k)  # the numbers are the cell's own values
+        assert rp.text_problems(it["text"], it) == [], (it["id"], it["text"])
+    top = {b["player_id"] for b in x["batters"][:rp.TOP_ORDER]}
+    for pid in top:  # every top-order batter has weakness items, or one "no clear weakness" item
+        mine = [it for it in plan["items"] if it["type"] == "weakness" and it["player_id"] == pid]
+        assert 1 <= len(mine) <= rp.MAX_WEAK
 
 
-def test_good_plan_passes_and_bad_plans_are_sent_back():
+def test_weakness_and_threat_items_meet_the_thresholds():
+    x = gi.get_gameplan_inputs(22, 70, "2026-05-01", wh=warehouse())
+    plan = rp.build_rules_plan(x)
+    index = gi.evidence_index(x)
+    for it in plan["items"]:
+        c = index[it["evidence"][0]["cell_id"]]
+        if it["type"] == "weakness" and not it.get("no_clear_weakness"):
+            assert c["balls"] >= 30
+            assert c["delta"] <= -8 or c["outs_per_100_shrunk"] >= c["expected_outs_per_100"] + 1.5
+        if it["type"] == "threat":
+            assert c["balls"] >= 60 and c["delta"] <= -0.75
+    for b in x["batters"][:rp.TOP_ORDER]:  # IPL-only cell preferred when both pass for the same kind and phase
+        ipl = {(c["kind"], c["phase"]) for c in b["ipl_vs_kind_phase"] if any(rp.weak_reason(c))}
+        for c in rp.weaknesses(b):
+            assert (c["kind"], c["phase"]) not in ipl or c["scope"] == "ipl"
+    toss = next(it for it in plan["items"] if it["type"] == "toss")
+    t = x["venue"]["toss_chase"]
+    d = x["venue"]["dew_night"]
+    want = "bowl" if (t["results"] >= 15 and t["chase_win_pct"] >= 55) or (d["dew_likely_share"] or 0) >= 0.5 \
+        else "bat"
+    assert toss["call"] == want
+
+
+def test_a_rewrite_with_an_id_or_another_items_number_is_rejected():
+    x = gi.get_gameplan_inputs(39, 61, "2026-04-10", wh=warehouse())
+    plan = rp.build_rules_plan(x)
+    items = plan["items"]
+    weak = next(it for it in items if it["type"] == "weakness" and not it.get("no_clear_weakness"))
+    toss = next(it for it in items if it["type"] == "toss")
+    cell = weak["evidence"][0]["numbers"]
+    name = next(b["name"] for b in x["batters"] if b["player_id"] == weak["player_id"])
+    good = f"{name} struggles here: adjusted strike rate {cell['sr_shrunk']} against {cell['expected_sr']} expected."
+    other = cell["sr_shrunk"]  # a number from the weakness item, written in the conditions item
+    assert other not in rp.item_numbers(items[-1])
+    pairs = [{"id": weak["id"], "text": good},
+             {"id": toss["id"], "text": "Bowl first at venue 61."},  # the venue ID
+             {"id": items[-1]["id"], "text": f"Par is {other} runs."}]
+    new, accepted, rejected = ga.apply_rewrites(plan, pairs, x)
+    by_id = {it["id"]: it for it in new["items"]}
+    assert accepted == [weak["id"]] and by_id[weak["id"]]["text"] == good
+    assert by_id[weak["id"]]["text_source"] == "model" and new["source"] == "mixed"
+    assert by_id["toss"]["text_source"] == "rules" and by_id["toss"]["text"] == toss["text"]
+    assert by_id[items[-1]["id"]]["text"] == items[-1]["text"]
+    why = {r["id"]: " ".join(r["problems"]) for r in rejected}
+    assert "61 is an ID" in why["toss"] and "not in this item's evidence" in why[items[-1]["id"]]
+    banned = rp.banned_numbers(x)
+    assert ga.check_rewrite(weak, f"{name}: {weak['player_id']} is his ID.", banned, ga.player_names(x))
+    assert ga.check_rewrite(weak, f"{name} on 2026-04-10.", banned, ga.player_names(x))  # a date
+    assert ga.check_rewrite(weak, f"Someone else: {cell['sr_shrunk']}.", banned, ga.player_names(x))  # no name
+    assert ga.check_rewrite(toss, "Bowl first in 2026.", banned, {})  # a year
+
+
+def test_make_plan_with_fake_model_keeps_only_checked_texts():
     m, x = _inputs()
-    ctx = ToolContext(allowed=frozenset())
-    ctx.calls.append(ga.ToolCall("get_gameplan_inputs", {}, x, False, 1))
-    plan = good_plan(x)
-    assert ga.check_plan(plan, x, ctx) == []
-    import copy
-    bad = copy.deepcopy(plan)
-    bad["batters"][0]["weaknesses"][0]["balls"] += 7
-    assert any("balls" in p for p in ga.check_plan(bad, x, ctx))
-    bad = copy.deepcopy(plan)
-    bad["batters"][0]["weaknesses"][0]["low_sample"] = not plan["batters"][0]["weaknesses"][0]["low_sample"]
-    assert any("low_sample" in p for p in ga.check_plan(bad, x, ctx))
-    bad = copy.deepcopy(plan)
-    bad["batters"][0]["player_id"] = 999999
-    assert any("likely XI" in p for p in ga.check_plan(bad, x, ctx))
-    bad = copy.deepcopy(plan)
-    bad["summary"] = "He bowls at 145 kph and averages 37.77 runs."
-    probs = ga.check_plan(bad, x, ctx)
-    assert any("speeds" in p for p in probs) and any("numbers" in p for p in probs)
-    bad = copy.deepcopy(plan)
-    bad["conditions"] = "Measured dew at the ground will help the chase."
-    assert any("reanalysis" in p for p in ga.check_plan(bad, x, ctx))
+    rules = rp.build_rules_plan(x)
+    first, second = rules["items"][0], rules["items"][1]
+    pairs = [{"id": first["id"], "text": first["text"].replace(": ", " - ", 1)},
+             {"id": second["id"], "text": second["text"] + " He made 99999 runs."}]
+    p = FakeProvider([[("submit_texts", {"items": pairs})]])
+    r = ga.make_plan(m[3], m[4], m[1], p, inputs=x)
+    assert r.status == "ok" and r.accepted == [first["id"]] and [x["id"] for x in r.rejected] == [second["id"]]
+    assert r.plan["items"][0]["text_source"] == "model" and r.plan["items"][1]["text"] == second["text"]
+    assert len(r.plan["items"]) == len(rules["items"])
+    user = p.chats[0]["user"]
+    assert "bat:" not in user and "evidence_id" not in user  # the model sees numbers, not cell IDs or rows
+    assert [t["name"] for t in p.chats[0]["tools"]] == ["submit_texts"]
 
 
-def test_make_plan_with_fake_model_and_future_text_is_dropped():
+def test_no_provider_gives_the_rules_plan():
     m, x = _inputs()
-    plan = good_plan(x)
-
-    def search(res):
-        return [("search_evidence", {"query": "match report preview", "doc_types": ["story"], "k": 5})]
-
-    def submit(res):
-        hits = res["search_evidence"][-1]["hits"]
-        assert all(str(h["meta"].get("date") or "")[:10] < m[1] for h in hits)
-        return [("submit_plan", plan)]
-    r = ga.make_plan(m[3], m[4], m[1], FakeProvider([search, submit]), inputs=x)
-    assert r.status == "ok" and r.plan["batters"][0]["weaknesses"], r.problems
+    r = ga.make_plan(m[3], m[4], m[1], None, inputs=x)
+    assert r.status == "rules" and r.plan == r.rules_plan and r.turns == 0
+    assert all(it["text_source"] == "rules" for it in r.plan["items"])
 
 
 def test_gameplan_endpoint_needs_sign_in():
@@ -174,6 +278,11 @@ def test_gameplan_endpoint_needs_sign_in():
     assert r.status_code == 401
 
 
+def _texts_for(x):
+    """Model pairs that keep each rules text (always accepted)."""
+    return {"items": [{"id": it["id"], "text": it["text"]} for it in rp.build_rules_plan(x)["items"]]}
+
+
 def test_gameplan_endpoint_streams_inputs_then_a_checked_plan(tx_client, monkeypatch):
     import json as _json
 
@@ -181,8 +290,7 @@ def test_gameplan_endpoint_streams_inputs_then_a_checked_plan(tx_client, monkeyp
     from tests.conftest import make_user
 
     x = gi.get_gameplan_inputs(22, 70, "2026-05-01", wh=warehouse())  # CSK at Wankhede
-    plan = good_plan(x)
-    monkeypatch.setattr(route, "LazyProvider", lambda: FakeProvider([[("submit_plan", plan)]]))
+    monkeypatch.setattr(route, "LazyProvider", lambda: FakeProvider([[("submit_texts", _texts_for(x))]]))
     monkeypatch.setattr(route.llm, "configured", lambda: True)
     finished = []  # the stream logs on its own pooled connection, which cannot see this test's rows
     monkeypatch.setattr(route, "_finish", lambda *a, **k: finished.append(a[1]))
@@ -194,27 +302,30 @@ def test_gameplan_endpoint_streams_inputs_then_a_checked_plan(tx_client, monkeyp
     events = [_json.loads(line) for line in r.text.splitlines() if line.strip()]
     assert [e["stage"] for e in events] == ["inputs", "plan"], events
     assert events[0]["opponent"] == "Chennai Super Kings" and len(events[0]["likely_xi"]) == 11
-    assert events[1]["plan"]["batters"][0]["weaknesses"]
+    assert events[1]["model_used"] and events[1]["plan"]["items"]
     assert finished == ["ok"]
 
 
-def test_gameplan_without_a_model_streams_the_data_and_keeps_the_quota(tx_client, monkeypatch):
+def test_gameplan_without_a_model_streams_the_rules_plan_and_keeps_the_quota(tx_client, monkeypatch):
     import json as _json
 
     from app.routers import gameplan as route
     from tests.conftest import make_user
 
     monkeypatch.setattr(route.llm, "configured", lambda: False)
+    monkeypatch.setattr(route, "_finish", lambda *a, **k: None)
     make_user(tx_client.conn, "planner2@crease.test")
     h = {"X-Requested-With": "crease"}
     tx_client.post("/api/auth/signin", json={"email": "planner2@crease.test", "password": "test-password-1"}, headers=h)
     r = tx_client.post("/api/gameplan", json={"opponent": "CSK", "venue": "Wankhede", "date": "2026-05-01"}, headers=h)
     events = [_json.loads(line) for line in r.text.splitlines() if line.strip()]
-    assert [e["stage"] for e in events] == ["inputs", "no_model"]
+    assert [e["stage"] for e in events] == ["inputs", "plan"]
     data = events[0]["data"]
     assert data["batters"] and data["bowlers"] and data["venue"]["first_innings"]["innings"] > 0
     assert all(len(b["weakest"]) <= 3 for b in data["batters"])
+    assert not events[1]["model_used"] and "data-only" in events[1]["message"]
     assert tx_client.get("/api/auth/me").json()["game_plans"]["used"] == 0
+
 
 # ---------------------------------------------------------------- evidence IDs and expected rates (fix plan, 1 Dec)
 
@@ -308,28 +419,6 @@ def test_ipl_death_pace_expected_rate_is_the_ipl_rate():
     assert 165 < sr(ipl) < 180 and sr(every) < 155
 
 
-def test_weakness_must_be_below_expected():
-    import copy
-
-    m, x = _inputs()
-    ctx = ToolContext(allowed=frozenset())
-    ctx.calls.append(ga.ToolCall("get_gameplan_inputs", {}, x, False, 1))
-    plan = good_plan(x)
-    above = [(b, c) for b in x["batters"] for c in b.get("weakest_vs_kind_phase", [])
-             if not c["below_expected"] and c["outs_per_100_shrunk"] <= c["expected_outs_per_100"]]
-    assert above
-    b, c = above[0]
-    bad = copy.deepcopy(plan)
-    bad["batters"][0].update({"player_id": b["player_id"], "name": b["name"]})
-    bad["batters"][0]["weaknesses"][0].update({k: c[k] for k in ("evidence_id", "kind", "phase", "balls",
-                                                                 "sr_shrunk", "league_sr", "low_sample")})
-    bad["batters"][0]["weaknesses"][0]["finding"] = "See the cell."
-    assert any("not below expected" in p for p in ga.check_plan(bad, x, ctx))
-    bad = copy.deepcopy(plan)
-    bad["batters"][0]["weaknesses"][0]["evidence_id"] = "bat:999999:right-arm-pace:3"
-    assert any("evidence_id" in p for p in ga.check_plan(bad, x, ctx))
-
-
 # ---------------------------------------------------------------- quota and reliability (fake providers, no network)
 
 from app.llm.base import ModelError, ModelReply  # noqa: E402
@@ -385,10 +474,10 @@ class DuckConn:
 
         return contextlib.nullcontext()
 
-    def add(self, status, error, mode="game_plan", user=7):
+    def add(self, status, error, mode="game_plan", user=7, route="model"):
         return self.execute("INSERT INTO query_log (user_id, visitor_hash, route, mode, status, error_text) VALUES "
-                            "(%(u)s, 'v', 'model', %(m)s, %(s)s, %(e)s) RETURNING query_id",
-                            {"u": user, "m": mode, "s": status, "e": error}).fetchone()["query_id"]
+                            "(%(u)s, 'v', %(r)s, %(m)s, %(s)s, %(e)s) RETURNING query_id",
+                            {"u": user, "r": route, "m": mode, "s": status, "e": error}).fetchone()["query_id"]
 
 
 def test_quota_skips_game_plans_that_failed_on_our_side():
@@ -426,6 +515,8 @@ def fake_plan_api(monkeypatch):
     monkeypatch.setattr(route, "set_mode", lambda *a, **k: None)
     monkeypatch.setattr(route.pipeline, "reserve",
                         lambda c, user_id, *a, **k: (conn.add("failed", "in progress", user=user_id), 1))
+    monkeypatch.setattr(route.pipeline, "_log", lambda c, qt, v, user_id, route_, status, **k:
+                        conn.add(status, k.get("error"), user=user_id, route=route_))
     monkeypatch.setattr(route, "connection", lambda: contextlib.nullcontext(conn))
     monkeypatch.setattr(route, "log_agent_run", lambda c, q, agent, model, usage, cost, calls, stop, ms:
                         runs.append({"query_id": q, "agent": agent, "model": model, "calls": calls, "stop": stop}))
@@ -440,78 +531,124 @@ def fake_plan_api(monkeypatch):
         app.dependency_overrides.pop(accounts.require_user, None)
 
 
-@pytest.mark.parametrize("kind,retryable,said", [("server", True, "server error"),
-                                                 ("daily_quota", False, "daily limit")])
-def test_model_error_does_not_use_the_quota_and_the_run_is_saved(fake_plan_api, monkeypatch, kind, retryable, said):
+def _post(api):
     import json as _json
 
+    r = api.post("/api/gameplan", json={"opponent": "22", "venue": "70", "date": "2026-05-01"},
+                 headers={"X-Requested-With": "crease"})
+    return [_json.loads(line) for line in r.text.splitlines() if line.strip()]
+
+
+def _assert_rules_plan_not_counted_and_saved(api, events, reason):
+    import json as _json
+
+    assert [e["stage"] for e in events] == ["inputs", "plan"], events
+    plan = events[-1]
+    assert plan["reason"] == reason and plan["counted"] is False and plan["model_used"] is False
+    assert plan["plan"]["items"] and all(it["text_source"] == "rules" for it in plan["plan"]["items"])
+    assert "data-only" in plan["message"]
+    assert api.pipeline.quota_used(api.conn, 7, kind="game_plan") == 0  # the plan was not counted
+    assert len(api.runs) == 1
+    head = api.runs[0]["calls"][0]
+    assert head["record"] == "game_plan_run" and head["counted"] is False and head["reason"] == reason
+    assert head["plan"]["items"] and len(head["inputs_digest"]) == 64 and head["evidence_ids"] > 20
+    _json.dumps(api.runs[0]["calls"])  # the run log is whole JSON
+    return head
+
+
+@pytest.mark.parametrize("kind,retryable,said", [("server", True, "server error"),
+                                                 ("daily_quota", False, "daily limit")])
+def test_model_error_gives_the_rules_plan_without_quota_and_the_run_is_saved(fake_plan_api, monkeypatch, kind,
+                                                                             retryable, said):
     api = fake_plan_api
     provider = RaisingProvider(kind, retryable)
     monkeypatch.setattr(api.route, "LazyProvider", lambda: provider)
-    r = api.post("/api/gameplan", json={"opponent": "22", "venue": "70", "date": "2026-05-01"},
-                 headers={"X-Requested-With": "crease"})
-    events = [_json.loads(line) for line in r.text.splitlines() if line.strip()]
-    assert [e["stage"] for e in events] == ["inputs", "error"], events
-    err = events[-1]
-    assert err["reason"] == kind and err["counted"] is False and said in err["message"]
-    assert "not counted" in err["message"] and "try again" not in err["message"].lower()
+    events = _post(api)
+    head = _assert_rules_plan_not_counted_and_saved(api, events, kind)
+    assert said in events[-1]["message"] and "not counted" in events[-1]["message"]
+    assert "try again" not in events[-1]["message"].lower()
     # A server error on the first turn may use the fallback role (a new chat, nothing to restart); a quota error not.
     assert provider.roles == (["gameplan", "gameplan_fallback"] if retryable else ["gameplan"])
-    assert api.pipeline.quota_used(api.conn, 7, kind="game_plan") == 0  # the plan was not counted
-    assert len(api.runs) == 1
     run = api.runs[0]
-    assert run["agent"] == "game_plan" and run["model"] == "none" and run["stop"] == f"model_error:{kind}"
-    head = run["calls"][0]
-    assert head["record"] == "game_plan_run" and head["counted"] is False and head["reason"] == kind
-    assert head["error"] and len(head["inputs_digest"]) == 64 and head["evidence_ids"] > 20
-    _json.dumps(run["calls"])  # the run log is whole JSON
+    assert run["model"] == "none" and run["stop"] == f"model_error:{kind}" and head["error"]
+
+
+def test_a_model_timeout_gives_the_rules_plan_without_quota(fake_plan_api, monkeypatch):
+    api = fake_plan_api
+    monkeypatch.setattr(api.route, "LazyProvider", lambda: SlowProvider())
+    monkeypatch.setattr(api.route, "MODEL_DEADLINE_S", 0.3)
+    events = _post(api)
+    _assert_rules_plan_not_counted_and_saved(api, events, "timeout")
+    assert api.runs[0]["stop"] == "model_error:timeout"
+
+
+def test_no_model_key_gives_the_rules_plan_without_quota_and_the_run_is_saved(fake_plan_api, monkeypatch):
+    api = fake_plan_api
+    monkeypatch.setattr(api.route.llm, "configured", lambda: False)
+    monkeypatch.setattr(api.route, "LazyProvider", lambda: pytest.fail("no model call without a key"))
+    events = _post(api)
+    _assert_rules_plan_not_counted_and_saved(api, events, "no_model")
+    assert api.runs[0]["stop"] == "rules"
+    row = api.conn.db.execute("SELECT route, status FROM query_log").fetchall()
+    assert row == [("template", "ok")]  # logged, but never a model row
+
+
+def test_all_rewrites_rejected_gives_the_rules_plan_without_quota(fake_plan_api, monkeypatch):
+    api = fake_plan_api
+    x = gi.get_gameplan_inputs(22, 70, "2026-05-01", wh=warehouse())
+    bad = {"items": [{"id": it["id"], "text": "Team 22 at venue 70."} for it in rp.build_rules_plan(x)["items"]]}
+    monkeypatch.setattr(api.route, "LazyProvider", lambda: FakeProvider([[("submit_texts", bad)]]))
+    events = _post(api)
+    head = _assert_rules_plan_not_counted_and_saved(api, events, "rejected")
+    assert head["rejected"] and not head["accepted"]
 
 
 def test_a_checked_plan_counts_and_is_saved(fake_plan_api, monkeypatch):
-    import json as _json
-
     api = fake_plan_api
     x = gi.get_gameplan_inputs(22, 70, "2026-05-01", wh=warehouse())
-    monkeypatch.setattr(api.route, "LazyProvider", lambda: FakeProvider([[("submit_plan", good_plan(x))]]))
-    r = api.post("/api/gameplan", json={"opponent": "22", "venue": "70", "date": "2026-05-01"},
-                 headers={"X-Requested-With": "crease"})
-    events = [_json.loads(line) for line in r.text.splitlines() if line.strip()]
+    monkeypatch.setattr(api.route, "LazyProvider", lambda: FakeProvider([[("submit_texts", _texts_for(x))]]))
+    events = _post(api)
     assert [e["stage"] for e in events] == ["inputs", "plan"], events
     assert all(c["below_expected"] for b in events[0]["data"]["batters"] for c in b["weakest"])
+    assert events[1]["model_used"] and events[1]["counted"] and events[1]["message"] is None
+    assert all(it["text_source"] == "model" for it in events[1]["plan"]["items"])
     assert api.pipeline.quota_used(api.conn, 7, kind="game_plan") == 1
     head = api.runs[0]["calls"][0]
-    assert api.runs[0]["stop"] == "ok" and head["counted"] is True and head["plan"]["batters"]
+    assert api.runs[0]["stop"] == "ok" and head["counted"] is True and head["plan"]["items"]
+
+
+class SlowChat:
+    def step(self):
+        import time as _time
+
+        _time.sleep(2)
+        return ModelReply("end", "late", model="slow")
+
+    def add_tool_results(self, results):
+        pass
+
+
+class SlowProvider:
+    name = "SLOW"
+
+    def chat(self, role, **kw):
+        return SlowChat()
 
 
 def test_a_slow_provider_is_cut_at_the_deadline():
     import time as _time
-
-    class SlowChat:
-        def step(self):
-            _time.sleep(2)
-            return ModelReply("end", "late", model="slow")
-
-        def add_tool_results(self, results):
-            pass
-
-    class SlowProvider:
-        name = "SLOW"
-
-        def chat(self, role, **kw):
-            return SlowChat()
 
     m, x = _inputs()
     started = _time.monotonic()
     r = ga.make_plan(m[3], m[4], m[1], SlowProvider(), inputs=x, deadline_s=0.4)
     assert _time.monotonic() - started < 1.5
     assert r.status == "model_error" and r.error_kind == "timeout" and "0.4 s" in r.error
+    assert r.plan == r.rules_plan and r.plan["items"]
 
 
 def test_a_fallback_never_starts_the_conversation_again():
     """A server error after the first turn ends the run with a clear error; no second chat from the question."""
     m, x = _inputs()
-    bad = good_plan(x)
-    bad["summary"] = "He averages 37.77."  # fails the number check, so the model gets one more turn
 
     class Provider:
         name = "FAKE"
@@ -521,7 +658,7 @@ def test_a_fallback_never_starts_the_conversation_again():
 
         def chat(self, role, **kw):
             self.roles.append(role)
-            inner = FakeProvider([[("submit_plan", bad)]]).chat(role, **kw)
+            inner = FakeProvider([[("search_evidence", {"query": "x"})]]).chat(role, **kw)  # not a plan tool
 
             class Chat:
                 def step(self):
@@ -536,7 +673,7 @@ def test_a_fallback_never_starts_the_conversation_again():
     p = Provider()
     r = ga.make_plan(m[3], m[4], m[1], p, inputs=x, deadline_s=10)
     assert p.roles == ["gameplan"] and r.status == "model_error" and r.error_kind == "server"
-    assert r.turns == 1 and r.draft == bad and any(c["tool"] == "submit_plan" for c in r.tool_calls)
+    assert r.turns == 1 and r.plan == r.rules_plan
 
 
 def test_gemini_retries_fit_inside_the_deadline_and_a_busy_chat_does_not_restart(monkeypatch):

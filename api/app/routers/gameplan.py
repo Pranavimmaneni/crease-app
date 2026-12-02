@@ -1,15 +1,18 @@
-"""POST /api/gameplan (PRD v2 4.4). Signed-in users; one plan uses one of the day's game plans.
+"""POST /api/gameplan (PRD v2 4.4; fix plan of 1 Dec, Day 2). Signed-in users.
 
-Streams newline-delimited JSON: first {"stage": "inputs", ...} with the data the plan is built on (likely XI,
-each batter's weakest cells against bowler kind and phase, the bowlers by phase, the venue record), in about
-1 s. Then {"stage": "plan", ...} with the checked plan, or {"stage": "error", "reason", "counted", "message"}.
-A plan that fails the code check is not shown. With no model key, the stream stops after the inputs with
-{"stage": "no_model"} and the user's quota is not used: the data view still works.
-A plan that fails on our side (model error, model quota, the 45 s deadline, failed check, data error) does not use
-the user's quota: its query_log row gets the pipeline.NOT_COUNTED mark. The message gives the real reason.
-Every run is saved in app_agent_runs (log_agent_run): plan or draft, check problems, error, inputs digest, tool calls.
-The stream uses its own pooled connection for the final log row, because the request's connection closes when
-the response starts.
+Streams newline-delimited JSON:
+1. {"stage": "inputs", ...}: the data the plan is built on (likely XI in batting order, each batter's cells
+   below expected, the bowlers by phase, the venue record and its window), in about 1 s.
+2. {"stage": "plan", "plan", "model_used", "counted", "reason", "message"}: always a complete plan. Code builds
+   it from rules (rules_plan.py); the model may only rewrite each item's text, and a rewrite that fails the number
+   check keeps the rules text. When the model is off (no key, or the daily spend cap), fails, times out, or has
+   every text rejected, the plan is the rules plan and the message says the text is the data-only version.
+   {"stage": "error", ...} only when the data cannot be read.
+Quota: only a plan with model text uses one of the user's game plans. A plan that fails on our side gets the
+pipeline.NOT_COUNTED mark; a plan with the model off is logged as route 'template' (never counted).
+Every run is saved in app_agent_runs (log_agent_run): the plan, accepted and rejected rewrites, the error, the
+inputs digest and the tool calls. The stream uses its own pooled connection for the final log row, because the
+request's connection closes when the response starts.
 """
 from __future__ import annotations
 
@@ -27,8 +30,9 @@ from app.accounts import User, require_csrf_header, require_user
 from app.ask import pipeline
 from app.ask.agent_step import log_agent_run, set_mode
 from app.db import connection, get_conn
-from app.gameplan.agent import MODEL_DEADLINE_S, make_plan
+from app.gameplan.agent import MODEL_DEADLINE_S, PlanResult, make_plan
 from app.gameplan.inputs import evidence_ids, get_gameplan_inputs, inputs_digest
+from app.gameplan.rules_plan import build_rules_plan
 from app.llm import LazyProvider
 from app.llm.base import ModelError
 from app.routers.ask import visitor_id
@@ -68,12 +72,28 @@ def data_view(inputs: dict) -> dict:
                  if c.get("below_expected")]
         cells = sorted(below, key=lambda c: (c["delta"], -c["balls"]))[:3]
         batters.append({k: b.get(k) for k in ("player_id", "name", "usual_position", "batting_hand", "balls", "runs",
-                                               "outs", "sr", "evidence_id", "cells_below_expected")}
+                                               "outs", "sr", "evidence_id", "cells_below_expected", "form")}
                        | {"weakest": cells})
     bowlers = [{k: w.get(k) for k in ("player_id", "name", "bowl_kind", "balls", "wickets", "economy", "by_phase",
                                       "vs_hand")} for w in inputs["bowlers"]]
+    xi = inputs["likely_xi"]
     return {"batters": batters, "bowlers": bowlers, "venue": inputs["venue"],
-            "bench": [p["name"] for p in inputs["likely_xi"].get("bench", [])]}
+            "bench": [p["name"] for p in xi.get("bench", [])],
+            "xi_label": xi.get("label"), "squad_source": xi.get("squad_source"),
+            "own_bowlers": [{k: w.get(k) for k in ("player_id", "name", "bowl_kind", "balls", "economy", "by_phase")}
+                            for w in (inputs.get("own") or {}).get("bowlers", [])]}
+
+
+def _open_rules_row(conn: Connection, user: User, visitor: str, question: str) -> int | None:
+    """A query_log row for a plan with the model off: route 'template', so it never uses the quota."""
+    try:
+        qt_id = pipeline._question_text_id(conn, question)
+        query_id = pipeline._log(conn, qt_id, pipeline.visitor_hash(visitor), user.user_id, "template", "failed",
+                                 error="in progress")
+        set_mode(conn, query_id, "game_plan")
+        return query_id
+    except Exception:  # noqa: BLE001 - the plan still streams; only the log row is missing
+        return None
 
 
 @router.post("", dependencies=[Depends(require_csrf_header)])
@@ -81,7 +101,7 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
              user: User = Depends(require_user), conn: Connection = Depends(get_conn)):
     opp_id, opp_name = _resolve(body.opponent, "team")
     venue_id, venue_name = _resolve(body.venue, "venue")
-    own_id = _resolve(body.own_team, "team")[0] if body.own_team else None
+    own_id, own_name = _resolve(body.own_team, "team") if body.own_team else (None, None)
     question = f"Game plan v {opp_name} at {venue_name} on {body.date.isoformat()}"
     date = body.date.isoformat()
     model_ready = llm.configured() and not appsettings.cap_reached(conn, pipeline.quota_timezone())
@@ -93,6 +113,8 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
         if query_id is None:
             raise HTTPException(status_code=429, detail="You have used today's game plans.")
         set_mode(conn, query_id, "game_plan")
+    else:
+        query_id = _open_rules_row(conn, user, visitor, question)
 
     def stream():
         started = time.monotonic()
@@ -100,93 +122,117 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
             inputs = get_gameplan_inputs(opp_id, venue_id, date, own_team_id=own_id)
         except Exception as error:  # noqa: BLE001 - the user gets a short message; the log keeps the type
             yield json.dumps({"stage": "error", "reason": "data", "counted": False,
-                              "message": "Could not read the data for this plan." + (NOT_COUNTED_NOTE if query_id
+                              "message": "Could not read the data for this plan." + (NOT_COUNTED_NOTE if model_ready
                                                                                      else "")}) + "\n"
             if query_id:
                 _finish(query_id, "failed", f"{pipeline.NOT_COUNTED}data: {type(error).__name__}", started, None,
                         record=run_record(None, None, "data", type(error).__name__))
             return
         yield json.dumps({"stage": "inputs", "query_id": query_id, "quota_left": left, "opponent": opp_name,
-                          "venue": venue_name, "date": date,
+                          "venue": venue_name, "date": date, "own_team": own_name,
                           "likely_xi": [p["name"] for p in inputs["likely_xi"]["players"]],
                           "window": inputs["window"], "ms": inputs["ms"], "data": data_view(inputs)},
                          default=str) + "\n"
         if not model_ready:
-            yield json.dumps({"stage": "no_model", "message": "The written plan needs the plan model, which is not "
-                              "on now. The data above is the input the plan would use. Your game plans for "
-                              "today were not used."}) + "\n"
+            r = make_plan(opp_id, venue_id, date, None, own_team_id=own_id, inputs=inputs)
+            yield plan_event(r, started, "no_model", NO_MODEL_MESSAGE)
+            if query_id:
+                _finish(query_id, "ok", None, started, r, record=run_record(inputs, r, "no_model"))
             return
         try:
             r = make_plan(opp_id, venue_id, date, LazyProvider(), own_team_id=own_id, inputs=inputs,
                           deadline_s=MODEL_DEADLINE_S)
-        except Exception as error:  # noqa: BLE001 - a fault in our code: tell the user, do not count it
+        except Exception as error:  # noqa: BLE001 - a fault in our code: show the rules plan, do not count it
             reason = error.kind if isinstance(error, ModelError) else "error"
-            yield json.dumps({"stage": "error", "reason": reason, "counted": False,
-                              "message": failure_message(reason) + NOT_COUNTED_NOTE}) + "\n"
-            _finish(query_id, "failed", f"{pipeline.NOT_COUNTED}{reason}: {type(error).__name__}"[:500], started,
-                    None, record=run_record(inputs, None, reason, f"{type(error).__name__}: {error}"[:500]))
+            r = PlanResult("model_error", error_kind=reason, error=f"{type(error).__name__}: {error}"[:500])
+            try:
+                r.plan = r.rules_plan = build_rules_plan(inputs)
+            except Exception:  # noqa: BLE001
+                r.plan = None
+        if r.plan is None:
+            yield json.dumps({"stage": "error", "reason": r.error_kind or "error", "counted": False,
+                              "message": failure_message(r.error_kind) + NOT_COUNTED_NOTE}) + "\n"
+            _finish(query_id, "failed", f"{pipeline.NOT_COUNTED}{r.error_kind}: {r.error}"[:500], started, r,
+                    record=run_record(inputs, r))
             return
-        record = run_record(inputs, r)
         if r.status == "ok":
-            yield json.dumps({"stage": "plan", "plan": r.plan, "citations": r.citations, "models": r.models,
-                              "ms": int((time.monotonic() - started) * 1000)}, default=str) + "\n"
-            _finish(query_id, "ok", None, started, r, record=record)
+            yield plan_event(r, started)
+            _finish(query_id, "ok", None, started, r, record=run_record(inputs, r))
             return
-        reason = r.error_kind if r.status == "model_error" else "check" if r.status == "unchecked" else "no_plan"
-        yield json.dumps({"stage": "error", "reason": reason, "counted": False,
-                          "message": failure_message(reason) + NOT_COUNTED_NOTE}) + "\n"
+        reason = fail_reason(r)
+        yield plan_event(r, started, reason, failure_message(reason) + DATA_ONLY_NOTE + NOT_COUNTED_NOTE)
         detail = r.error if r.status == "model_error" else "; ".join(r.problems)
         _finish(query_id, "time_limit" if reason == "timeout" else "failed",
-                f"{pipeline.NOT_COUNTED}{reason}: {detail}"[:500], started, r, record=record)
+                f"{pipeline.NOT_COUNTED}{reason}: {detail}"[:500], started, r, record=run_record(inputs, r))
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")
 
 
+def fail_reason(r: PlanResult) -> str | None:
+    if r.status == "model_error":
+        return r.error_kind
+    return {"rejected": "rejected", "no_submit": "no_submit", "rules": "no_model"}.get(r.status)
+
+
+def plan_event(r: PlanResult, started: float, reason: str | None = None, message: str | None = None) -> str:
+    return json.dumps({"stage": "plan", "plan": r.plan, "model_used": r.status == "ok",
+                       "counted": r.status == "ok", "reason": reason, "message": message,
+                       "accepted": len(r.accepted), "rejected": len(r.rejected), "models": r.models,
+                       "ms": int((time.monotonic() - started) * 1000)}, default=str) + "\n"
+
+
 NOT_COUNTED_NOTE = " This plan was not counted against your daily game plans."
+DATA_ONLY_NOTE = " The text below is the data-only version: code wrote it from the numbers, with no model."
+NO_MODEL_MESSAGE = ("The plan model is not on now, so the text below is the data-only version: code wrote it from "
+                    "the numbers. Your game plans for today were not used.")
 FAILURES = {
-    "daily_quota": "The plan model has reached its daily limit, so no plan was written.",
-    "rate_limit": "The plan model is busy (too many requests this minute), so no plan was written.",
-    "server": "The plan model had a server error (it is busy), so no plan was written.",
-    "network": "Could not reach the plan model (network error), so no plan was written.",
+    "daily_quota": "The plan model has reached its daily limit, so it did not rewrite the plan.",
+    "rate_limit": "The plan model is busy (too many requests this minute), so it did not rewrite the plan.",
+    "server": "The plan model had a server error (it is busy), so it did not rewrite the plan.",
+    "network": "Could not reach the plan model (network error), so it did not rewrite the plan.",
     "timeout": f"The plan model did not finish within {MODEL_DEADLINE_S:g} s, so the run was stopped.",
     "auth": "The plan model refused our key. An admin must fix the set-up.",
     "config": "The plan model is not set up. An admin must fix it.",
     "bad_request": "The plan model refused the request. An admin will look at it.",
-    "check": "The plan did not pass the number checks, so it is not shown. It is saved for an admin.",
-    "no_plan": "The plan model stopped before it sent a plan. The run is saved for an admin.",
+    "rejected": "The model's text did not pass the number checks, so it is not used. It is saved for an admin.",
+    "no_submit": "The plan model stopped before it sent its text. The run is saved for an admin.",
 }
 
 
 def failure_message(reason: str | None) -> str:
-    return FAILURES.get(reason or "", f"The plan failed on our side ({reason or 'unknown error'}).")
+    return FAILURES.get(reason or "", f"The plan model failed on our side ({reason or 'unknown error'}).")
 
 
 RUN_LOG_MAX_CHARS = 90000  # log_agent_run keeps 100000 characters of JSON; stay under it so the JSON stays whole
 
 
-def run_record(inputs: dict | None, r=None, reason: str | None = None, error: str | None = None) -> list[dict]:
+def run_record(inputs: dict | None, r: PlanResult | None = None, reason: str | None = None,
+               error: str | None = None) -> list[dict]:
     """What app_agent_runs.tool_calls keeps for one game plan run: a summary first, then the tool calls."""
     if r is not None and r.status != "ok":
-        reason = reason or (r.error_kind if r.status == "model_error" else
-                            "check" if r.status == "unchecked" else "no_plan")
+        reason = reason or fail_reason(r)
         error = error or r.error
     head = {"record": "game_plan_run", "status": r.status if r is not None else "error",
-            "counted": r is not None and r.status == "ok", "reason": reason, "error": error,
+            "counted": r is not None and r.status == "ok", "model_used": r is not None and r.status == "ok",
+            "reason": reason, "error": error,
             "problems": list(r.problems) if r is not None else [],
-            "plan": (r.plan or r.draft) if r is not None else None, "plan_checked": r is not None and r.status == "ok",
+            "plan": r.plan if r is not None else None,
+            "accepted": list(r.accepted) if r is not None else [],
+            "rejected": list(r.rejected) if r is not None else [],
+            "counts": (r.plan or {}).get("counts") if r is not None else None,
             "inputs_digest": inputs_digest(inputs) if inputs else None,
             "inputs_ms": inputs.get("ms") if inputs else None,
             "evidence_ids": len(evidence_ids(inputs)) if inputs else 0,
             "turns": r.turns if r is not None else 0, "deadline_s": MODEL_DEADLINE_S}
     calls = list(r.tool_calls) if r is not None else []
     if len(json.dumps([head] + calls, default=str)) > RUN_LOG_MAX_CHARS:
-        head["plan"] = {"dropped": "too large for the run log"}
+        head["plan"] = {"dropped": "too large for the run log", "counts": head["counts"]}
     while calls and len(json.dumps([head] + calls, default=str)) > RUN_LOG_MAX_CHARS:
         calls.pop()
     return [head] + calls
 
 
-def _finish(query_id: int, status: str, error: str | None, started: float, r=None, *,
+def _finish(query_id: int, status: str, error: str | None, started: float, r: PlanResult | None = None, *,
             record: list[dict] | None = None) -> None:
     """Close the query_log row and save the run (every run, also a failed one; model 'none' when no model
     turn came back)."""

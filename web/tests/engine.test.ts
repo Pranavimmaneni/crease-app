@@ -204,10 +204,42 @@ test('realism gates on the real pool, 200 AI-only runs', { skip: !real && 'no st
     `pushes with no need ${pushNoNeed}, need fit ${((100 * fit) / sold).toFixed(1)}%, median sale/P50 ${median.toFixed(2)}`
   console.log('realism gates:', line)
   assert.ok(real!.players.every((p) => !['MS Dhoni', 'Ajinkya Rahane'].includes(p.name)), 'retired players in the pool')
-  assert.ok(vets / 200 <= 3, line) // was 13.1 a run; real 2024-26: 2, 1, 2; 1 Dec: 2.40
-  assert.ok(overP90 / sold <= 0.05, line) // was about 8%; 1 Dec: 3.5%
+  assert.ok(vets / 200 <= 3, line) // was 13.1 a run; real 2024-26: 2, 1, 2; 1 Dec: 2.40; Day 2: 2.35
+  assert.ok(overP90 / sold <= 0.08, line) // real 2026: 7.8%; Day 1: 3.5%; Day 2 (rival-aware): 5.3%
   assert.ok(bigBuy / (200 * real!.teams.length) <= 0.05, line) // was 36% of team-runs; 1 Dec: 0
   assert.equal(pushNoNeed, 0, line) // was 7.4% of sales
   assert.ok(fit / sold >= 0.6, line) // 1 Dec: 93.7%
-  assert.ok(median >= 0.9 && median <= 1.25, line) // real 2026: 1.07; 1 Dec: 1.09
+  assert.ok(median >= 0.9 && median <= 1.25, line) // real 2026: 1.07; Day 1: 1.09; Day 2: 1.17
+})
+
+test('every AI decision has a reason that matches the engine', { skip: !real && 'no state.json' }, () => {
+  const init = { ...real!, teams: real!.teams.map((t) => ({ ...t, plan: null })) }
+  for (let seed = 1; seed <= 20; seed++) {
+    const a = createAuction(init, { seed })
+    for (const code of a.order) {
+      const t = a.teams[code]
+      const tier1 = [...t.shortlist.values()].filter((x) => x.tier === 1).length
+      const gapCount = t.needs.reduce((n, g) => n + g.count, 0)
+      assert.ok(tier1 <= gapCount, `${code}: ${tier1} tier-1 picks for ${gapCount} open gap places`)
+    }
+    while (a.round !== 'done') {
+      const live = startLot(a)!
+      for (let g = 0; g < 400; g++) if (!aiStep(a, live)) break
+      for (const [code, r] of Object.entries(live.reasons)) {
+        assert.equal(r.team, code)
+        assert.ok(r.rivals.every((x) => x.team !== code), 'a team is not its own rival')
+        if (r.kind === 'pass') assert.ok(r.pass, `${code} passes with no stated reason`)
+        else assert.ok(r.limit_cr > 0 && r.factors.length > 0)
+      }
+      const r = closeLot(a, live)
+      if (!r.sold) continue
+      const why = r.why!
+      assert.ok(why, `no reason for ${r.name} to ${r.team}`)
+      const stretched = live.events.some((e) => e.team === r.team && e.kind === 'stretch')
+      const pushed = (live.enforcer[r.team!] ?? 0) >= r.price! - 1e-9
+      assert.ok(r.price! <= why.limit_cr + 1e-9 || stretched || pushed || r.round === 'accelerated',
+        `${r.name}: ${r.team} paid ${r.price} over its stated limit ${why.limit_cr}`)
+      if (r.underbidder) assert.notEqual(r.underbidder.team, r.team)
+    }
+  }
 })

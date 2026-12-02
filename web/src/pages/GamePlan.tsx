@@ -1,6 +1,8 @@
 // Game plan (PRD v2 4.4): a pre-match plan against a named opponent at a named venue.
 // The API streams newline-delimited JSON: the data inputs first (likely XI, weak spots, bowlers, venue), then the
-// checked plan. Without the plan model, the data view is the result. All numbers come from SQL.
+// plan. Code builds every plan item from rules, with evidence cells; the model may only rewrite an item's text, and
+// code checks its numbers. Without the model (or when it fails) the text is the data-only version. All numbers
+// come from SQL.
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
@@ -42,11 +44,13 @@ interface DataView {
   venue: {
     name: string
     city: string | null
+    window: { from: string; seasons: number; innings: number; widened: boolean }
     first_innings: { innings: number; avg_first_innings: number | null; avg_pp: number | null; avg_middle: number | null; avg_death: number | null }
     toss_chase: { results: number; chase_wins: number; chose_field: number; toss_winner_won: number }
     dew_night: { night_matches: number; avg_dew_gap_inn2_c: number | null; dew_likely_matches: number; dew_chase_wins: number; no_dew_chase_wins: number; basis: string; note: string } | null
   }
   bench: string[]
+  xi_label: string | null
 }
 
 interface InputsEvent {
@@ -60,20 +64,26 @@ interface InputsEvent {
   data: DataView
 }
 
-interface Plan {
-  summary: string
-  batters: { name: string; plan: string; weaknesses: { finding: string; kind: string; phase: number; balls: number; low_sample: boolean }[] }[]
-  bowler_threats: { name: string; finding: string }[]
-  bowling_plan: { phase: number; plan: string }[]
-  toss: { call: string; reason: string }
-  conditions: string
-  caveats: string[]
+// One plan item (fix plan of 1 Dec, section 3). Every number in `text` comes from the item's own evidence cells.
+interface PlanItem {
+  id: string
+  type: 'weakness' | 'threat' | 'phase' | 'toss' | 'conditions'
+  player_id?: number
+  text: string
+  text_source: 'rules' | 'model'
+  evidence: { cell_id: string; numbers: Record<string, number> }[]
+  low_sample: boolean
 }
 
-type Event =
-  | InputsEvent
-  | { stage: 'plan'; plan: Plan; citations: { label: string; url: string | null }[]; ms: number }
-  | { stage: 'error' | 'no_model'; message: string; reason?: string; counted?: boolean }
+interface Plan {
+  items: PlanItem[]
+  source: 'rules' | 'model' | 'mixed'
+  xi_label: string | null
+}
+
+type PlanEvent = { stage: 'plan'; plan: Plan; model_used: boolean; counted: boolean; reason: string | null; message: string | null; ms: number }
+
+type Event = InputsEvent | PlanEvent | { stage: 'error'; message: string; reason?: string; counted?: boolean }
 
 const PHASE = ['', 'Powerplay', 'Middle', 'Death']
 const EXAMPLES = [
@@ -106,7 +116,10 @@ function Inputs({ e }: { e: InputsEvent }) {
     <>
       <section className="mt-6">
         <h2 className="display text-[30px] uppercase lg:text-[40px]">Likely XI · {e.opponent}</h2>
-        <p className="mt-1 text-xs text-muted">From their last 5 matches before {e.date}. No team news is used.</p>
+        <p className="mt-1 text-xs text-muted">
+          Squad players with the most games in their last 10 matches before {e.date}, in batting order. No team news is used.
+          {e.data.xi_label ? ` ${e.data.xi_label}` : ''}
+        </p>
         <ol className="mt-3 flex flex-wrap gap-2 text-sm">
           {e.likely_xi.map((n, i) => (
             <li key={n} className="bg-surface px-3 py-2">
@@ -199,7 +212,7 @@ function Inputs({ e }: { e: InputsEvent }) {
           <p className="label text-[10px] text-muted">First innings at {v.name}</p>
           <p className="display mt-1 text-[44px]">{v.first_innings.avg_first_innings ?? '–'}</p>
           <p className="text-sm">
-            average in {v.first_innings.innings} innings · powerplay {v.first_innings.avg_pp ?? '–'}, death {v.first_innings.avg_death ?? '–'}
+            average in {v.first_innings.innings} innings, last {v.window.seasons} seasons · powerplay {v.first_innings.avg_pp ?? '–'}, death {v.first_innings.avg_death ?? '–'}
           </p>
         </div>
         <div className="bg-surface p-4">
@@ -229,49 +242,41 @@ function Inputs({ e }: { e: InputsEvent }) {
   )
 }
 
-function PlanView({ plan, citations }: { plan: Plan; citations: { label: string; url: string | null }[] }) {
+const SECTIONS: { type: PlanItem['type']; title: string }[] = [
+  { type: 'weakness', title: 'Their batters' },
+  { type: 'threat', title: 'Their threats' },
+  { type: 'phase', title: 'Bowling plan' },
+  { type: 'toss', title: 'Toss' },
+  { type: 'conditions', title: 'Conditions' },
+]
+
+function PlanView({ plan }: { plan: Plan }) {
   return (
     <section className="mt-8 bg-blue p-4 lg:p-6">
-      <p className="label text-[11px] text-white/80">Plan · every number checked against the data above</p>
-      <p className="mt-2 text-[18px] lg:text-[22px]">{plan.summary}</p>
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
-        {plan.batters.map((b) => (
-          <div key={b.name} className="bg-ink/40 p-3 text-sm">
-            <p className="font-bold">{b.name}</p>
-            <p>{b.plan}</p>
-            <ul className="mt-1 list-disc pl-5">
-              {b.weaknesses.map((w, i) => (
-                <li key={i}>
-                  {w.finding}
-                  {w.low_sample ? ' (low sample)' : ''}
+      <p className="label text-[11px] text-white/80">
+        Plan · {plan.source === 'rules' ? 'data-only text' : 'every number checked against its evidence cells'}
+      </p>
+      {SECTIONS.map(({ type, title }) => {
+        const items = plan.items.filter((it) => it.type === type)
+        if (!items.length) return null
+        return (
+          <div key={type}>
+            <h3 className="label mt-4 text-[11px]">{title}</h3>
+            <ul className="mt-1 space-y-2 text-sm">
+              {items.map((it) => (
+                <li key={it.id} className="bg-ink/40 p-3">
+                  {it.text}
+                  {it.low_sample && <span className="label ml-2 text-[9px] text-amber">Low sample</span>}
+                  <span className="mt-1 block text-[10px] text-white/60">
+                    Evidence: {it.evidence.map((e) => e.cell_id).join(', ')}
+                    {it.text_source === 'model' ? ' · text edited by the model' : ''}
+                  </span>
                 </li>
               ))}
             </ul>
           </div>
-        ))}
-      </div>
-      <h3 className="label mt-4 text-[11px]">Bowling plan</h3>
-      <ul className="mt-1 text-sm">
-        {plan.bowling_plan.map((p) => (
-          <li key={p.phase}>
-            {PHASE[p.phase]}: {p.plan}
-          </li>
-        ))}
-      </ul>
-      <p className="mt-3 text-sm">
-        <b>Toss:</b> {plan.toss.call}. {plan.toss.reason}
-      </p>
-      <p className="mt-1 text-sm">
-        <b>Conditions:</b> {plan.conditions}
-      </p>
-      {plan.caveats.length > 0 && <p className="mt-2 text-xs text-white/80">Caveats: {plan.caveats.join(' ')}</p>}
-      {citations.length > 0 && (
-        <ol className="mt-3 list-decimal pl-5 text-xs">
-          {citations.map((c, i) => (
-            <li key={i}>{c.url ? <a href={c.url} target="_blank" rel="noopener noreferrer" className="underline">{c.label}</a> : c.label}</li>
-          ))}
-        </ol>
-      )}
+        )
+      })}
     </section>
   )
 }
@@ -309,8 +314,8 @@ export default function GamePlan() {
   }
 
   const inputs = events.find((e): e is InputsEvent => e.stage === 'inputs')
-  const plan = events.find((e) => e.stage === 'plan') as Extract<Event, { stage: 'plan' }> | undefined
-  const stop = events.find((e) => e.stage === 'error' || e.stage === 'no_model') as Extract<Event, { message: string }> | undefined
+  const plan = events.find((e): e is PlanEvent => e.stage === 'plan')
+  const stop = events.find((e) => e.stage === 'error') as Extract<Event, { stage: 'error' }> | undefined
   const field = (key: keyof typeof form, label: string, type = 'text', placeholder = '') => (
     <label className="flex flex-col gap-1">
       <span className="label text-[10px] text-muted">{label}</span>
@@ -374,7 +379,12 @@ export default function GamePlan() {
       {busy && !inputs && <p className="mt-6 text-sm text-muted">Reading the data…</p>}
       {inputs && <Inputs e={inputs} />}
       {busy && inputs && !plan && !stop && <p className="mt-6 text-sm text-muted">Writing the plan…</p>}
-      {plan && <PlanView plan={plan.plan} citations={plan.citations} />}
+      {plan?.message && (
+        <div role="status" className="mt-8 bg-surface p-5 text-sm">
+          {plan.message}
+        </div>
+      )}
+      {plan && <PlanView plan={plan.plan} />}
       {stop && (
         <div role="status" className="mt-8 bg-surface p-5 text-sm">
           {stop.message}

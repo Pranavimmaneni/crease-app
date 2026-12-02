@@ -289,6 +289,8 @@ def team_state() -> list[dict]:
                        "bowler": int(t["bowlers"]), "pace": int(t["pace_bowlers_specialist_or_ar"]),
                        "spin": int(t["spinners_specialist_or_ar"]), "unknown": int(t["role_unknown"])},
             "median_age": t["median_age"], "retained": squad,
+            # Sub-needs for the AI strategy (engine.ts): wrist spin and left-hand batting in the retained squad.
+            "sub": {"wrist_spin": int(t["wrist_spinners_any_role"] or 0), "left_bat": int(t["left_hand_batters"] or 0)},
         })
     return out
 
