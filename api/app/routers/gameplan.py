@@ -8,19 +8,28 @@ Streams newline-delimited JSON:
    check keeps the rules text. When the model is off (no key, or the daily spend cap), fails, times out, or has
    every text rejected, the plan is the rules plan and the message says the text is the data-only version.
    {"stage": "error", ...} only when the data cannot be read.
+The inputs event also says whether the model will run ("model"), so the page can show the right wait steps.
+data_only=true in the body skips the model (reason 'data_only'): the user gets the rules plan, never counted. The
+page offers it when the user has no game plans left.
 Quota: only a plan with model text uses one of the user's game plans. A plan that fails on our side gets the
 pipeline.NOT_COUNTED mark; a plan with the model off is logged as route 'template' (never counted).
 Every run is saved in app_agent_runs (log_agent_run): the plan, accepted and rejected rewrites, the error, the
 inputs digest and the tool calls. The stream uses its own pooled connection for the final log row, because the
 request's connection closes when the response starts.
+
+Read-only helpers for the page (Day 3): GET /api/gameplan/options (IPL teams, IPL grounds and squad seasons from the
+warehouse, for the pickers) and GET /api/gameplan/page-ids (warehouse player IDs -> the player IDs of the stat
+pages, matched on cricsheet_key; the two databases number players differently).
 """
 from __future__ import annotations
 
 import datetime
 import json
+import re
+import threading
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from psycopg import Connection
 from pydantic import BaseModel, Field
@@ -30,8 +39,9 @@ from app.accounts import User, require_csrf_header, require_user
 from app.ask import pipeline
 from app.ask.agent_step import log_agent_run, set_mode
 from app.db import connection, get_conn
+from app.data.warehouse import ask_warehouse
 from app.gameplan.agent import MODEL_DEADLINE_S, PlanResult, make_plan
-from app.gameplan.inputs import evidence_ids, get_gameplan_inputs, inputs_digest
+from app.gameplan.inputs import IPL_COMPETITION_ID, evidence_ids, get_gameplan_inputs, inputs_digest
 from app.gameplan.rules_plan import build_rules_plan
 from app.llm import LazyProvider
 from app.llm.base import ModelError
@@ -47,11 +57,20 @@ class PlanBody(BaseModel):
     venue: str = Field(min_length=2, max_length=120)
     date: datetime.date
     own_team: str | None = Field(default=None, max_length=80)
+    data_only: bool = False  # skip the model: the rules plan, never counted
+
+
+_NAME_SQL = {"team": "SELECT name FROM teams WHERE team_id = :id",
+             "venue": "SELECT name FROM core_venue WHERE venue_id = :id"}
 
 
 def _resolve(name: str, kind: str) -> tuple[int, str]:
+    """A team or venue from the pickers (an ID) or from free text (a name). An ID gets its name from the warehouse."""
     if name.isdigit():
-        return int(name), name
+        rows = ask_warehouse().query(_NAME_SQL[kind], {"id": int(name)}).rows
+        if not rows:
+            raise HTTPException(status_code=400, detail=f"Unknown {kind}: {name}")
+        return int(name), str(rows[0][0])
     out = resolve_entities(ToolContext(allowed=frozenset()), [name], [kind])
     matches = [m for m in out["results"][0]["matches"] if m["entity_type"] == kind]
     if not matches:
@@ -104,7 +123,14 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
     own_id, own_name = _resolve(body.own_team, "team") if body.own_team else (None, None)
     question = f"Game plan v {opp_name} at {venue_name} on {body.date.isoformat()}"
     date = body.date.isoformat()
-    model_ready = llm.configured() and not appsettings.cap_reached(conn, pipeline.quota_timezone())
+    if body.data_only:
+        model_ready, off_reason = False, "data_only"
+    elif not llm.configured():
+        model_ready, off_reason = False, "no_model"
+    elif appsettings.cap_reached(conn, pipeline.quota_timezone()):
+        model_ready, off_reason = False, "spend_cap"
+    else:
+        model_ready, off_reason = True, None
     query_id, left = None, None
     if model_ready:
         qt_id = pipeline._question_text_id(conn, question)
@@ -129,15 +155,15 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
                         record=run_record(None, None, "data", type(error).__name__))
             return
         yield json.dumps({"stage": "inputs", "query_id": query_id, "quota_left": left, "opponent": opp_name,
-                          "venue": venue_name, "date": date, "own_team": own_name,
+                          "venue": venue_name, "date": date, "own_team": own_name, "model": model_ready,
                           "likely_xi": [p["name"] for p in inputs["likely_xi"]["players"]],
                           "window": inputs["window"], "ms": inputs["ms"], "data": data_view(inputs)},
                          default=str) + "\n"
         if not model_ready:
             r = make_plan(opp_id, venue_id, date, None, own_team_id=own_id, inputs=inputs)
-            yield plan_event(r, started, "no_model", NO_MODEL_MESSAGE)
+            yield plan_event(r, started, off_reason, OFF_MESSAGES[off_reason])
             if query_id:
-                _finish(query_id, "ok", None, started, r, record=run_record(inputs, r, "no_model"))
+                _finish(query_id, "ok", None, started, r, record=run_record(inputs, r, off_reason))
             return
         try:
             r = make_plan(opp_id, venue_id, date, LazyProvider(), own_team_id=own_id, inputs=inputs,
@@ -185,6 +211,13 @@ NOT_COUNTED_NOTE = " This plan was not counted against your daily game plans."
 DATA_ONLY_NOTE = " The text below is the data-only version: code wrote it from the numbers, with no model."
 NO_MODEL_MESSAGE = ("The plan model is not on now, so the text below is the data-only version: code wrote it from "
                     "the numbers. Your game plans for today were not used.")
+OFF_MESSAGES = {
+    "no_model": NO_MODEL_MESSAGE,
+    "spend_cap": ("The plan model has reached today's spend limit for the app, so the text below is the data-only "
+                  "version: code wrote it from the numbers. Your game plans for today were not used."),
+    "data_only": ("You asked for the data-only version: code wrote the text below from the numbers, with no model. "
+                  "It does not use your game plans for today."),
+}
 FAILURES = {
     "daily_quota": "The plan model has reached its daily limit, so it did not rewrite the plan.",
     "rate_limit": "The plan model is busy (too many requests this minute), so it did not rewrite the plan.",
@@ -245,3 +278,96 @@ def _finish(query_id: int, status: str, error: str | None, started: float, r: Pl
                 stop = f"model_error:{r.error_kind}"
             log_agent_run(conn, query_id, "game_plan", (", ".join(r.models) if r is not None else "") or "none",
                           r.usage if r is not None else None, r.cost_usd if r is not None else 0.0, record, stop, ms)
+
+
+# ---------------------------------------------------------------- read-only helpers for the page (Day 3)
+
+TEAM_SEASONS = 3  # a team is in the picker when it played an IPL match in the last 3 years of IPL data
+VENUE_SEASONS = 5  # a ground is in the picker when it held an IPL match in the last 5 years of IPL data
+OPTIONS_TTL_S = 3600
+_options_cache: dict = {}
+_options_lock = threading.Lock()
+
+
+def _years_before(d, years: int) -> str:
+    d = datetime.date.fromisoformat(str(d)[:10])
+    return d.replace(year=d.year - years, day=min(d.day, 28)).isoformat()
+
+
+def picker_options(wh=None) -> dict:
+    """IPL teams (one row per franchise, its latest name and team_id), IPL grounds and the squad seasons in the
+    warehouse. Read-only; no user text reaches the SQL."""
+    wh = wh or ask_warehouse()
+    last = wh.query("SELECT MAX(match_date) FROM matches WHERE competition_id = :ipl",
+                    {"ipl": IPL_COMPETITION_ID}).scalar()
+    if last is None:
+        return {"teams": [], "venues": [], "squads": [], "last_ipl_date": None}
+    rows = wh.query("""
+SELECT t.canonical_team_id AS franchise, t.team_id, t.name, MAX(m.match_date) AS last_date
+FROM matches m JOIN teams t ON t.team_id = m.team1_id OR t.team_id = m.team2_id
+WHERE m.competition_id = :ipl AND m.match_date >= :since
+GROUP BY t.canonical_team_id, t.team_id, t.name""",
+                    {"ipl": IPL_COMPETITION_ID, "since": _years_before(last, TEAM_SEASONS)}).dicts()
+    latest: dict = {}
+    for r in rows:
+        key = r["franchise"] if r["franchise"] is not None else r["team_id"]
+        if key not in latest or str(r["last_date"]) > str(latest[key]["last_date"]):
+            latest[key] = r
+    teams = sorted(({"team_id": r["team_id"], "name": r["name"]} for r in latest.values()), key=lambda t: t["name"])
+    venues = wh.query("""
+SELECT v.venue_id, v.name, v.city, COUNT(*) AS matches, MAX(m.match_date) AS last_date
+FROM matches m JOIN core_venue v ON v.venue_id = m.venue_id
+WHERE m.competition_id = :ipl AND m.match_date >= :since
+GROUP BY v.venue_id, v.name, v.city ORDER BY v.name""",
+                      {"ipl": IPL_COMPETITION_ID, "since": _years_before(last, VENUE_SEASONS)}).dicts()
+    try:
+        squad_rows = wh.query("SELECT season, joined_how FROM stg_ipl_squads GROUP BY season, joined_how").dicts()
+    except Exception:  # noqa: BLE001 - the Postgres warehouse has no stg_ipl_squads table
+        squad_rows = []
+    hows: dict[int, set] = {}
+    for r in squad_rows:
+        hows.setdefault(int(r["season"]), set()).update(str(r["joined_how"] or "").split(";"))
+    squads = [{"season": s, "retained_only": "auction" not in h and "replacement" not in h}
+              for s, h in sorted(hows.items())]
+    return {"teams": teams,
+            "venues": [{"venue_id": v["venue_id"], "name": v["name"], "city": v["city"],
+                        "ipl_matches": v["matches"], "last_ipl_date": str(v["last_date"])[:10]} for v in venues],
+            "squads": squads, "last_ipl_date": str(last)[:10],
+            "note": f"IPL teams with a match in the last {TEAM_SEASONS} years and IPL grounds with a match in the "
+                    f"last {VENUE_SEASONS} years of the data."}
+
+
+@router.get("/options")
+def options() -> dict:
+    """The pickers' lists (cached for an hour; the warehouse changes only when the data is reloaded)."""
+    with _options_lock:
+        hit = _options_cache.get("v")
+        if hit and time.monotonic() - hit[0] < OPTIONS_TTL_S:
+            return hit[1]
+    out = picker_options()
+    with _options_lock:
+        _options_cache["v"] = (time.monotonic(), out)
+    return out
+
+
+_IDS = re.compile(r"^\d{1,7}(,\d{1,7}){0,39}$")
+
+
+@router.get("/page-ids")
+def page_ids(ids: str = Query(..., max_length=400), conn: Connection = Depends(get_conn)) -> dict:
+    """Warehouse player IDs -> stat-page player IDs, matched on cricsheet_key (at most 40 IDs). A player who is not
+    on the stat pages is left out, and the page shows no link for him."""
+    if not _IDS.match(ids):
+        raise HTTPException(status_code=400, detail="ids must be up to 40 numbers, comma-separated")
+    wanted = sorted({int(i) for i in ids.split(",")})
+    marks = ", ".join(f":p{i}" for i in range(len(wanted)))
+    keys = {r[1]: int(r[0]) for r in ask_warehouse().query(
+        f"SELECT player_id, cricsheet_key FROM core_player WHERE player_id IN ({marks})",
+        {f"p{i}": v for i, v in enumerate(wanted)}).rows if r[1]}
+    if not keys:
+        return {"ids": {}}
+    names = list(keys)
+    marks = ", ".join(f"%(k{i})s" for i in range(len(names)))
+    rows = conn.execute(f"SELECT player_id, cricsheet_key FROM players WHERE cricsheet_key IN ({marks})",
+                        {f"k{i}": k for i, k in enumerate(names)}).fetchall()
+    return {"ids": {str(keys[r["cricsheet_key"]]): int(r["player_id"]) for r in rows if r["cricsheet_key"] in keys}}

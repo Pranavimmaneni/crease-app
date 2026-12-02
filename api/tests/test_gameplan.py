@@ -609,6 +609,7 @@ def test_a_checked_plan_counts_and_is_saved(fake_plan_api, monkeypatch):
     monkeypatch.setattr(api.route, "LazyProvider", lambda: FakeProvider([[("submit_texts", _texts_for(x))]]))
     events = _post(api)
     assert [e["stage"] for e in events] == ["inputs", "plan"], events
+    assert events[0]["model"] is True  # the page shows the "Writing the plan" step with a counter
     assert all(c["below_expected"] for b in events[0]["data"]["batters"] for c in b["weakest"])
     assert events[1]["model_used"] and events[1]["counted"] and events[1]["message"] is None
     assert all(it["text_source"] == "model" for it in events[1]["plan"]["items"])
@@ -714,3 +715,117 @@ def test_gemini_retries_fit_inside_the_deadline_and_a_busy_chat_does_not_restart
     with pytest.raises(ModelError) as e:
         chat.step()
     assert c.seen == [(gp.STRONG_MODEL, 2)] and "may not start again" in str(e.value)
+
+
+# ---------------------------------------------------------------- Day 3: the page's helpers and the best-cell fix
+
+def _cell(kind, phase, balls, delta, ipl=False):
+    return {"evidence_id": gi.bat_cell_id(9, kind, phase, ipl), "scope": "ipl" if ipl else "all", "kind": kind,
+            "phase": phase, "balls": balls, "runs": balls, "outs": 1, "sr": 120.0, "sr_shrunk": 130.0 + delta,
+            "expected_sr": 130.0, "delta": delta, "below_expected": delta < 0, "outs_per_100_shrunk": 3.0,
+            "expected_outs_per_100": 4.0, "low_sample": balls < 30}
+
+
+def test_no_clear_weakness_cites_a_best_cell_with_30_balls():
+    """Day 2 finding: a "no clear weakness" item cited a best match-up from 12 balls. The best cell now needs
+    30 balls; with none, it is the cell with the most balls."""
+    small = _cell("leg-spin", 2, 12, 40.0)  # the highest delta, but only 12 balls
+    big = _cell("right-arm pace", 1, 45, 5.0)
+    bigger_low = _cell("off-spin", 2, 80, 2.0)
+    b = {"player_id": 9, "name": "A Batter", "evidence_id": "bat:9", "balls": 137,
+         "weakest_vs_kind_phase": [small, big, bigger_low], "ipl_vs_kind_phase": []}
+    [it] = rp.batter_items(b)
+    assert it.get("no_clear_weakness") and it["evidence"][0]["cell_id"] == big["evidence_id"]
+    assert "45 balls" in it["text"] and rp.text_problems(it["text"], it) == []
+    b["weakest_vs_kind_phase"] = [small, _cell("off-spin", 3, 20, 1.0)]  # no cell has 30 balls: the most balls
+    [it] = rp.batter_items(b)
+    assert it["evidence"][0]["cell_id"] == gi.bat_cell_id(9, "off-spin", 3) and it["low_sample"]
+
+
+def test_picker_options_list_ipl_teams_and_grounds():
+    from app.routers import gameplan as route
+
+    o = route.picker_options(warehouse())
+    teams = {t["team_id"]: t["name"] for t in o["teams"]}
+    assert len(teams) == 10 and teams[22] == "Chennai Super Kings"
+    assert teams[39] == "Royal Challengers Bengaluru" and 38 not in teams  # one row per franchise, latest name
+    venues = {v["venue_id"]: v for v in o["venues"]}
+    assert venues[70]["name"] == "Wankhede Stadium" and venues[70]["ipl_matches"] > 0
+    assert [v["name"] for v in o["venues"]] == sorted(v["name"] for v in o["venues"])
+    squads = {s["season"]: s["retained_only"] for s in o["squads"]}
+    assert squads[2027] is True and squads[2026] is False
+
+
+def test_an_id_from_the_picker_resolves_to_its_name():
+    from fastapi import HTTPException
+
+    from app.routers import gameplan as route
+
+    assert route._resolve("22", "team") == (22, "Chennai Super Kings")
+    assert route._resolve("70", "venue") == (70, "Wankhede Stadium")
+    with pytest.raises(HTTPException) as e:
+        route._resolve("9999999", "team")
+    assert e.value.status_code == 400
+
+
+def test_data_only_gives_the_rules_plan_without_quota_or_a_model_call(fake_plan_api, monkeypatch):
+    import json as _json
+
+    api = fake_plan_api
+    monkeypatch.setattr(api.route, "LazyProvider", lambda: pytest.fail("no model call for a data-only plan"))
+    r = api.post("/api/gameplan", json={"opponent": "22", "venue": "70", "date": "2026-05-01", "data_only": True},
+                 headers={"X-Requested-With": "crease"})
+    events = [_json.loads(line) for line in r.text.splitlines() if line.strip()]
+    assert events[0]["model"] is False and events[0]["opponent"] == "Chennai Super Kings"
+    _assert_rules_plan_not_counted_and_saved(api, events, "data_only")
+    assert "asked for the data-only version" in events[-1]["message"]
+
+
+def test_page_ids_match_players_on_cricsheet_key():
+    from fastapi.testclient import TestClient
+
+    from app.db import get_conn
+    from app.main import app
+
+    key = warehouse().query("SELECT cricsheet_key FROM core_player WHERE player_id = 4196", {}).scalar()
+
+    class PagesConn:  # the stat pages' players table: the same player under another ID
+        def execute(self, sql, params):
+            assert "%(k0)s" in sql and key in params.values()
+
+            class R:
+                def fetchall(self):
+                    return [{"player_id": 3374, "cricsheet_key": key}]
+            return R()
+
+    app.dependency_overrides[get_conn] = lambda: PagesConn()
+    try:
+        c = TestClient(app)
+        assert c.get("/api/gameplan/page-ids?ids=4196").json() == {"ids": {"4196": 3374}}
+        assert c.get("/api/gameplan/page-ids?ids=4196;DROP").status_code == 400
+    finally:
+        app.dependency_overrides.pop(get_conn, None)
+
+
+def _phase_cell(pid, kind, phase, balls, delta):
+    return {"evidence_id": f"bat:{pid}:{kind}:{phase}", "kind": kind, "phase": phase, "balls": balls, "delta": delta,
+            "sr_shrunk": 130.0 + delta, "expected_sr": 130.0, "low_sample": balls < 30}
+
+
+def test_phase_plan_needs_60_balls_and_names_only_bowlers_who_beat_expected():
+    from app.gameplan.rules_plan import phase_items
+    batters = [{"player_id": 1, "name": "A Batter", "weakest_vs_kind_phase": [
+        _phase_cell(1, "off-spin", 3, 14, -16.0), _phase_cell(1, "right-arm pace", 1, 90, -12.0)]}]
+    own = {"bowlers": [
+        {"name": "G Good", "by_phase": [{"evidence_id": "own:bowl:7:1", "phase": 1, "kind": "right-arm pace",
+                                         "balls": 300, "economy": 7.0, "expected_economy": 8.0, "wickets": 9}]},
+        {"name": "P Poor", "by_phase": [{"evidence_id": "own:bowl:8:1", "phase": 1, "kind": "right-arm pace",
+                                         "balls": 400, "economy": 9.4, "expected_economy": 8.0, "wickets": 9}]}]}
+    items = {i["id"]: i for i in phase_items(batters, own)}
+    death = items["phase:3"]
+    assert "no pick from the data" in death["text"] and death["low_sample"] and death["kinds"] == []
+    pp = items["phase:1"]
+    assert "G Good" in pp["text"] and "P Poor" not in pp["text"]
+    own["bowlers"] = own["bowlers"][1:]
+    pp = {i["id"]: i for i in phase_items(batters, own)}["phase:1"]
+    assert "None of your right-arm pace bowlers beats the expected economy" in pp["text"]

@@ -21,13 +21,15 @@ import {
   type Rules,
   type TeamInit,
 } from '../auction/engine'
+import { buyText, priceVsBand, unsoldText } from '../auction/reasons'
+import { Feed, PlayerCard, Rivals, SoldBanner, WarRoom } from '../auction/ui'
 import { getFresh, postJson, useApi } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { Empty, ErrorBox, Loading, Page, Tag } from '../components/ui'
 
 interface StateTeam extends TeamInit {
   plan_status: 'reviewed' | 'draft' | 'none'
-  retained: { name: string; overseas: boolean; role: string }[]
+  retained: { name: string; overseas: boolean; role: string; bowl: string | null }[]
   total_purse_cr: number
 }
 
@@ -63,13 +65,9 @@ interface SavedRun {
 }
 
 const cr = (x: number | null | undefined) => (x === null || x === undefined ? '–' : `₹${x.toFixed(2)} cr`)
+const byIdOf = (a: AuctionState) => new Map(a.lots.map((l) => [l.player.id, l.player]))
 const ROLE: Record<string, string> = { batter: 'Batter', keeper: 'Wicketkeeper', allrounder: 'All-rounder', bowler: 'Bowler' }
 const LIVE_LOTS = 50
-
-function roleText(p: Player) {
-  const kind = p.bowl && (p.role === 'bowler' || p.role === 'allrounder') ? ` (${p.bowl})` : ''
-  return `${ROLE[p.role]}${kind}`
-}
 
 // ---------------------------------------------------------------- set-up
 
@@ -83,15 +81,15 @@ function Setup({ data, onStart }: { data: AuctionData; onStart: (team: string, s
       <p className="label text-[11px] text-volt">Mock IPL 2027 auction</p>
       <h1 className="display mt-2 text-[44px] uppercase lg:text-[80px]">Pick your franchise</h1>
       <p className="mt-3 max-w-[760px] text-[15px] text-muted">
-        You bid for one team. The other 9 are AI teams. Each AI team has its own purse, open slots, squad needs and
-        bidding style. The AI bids come from code in your browser, so an auction costs nothing and works offline.
+        You bid for one team. The other 9 are AI teams. Each AI team builds a shortlist for the gaps in its retained
+        squad, watches which rivals need the same players and how much purse they have, and says why it bids, drops
+        out or buys. A player the market does not want (no recent IPL, unsold last time, age) usually gets no bid. The
+        AI bids come from code in your browser, so an auction costs nothing and works offline.
       </p>
       <div className="mt-4 flex flex-wrap gap-2">
         {data.pool.derived && <Tag>{data.pool.label}</Tag>}
         <Tag tone="green">{data.players.length} players in the pool</Tag>
-        <Tag tone="green">
-          {data.plans_live} of 10 team plans reviewed{data.plans_live < 10 ? ': other teams bid on price bands and needs' : ''}
-        </Tag>
+        <Tag tone="green">AI teams plan from their gaps, purse per slot and rivals</Tag>
       </div>
 
       <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
@@ -143,7 +141,7 @@ function Setup({ data, onStart }: { data: AuctionData; onStart: (team: string, s
           onClick={() => team && onStart(team, seconds, seed)}
           className="display h-14 bg-volt px-8 text-[26px] text-ink uppercase disabled:opacity-40"
         >
-          Start the auction
+          Open the war room
         </button>
         <p className="text-xs text-muted">Seed {seed}. The same seed gives the same AI behaviour.</p>
       </div>
@@ -211,51 +209,6 @@ function SavedRuns() {
 }
 
 // ---------------------------------------------------------------- live auction
-
-function PlayerCard({ p }: { p: Player }) {
-  const f = p.form ?? {}
-  return (
-    <div>
-      <div className="flex flex-wrap gap-2">
-        <Tag>{p.overseas ? 'Overseas' : 'Indian'}</Tag>
-        <Tag tone="green">{p.capped ? 'Capped' : 'Uncapped'}</Tag>
-        {p.age !== null && <span className="label self-center text-[10px] text-muted">Age {p.age}</span>}
-      </div>
-      <h2 className="display mt-3 text-[44px] uppercase lg:text-[64px]">{p.name}</h2>
-      <p className="text-[15px] font-semibold">
-        {roleText(p)}
-        {p.nationality ? ` · ${p.nationality}` : ''}
-      </p>
-      <dl className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-        <div>
-          <dt className="label text-[10px] text-muted">Base price (est.)</dt>
-          <dd className="font-bold">{cr(p.base_cr)}</dd>
-        </div>
-        <div>
-          <dt className="label text-[10px] text-muted">Price band P10-P90</dt>
-          <dd className="font-bold">
-            ₹{p.p10}-{p.p90} cr
-          </dd>
-        </div>
-        <div>
-          <dt className="label text-[10px] text-muted">Last IPL price</dt>
-          <dd className="font-bold">{p.last_price_cr ? `${cr(p.last_price_cr)}${p.last_team ? ` (${p.last_team})` : ''}` : '–'}</dd>
-        </div>
-        <div>
-          <dt className="label text-[10px] text-muted">T20s, last 24 months</dt>
-          <dd className="font-bold">
-            {f.matches_24m ?? '–'} matches
-            {f.runs_24m ? `, ${f.runs_24m} runs` : ''}
-            {f.sr_24m ? ` (SR ${f.sr_24m})` : ''}
-            {f.wkts_24m ? `, ${f.wkts_24m} wkts` : ''}
-            {f.econ_24m ? ` (econ ${f.econ_24m})` : ''}
-          </dd>
-        </div>
-      </dl>
-      {p.reason && <p className="mt-2 text-xs text-muted">In the pool: {p.reason}.</p>}
-    </div>
-  )
-}
 
 function TeamTable({ a }: { a: AuctionState }) {
   return (
@@ -329,7 +282,7 @@ function Live({ data, team, seconds, seed, onDone }: {
   }
   const [now, setNow] = useState(() => Date.now())
   const [message, setMessage] = useState('')
-  const [banner, setBanner] = useState<LotResult | null>(null)
+  const [banner, setBanner] = useState<{ res: LotResult; live: LiveLot } | null>(null)
   const a = auction.current
 
   const begin = useCallback(() => {
@@ -376,14 +329,14 @@ function Live({ data, team, seconds, seed, onDone }: {
     if (!live) return
     const result = closeLot(auction.current, live, true)
     lot.current = null
-    setBanner(result)
+    setBanner({ res: result, live })
     bump()
     window.setTimeout(() => {
       setBanner(null)
       if (auction.current.round === 'done') onDone(auction.current)
       else if (auction.current.round === 'main' && auction.current.next >= LIVE_LOTS) setMode('fast')
       else begin()
-    }, 1400)
+    }, result.sold ? 3200 : 1800)
   }, [begin, bump, onDone])
 
   // Time is up: the lot closes. The deadline is read from a ref, so a stale render never closes a new lot.
@@ -476,13 +429,15 @@ function Live({ data, team, seconds, seed, onDone }: {
       <div className="mt-4 grid gap-6 lg:grid-cols-[1fr_380px]">
         <section className="bg-surface p-4 lg:p-6" aria-live="polite">
           {banner ? (
-            <div className="py-10 text-center">
-              <p className="label text-[12px] text-muted">{banner.name}</p>
-              <p className="display mt-2 text-[56px] uppercase">
-                {banner.sold ? `Sold to ${banner.team}` : 'Unsold'}
-              </p>
-              {banner.sold && <p className="display text-[40px] text-volt">{cr(banner.price)}</p>}
-            </div>
+            banner.res.sold ? (
+              <SoldBanner res={banner.res} p={banner.live.lot.player} />
+            ) : (
+              <div className="py-6">
+                <p className="label text-[12px] text-muted">{banner.res.name}</p>
+                <p className="display mt-2 text-[48px] uppercase">Unsold</p>
+                <p className="mt-3 text-[14px]">{unsoldText(banner.live)}</p>
+              </div>
+            )
           ) : mode === 'fast' || !live ? (
             <div className="py-10 text-center">
               <p className="display text-[40px] uppercase">Simulating</p>
@@ -490,37 +445,21 @@ function Live({ data, team, seconds, seed, onDone }: {
             </div>
           ) : (
             <>
-              <PlayerCard p={live.lot.player} />
-              <div className="mt-6 flex flex-wrap items-end gap-4">
-                <div className="bg-volt px-5 py-3 text-ink">
-                  <p className="label text-[10px]">{live.holder ? `Current bid · ${live.holder}` : 'Opening bid'}</p>
-                  <p className="display text-[48px]">{cr(live.price ?? live.lot.player.base_cr)}</p>
+              <PlayerCard p={live.lot.player} price={live.price} />
+              <div className="mt-5 grid gap-5 md:grid-cols-2">
+                <div>
+                  <h3 className="label text-[11px]">Bids and reasons</h3>
+                  <div className="mt-2">
+                    <Feed live={live} />
+                  </div>
                 </div>
-                <button
-                  onClick={bid}
-                  disabled={live.holder === team}
-                  className="display h-16 bg-blue px-6 text-[26px] text-white uppercase disabled:opacity-40"
-                >
-                  Bid {cr(nextPrice(live, a.rules))}
-                </button>
-                <button onClick={live.holder === team ? finishLot : pass} className="label h-16 border border-line-strong px-4 text-[12px]">
-                  {live.holder === team ? 'Close lot' : 'Pass'}
-                </button>
+                <div>
+                  <h3 className="label text-[11px]">Who wants him</h3>
+                  <div className="mt-2">
+                    <Rivals live={live} me={me} />
+                  </div>
+                </div>
               </div>
-              <div className="mt-4 h-2 bg-line" role="progressbar" aria-label="Time left" aria-valuenow={Math.ceil(left / 1000)} aria-valuemin={0} aria-valuemax={seconds}>
-                <div className="h-2 bg-volt transition-[width] duration-100" style={{ width: `${(100 * left) / (seconds * 1000)}%` }} />
-              </div>
-              <p className="mt-1 text-xs text-muted">{Math.ceil(left / 1000)} s left · {live.bids} bids</p>
-              {message && (
-                <p role="alert" className="mt-2 text-sm text-orange">
-                  {message}
-                </p>
-              )}
-              {live.history.length > 0 && (
-                <p className="mt-3 text-xs text-muted">
-                  Bids: {live.history.slice(-8).map((h) => `${h.team} ${h.price.toFixed(2)}`).join(' → ')}
-                </p>
-              )}
             </>
           )}
         </section>
@@ -533,6 +472,9 @@ function Live({ data, team, seconds, seed, onDone }: {
               Squad {me.squad} of {a.rules.squad_min}-{a.rules.squad_max} · overseas {me.overseas} of {a.rules.overseas_max}
             </p>
             {reserve > 0 && <p className="mt-1 text-xs">Keep ₹{reserve.toFixed(2)} cr for the minimum squad.</p>}
+            <p className="mt-1 text-xs">
+              Gaps: {me.needs.filter((g) => g.count > 0).map((g) => `${g.role} ${g.count}`).join(', ') || 'none'}
+            </p>
             {me.bought.length > 0 && (
               <ul className="mt-2 text-[13px]">
                 {me.bought.map((b) => (
@@ -553,6 +495,38 @@ function Live({ data, team, seconds, seed, onDone }: {
           </div>
         </aside>
       </div>
+
+      {live && !banner && mode === 'live' && (
+        <div className="sticky bottom-[76px] z-30 -mx-4 mt-4 border-t border-line bg-ink px-4 py-3 lg:static lg:mx-0 lg:border-0 lg:px-0">
+          <div className="h-1.5 bg-line" role="progressbar" aria-label="Time left" aria-valuenow={Math.ceil(left / 1000)} aria-valuemin={0} aria-valuemax={seconds}>
+            <div className={`h-1.5 transition-[width] duration-100 ${left < 2500 ? 'bg-orange' : 'bg-volt'}`} style={{ width: `${(100 * left) / (seconds * 1000)}%` }} />
+          </div>
+          <div className="mt-2 flex items-stretch gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="label truncate text-[10px] text-muted">
+                {live.holder ? `${live.holder === team ? 'You hold it' : `${live.holder} holds it`}` : 'Opening bid'} ·{' '}
+                {left < 1500 ? 'Going twice' : left < 3000 ? 'Going once' : `${Math.ceil(left / 1000)} s`}
+              </p>
+              <p className="display text-[34px] leading-none">{cr(live.price ?? live.lot.player.base_cr)}</p>
+            </div>
+            <button onClick={live.holder === team ? finishLot : pass} className="label h-14 border border-line-strong px-3 text-[12px]">
+              {live.holder === team ? 'Close' : 'Pass'}
+            </button>
+            <button
+              onClick={bid}
+              disabled={live.holder === team}
+              className="display h-14 bg-blue px-4 text-[22px] text-white uppercase disabled:opacity-40"
+            >
+              Bid {nextPrice(live, a.rules).toFixed(2)}
+            </button>
+          </div>
+          {message && (
+            <p role="alert" className="mt-1 text-sm text-orange">
+              {message}
+            </p>
+          )}
+        </div>
+      )}
     </Page>
   )
 }
@@ -603,6 +577,8 @@ function Results({ a, poolVersion, onAgain }: { a: AuctionState; poolVersion: nu
         </p>
       </section>
 
+      <WhyBuys a={a} />
+
       <section className="mt-6 grid gap-6 lg:grid-cols-2">
         <div>
           <h2 className="display text-[28px] uppercase">Top buys</h2>
@@ -643,16 +619,76 @@ function Results({ a, poolVersion, onAgain }: { a: AuctionState; poolVersion: nu
   )
 }
 
+function WhyBuys({ a }: { a: AuctionState }) {
+  const byId = useMemo(() => byIdOf(a), [a])
+  const sold = a.results.filter((r) => r.sold && r.team !== a.userTeam)
+  const top = sold.slice().sort((x, y) => (y.price ?? 0) - (x.price ?? 0)).slice(0, 8)
+  const steals = sold.filter((r) => r.price! < byId.get(r.player_id)!.p10 - 1e-9)
+  const over = sold.filter((r) => r.price! > byId.get(r.player_id)!.p90 + 1e-9)
+  return (
+    <section className="mt-6">
+      <h2 className="display text-[28px] uppercase">Why the AI teams bought</h2>
+      <ul className="mt-2 grid gap-3 lg:grid-cols-2">
+        {top.map((r) => (
+          <li key={r.player_id} className="bg-surface p-3 text-[13px]">
+            <p className="font-bold">
+              {r.name} · {r.team} {cr(r.price)}
+            </p>
+            {buyText(r, byId.get(r.player_id)!).map((line) => (
+              <p key={line} className="text-muted">
+                {line}
+              </p>
+            ))}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-4 grid gap-4 text-[13px] lg:grid-cols-2">
+        <div>
+          <h3 className="label text-[11px]">Steals (below P10): {steals.length}</h3>
+          <ul className="mt-1 text-muted">
+            {steals.slice(0, 6).map((r) => (
+              <li key={r.player_id}>{`${r.name} (${r.team}): ${priceVsBand(r.price!, byId.get(r.player_id)!)}`}</li>
+            ))}
+          </ul>
+        </div>
+        <div>
+          <h3 className="label text-[11px]">Overpays (above P90): {over.length}</h3>
+          <ul className="mt-1 text-muted">
+            {over.slice(0, 6).map((r) => (
+              <li key={r.player_id}>{`${r.name} (${r.team}): ${priceVsBand(r.price!, byId.get(r.player_id)!)}`}</li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </section>
+  )
+}
+
 // ---------------------------------------------------------------- page
 
 export default function Auction() {
   const state = useApi<AuctionData>('/api/auction/state')
-  const [run, setRun] = useState<{ team: string; seconds: number; seed: number } | null>(null)
+  const [run, setRun] = useState<{ team: string; seconds: number; seed: number; ready: boolean } | null>(null)
   const [done, setDone] = useState<AuctionState | null>(null)
   if (state.loading && !state.data) return <Loading label="Loading the auction" />
   if (state.error || !state.data) return <ErrorBox message={state.error ?? 'The auction could not load.'} />
   if (!state.data.players.length) return <Empty>The auction pool is empty.</Empty>
   if (done) return <Results a={done} poolVersion={state.data.pool.version} onAgain={() => { setDone(null); setRun(null) }} />
-  if (run) return <Live data={state.data} {...run} onDone={setDone} />
-  return <Setup data={state.data} onStart={(team, seconds, seed) => setRun({ team, seconds, seed })} />
+  if (run && run.ready) return <Live data={state.data} {...run} onDone={setDone} />
+  if (run) {
+    const d = state.data
+    const preview = createAuction({ players: d.players, teams: d.teams, rules: d.rules }, { seed: run.seed, userTeam: run.team })
+    return (
+      <Page>
+        <WarRoom
+          a={preview}
+          team={run.team}
+          retained={d.teams.find((t) => t.team === run.team)?.retained ?? []}
+          onStart={() => setRun({ ...run, ready: true })}
+          onBack={() => setRun(null)}
+        />
+      </Page>
+    )
+  }
+  return <Setup data={state.data} onStart={(team, seconds, seed) => setRun({ team, seconds, seed, ready: false })} />
 }

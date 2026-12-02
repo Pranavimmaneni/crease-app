@@ -10,7 +10,8 @@ Rules (thresholds are the fix plan values; they were not tuned to a count):
 - Weakness (top 7 of the batting order), on cells with 30 or more balls: shrunk SR at least 8 below expected, or
   shrunk outs per 100 balls at least expected + 1.5. At most 3 per batter, most below expected first. When the
   all-competition cell and the IPL-only cell for the same bowler kind and phase both pass, the IPL-only cell is used.
-  A batter with no weakness gets one "no clear weakness" item that cites his best (highest delta) cell.
+  A batter with no weakness gets one "no clear weakness" item that cites his best (highest delta) cell with 30 or
+  more balls; when no cell has 30 balls, the cell with the most balls (best_cell).
 - Threat: an opponent bowler's economy in a phase at least 0.75 below expected, with 60 or more balls.
 - Phase plan: per phase, the bowler kinds the likely top 7 are most exposed to (sum of balls x delta over their
   cells = sum of balls x delta / sum of balls, kinds with 60+ balls; most negative first, at most 2). With "my
@@ -131,6 +132,15 @@ def _form_note(form: dict | None) -> tuple[str, dict | None]:
             f"innings.", _ev(form, ("bat_last10_sr", "bat_last10_innings", "bat_last10_balls")))
 
 
+def best_cell(cells: list[dict]) -> dict:
+    """The "best match-up" a no-clear-weakness item cites: the highest delta among cells with 30 or more balls
+    (a 12-ball cell is mostly noise). When no cell has 30 balls, the cell with the most balls."""
+    big = [c for c in cells if c.get("balls", 0) >= WEAK_MIN_BALLS]
+    if big:
+        return max(big, key=lambda c: (c["delta"], c["balls"]))
+    return max(cells, key=lambda c: (c.get("balls", 0), c["delta"]))
+
+
 def batter_items(b: dict) -> list[dict]:
     pid, name = b["player_id"], short_name(b.get("name"))
     form_text, form_ev = _form_note(b.get("form"))
@@ -151,7 +161,7 @@ def batter_items(b: dict) -> list[dict]:
         text = f"{name}: no clear weakness. He faced too few balls in the window to read one."
         ev = [{"cell_id": b["evidence_id"], "numbers": _numbers(b, ("balls",))}]
         return [_item(f"weak:{pid}:none", "weakness", text, ev, True, pid, no_clear_weakness=True)]
-    best = max(cells, key=lambda c: (c["delta"], c["balls"]))
+    best = best_cell(cells)
     word = "above" if best["delta"] >= 0 else "below"
     text = (f"{name}: no clear weakness. His best match-up is {best['kind']} in the "
             f"{PHASE_NAME.get(best['phase'], 'phase')}{_scope(best)}: shrunk strike rate {fmt(best['sr_shrunk'])}, "
@@ -189,7 +199,7 @@ def exposure(batters: list[dict], phase: int) -> list[tuple[float, str, list[tup
     """(balls-weighted delta, kind, [(batter, cell)]) per bowler kind for one phase, most exposed first, from the
     all-competition cells of the likely top 7. Balls-weighted delta = sum of balls x delta / sum of balls. A plain
     sum ranks a kind with few balls first whenever the deltas are above zero (strong top orders), so the sum is
-    divided by the balls, and a kind needs 60 balls in total (the threat line) unless no kind has 60."""
+    divided by the balls, and a kind needs 60 balls in total (the threat line). No kind with 60 balls: []."""
     kinds: dict[str, list[tuple[dict, dict]]] = {}
     for b in batters:
         for c in b.get("weakest_vs_kind_phase") or []:
@@ -197,16 +207,35 @@ def exposure(batters: list[dict], phase: int) -> list[tuple[float, str, list[tup
                 kinds.setdefault(c["kind"], []).append((b, c))
     out = [(round(sum(c["balls"] * c["delta"] for _, c in cells) / sum(c["balls"] for _, c in cells), 2), kind,
             cells, sum(c["balls"] for _, c in cells)) for kind, cells in kinds.items()]
-    enough = [t for t in out if t[3] >= PHASE_MIN_BALLS] or out
+    enough = [t for t in out if t[3] >= PHASE_MIN_BALLS]
     return [t[:3] for t in sorted(enough, key=lambda t: t[0])]
 
 
+def _thin_phase_item(batters: list[dict], phase: int) -> dict | None:
+    """No bowler kind has 60 balls against the top order in this phase: say so, citing the kind with most balls."""
+    kinds: dict[str, list[dict]] = {}
+    for b in batters:
+        for c in b.get("weakest_vs_kind_phase") or []:
+            if c["phase"] == phase:
+                kinds.setdefault(c["kind"], []).append(c)
+    if not kinds:
+        return None
+    kind, cells = max(kinds.items(), key=lambda kv: sum(c["balls"] for c in kv[1]))
+    balls = sum(c["balls"] for c in cells)
+    text = (f"{PHASE_TITLE[phase]}: no pick from the data. No bowler kind has {PHASE_MIN_BALLS} balls against their "
+            f"likely top order in this phase; the most is {kind} with {fmt(balls)} balls.")
+    return _item(f"phase:{phase}", "phase", text, [_ev(c, ("balls", "delta")) for c in cells[:3]], True,
+                 phase=phase, kinds=[])
+
+
 def _own_options(own: dict | None, kind: str, phase: int) -> list[tuple[dict, dict]]:
+    """My bowlers of this kind with 30+ balls in the phase, best economy against expected first."""
     if not own:
         return []
     opts = [(w, p) for w in own.get("bowlers", []) for p in w.get("by_phase", [])
             if p["phase"] == phase and p["kind"] == kind]
-    return sorted([o for o in opts if o[1]["balls"] >= OWN_MIN_BALLS], key=lambda t: -t[1]["balls"])[:2]
+    return sorted([o for o in opts if o[1]["balls"] >= OWN_MIN_BALLS],
+                  key=lambda t: t[1]["economy"] - t[1]["expected_economy"])[:2]
 
 
 def phase_items(batters: list[dict], own: dict | None) -> list[dict]:
@@ -214,15 +243,20 @@ def phase_items(batters: list[dict], own: dict | None) -> list[dict]:
     for phase in (1, 2, 3):
         ranked = exposure(batters, phase)
         if not ranked:
+            thin = _thin_phase_item(batters, phase)
+            if thin:
+                items.append(thin)
             continue
         picks = [ranked[0]] + [r for r in ranked[1:MAX_PHASE_KINDS] if r[0] < 0 and ranked[0][0] < 0]
         sentences, ev, low = [], [], False
         for total, kind, cells in picks:
             cells = sorted(cells, key=lambda bc: bc[1]["delta"])
-            named = [bc for bc in cells if not bc[1].get("low_sample")][:3] or cells[:1]  # 30+ balls first
+            named = [bc for bc in cells if not bc[1].get("low_sample")][:3] or cells[:3]  # 30+ balls first
             said = "; ".join(f"{short_name(b.get('name'))} {fmt(c['delta'])} "
                              f"{'below' if c['delta'] < 0 else 'above'} expected strike rate in {fmt(c['balls'])} balls"
                              for b, c in named)
+            if all(c.get("low_sample") for _, c in named):
+                said += "; each batter's sample is low"
             if total < 0:
                 sentences.append(f"Bowl {kind}: their top order scores below expected against it ({said}).")
             else:
@@ -233,11 +267,18 @@ def phase_items(batters: list[dict], own: dict | None) -> list[dict]:
                 low = low or bool(c.get("low_sample"))
             if own is not None:
                 opts = _own_options(own, kind, phase)
-                if opts:
+                good = [o for o in opts if o[1]["economy"] <= o[1]["expected_economy"]]
+                if good:  # only bowlers at or under the expected economy are put forward
                     sentences.append(f"Your {kind} options: " + "; ".join(
                         f"{short_name(w.get('name'))} (economy {fmt(p['economy'])} against "
-                        f"{fmt(p['expected_economy'])} expected in {fmt(p['balls'])} balls)" for w, p in opts) + ".")
-                    ev += [_ev(p, ("economy", "expected_economy", "balls", "wickets")) for _, p in opts]
+                        f"{fmt(p['expected_economy'])} expected in {fmt(p['balls'])} balls)" for w, p in good) + ".")
+                    ev += [_ev(p, ("economy", "expected_economy", "balls", "wickets")) for _, p in good]
+                elif opts:
+                    w, p = opts[0]
+                    sentences.append(f"None of your {kind} bowlers beats the expected economy in this phase (best: "
+                                     f"{short_name(w.get('name'))}, economy {fmt(p['economy'])} against "
+                                     f"{fmt(p['expected_economy'])} expected in {fmt(p['balls'])} balls).")
+                    ev.append(_ev(p, ("economy", "expected_economy", "balls", "wickets")))
                 else:
                     sentences.append(f"Your likely XI has no {kind} bowler with a record in this phase.")
         items.append(_item(f"phase:{phase}", "phase", f"{PHASE_TITLE[phase]}: " + " ".join(sentences), ev, low,
