@@ -469,3 +469,91 @@ def test_missing_main_query_id_picks_the_query_that_holds_the_numbers():
     a = stats_agent.answer(Q_KOHLI, p, ctx=ToolContext(warehouse=warehouse(), pages=warehouse()))
     assert a.status == "answered" and a.turns == 2, a.problems
     assert "973" in a.text and a.sql and "SUM" in a.sql.upper()
+
+
+LIMIT_SQL = ("SELECT p.scorecard_name FROM core_ball b JOIN core_player p ON p.player_id = b.batter_id WHERE NOT b.is_super_over "
+             "AND b.competition_id > 77 GROUP BY p.scorecard_name HAVING SUM(b.is_ball_faced) >= 150 AND 100.0 * SUM(r) / SUM(b) < 110")
+
+
+def test_sql_limits_leave_out_ids():
+    assert ac.sql_limits(LIMIT_SQL) == {150.0, 110.0}
+    assert ac.sql_limits("") == set()
+
+
+def test_a_limit_of_the_main_sql_can_be_stated_only_as_a_limit():
+    """Q140 (26 Nov): the answer could not say "at least 150 balls" because 150 was only in the SQL."""
+    def problems(text, main_id=1):
+        ctx = ctx_with({"run_sql": {"rows": [["MS Dhoni", 109.4]]}},
+                       {1: {"sql": LIMIT_SQL, "tables": []}, 2: {"sql": "SELECT 1", "tables": []}})
+        out = ac.check({"status": "answered", "answer": text, "main_query_id": main_id}, ctx, "Who struggles?")
+        return [p for p in out if "not in any tool result" in p]
+
+    for good in ("Dhoni struck at 109.4 with at least 150 balls.", "Dhoni struck at 109.4, a minimum of 150 balls faced.",
+                 "Dhoni struck at 109.4 (150 or more balls).", "Dhoni struck at 109.4 (150+ balls), under 110."):
+        assert problems(good) == [], good
+    assert problems("Dhoni made 150 runs at 109.4 in all.")  # the number is not written as a limit
+    assert problems("Dhoni struck at 109.4 with at least 151 balls.")  # not the limit in the SQL
+    assert problems("Dhoni struck at 109.4 with at least 150.5 balls.")
+    assert problems("Dhoni struck at 109.4 with at least 77 balls.")  # 77 is an id in the SQL
+    assert problems("Dhoni struck at 109.4 with at least 150 balls.", main_id=2)  # another query's limit
+
+
+def test_junk_answers_are_not_accepted():
+    """Q036 (26 Nov): the last submission was "x"."""
+    def problems(answer, outputs):
+        return " | ".join(ac.check({"status": "answered", "answer": answer}, ctx_with(outputs), "q"))
+
+    good, rows = "Dhoni has the best average of all.", {"run_sql": {"rows": [[1]]}}
+    for junk in ("x", "", "   ", "N/A", "1 2 3 4"):
+        assert "not a sentence" in problems(junk, rows), junk
+    assert "not a sentence" not in problems(good, rows)
+    assert "no tool call worked" in problems(good, {})
+    assert "no tool call worked" not in problems(good, rows)
+
+
+def load_run_gate():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("run_gate", ROOT / "eval" / "run_gate.py")
+    rg = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rg)
+    return rg
+
+
+def test_gate_runner_grades_the_method_when_the_question_sets_no_minimum():
+    rg = load_run_gate()
+    row = next(r for r in csv.DictReader(open(ROOT / "eval" / "gate_30.csv", encoding="utf-8")) if r["qid"] == "Q140")
+    A, note = stats_agent.AgentAnswer, "Bowler style known for 95.6%"
+    good = "Of the batters with at least 150 balls, 38 have a strike rate below 110."
+
+    def why(text, sql=LIMIT_SQL, note=note, status="answered"):
+        r = rg.score(row, A(status, text, coverage_note=note, sql=sql))
+        return r["pass"], r["why"]
+    assert why(good)[0] and "check by hand" in why(good)[1]
+    assert why("38 batters have a strike rate below 110.") == (False, "no minimum stated")
+    assert why(good, sql=LIMIT_SQL.replace("150", "20")) == (False, "stated minimum is not in the SQL")
+    assert why(good, sql=LIMIT_SQL.replace("110", "120")) == (False, "a limit in the question is not in the SQL")
+    assert why(good, note=None) == (False, "no coverage note")
+    assert why(good, status="refused") == (False, "status refused")
+
+
+@pytest.mark.parametrize("kinds, asked, stopped", [
+    (["server"] * 5, 2, True), (["server", "error", "server", "error", "server"], 5, False)])
+def test_gate_runner_stops_after_two_busy_errors_in_a_row(monkeypatch, tmp_path, capsys, kinds, asked, stopped):
+    from app import llm
+    from app.llm.base import ModelError
+
+    rg = load_run_gate()
+    left = list(kinds)
+
+    def fail(*a, **kw):
+        raise ModelError("busy", kind=left.pop(0))
+    monkeypatch.setattr(rg, "OUT", tmp_path)
+    monkeypatch.setattr(llm, "LazyProvider", lambda: None)
+    monkeypatch.setattr(rg, "ToolContext", lambda: None)
+    monkeypatch.setattr(rg.router_mod, "route", lambda q, p: router.Route("stats", 1.0, "rules"))
+    monkeypatch.setattr(rg.stats_agent, "answer", fail)
+    monkeypatch.setattr("sys.argv", ["run_gate.py", "--agent-only", "--qids", "Q146,Q198,Q065,Q068,Q084"])
+    assert rg.main() == 0
+    assert len(kinds) - len(left) == asked
+    assert ("busy 2 times in a row" in capsys.readouterr().out) is stopped

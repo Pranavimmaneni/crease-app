@@ -6,6 +6,9 @@ Auto-score (a first pass; teammates confirm by hand):
 - expected value starting 'no ' (no data for the scope) -> pass on refused or no_rows.
 - otherwise -> pass when status is 'answered', the headline numbers of the expected value are in the answer
   (first list item, before any '(' detail; rounding allowed), and for 'answer_with_coverage_note' a coverage note is present.
+- 'grade the method' rows (the numbers depend on a threshold the question does not set): pass when status is
+  'answered', the answer states a minimum, that minimum and the question's own limits are in the final SQL, and a
+  required coverage note is present. Check these by hand too.
 - counting_rule_error: the answer check found a counting-rule problem in the final SQL.
 Held-out rule: look at held-out failures only to fix bugs in code or data, never to add held-out
 questions or answers to the prompt or the examples.
@@ -15,7 +18,8 @@ Usage (repo root): api/.venv/Scripts/python.exe eval/run_gate.py [--split dev|he
 --qids runs the questions in the order given.
 Writes eval/results/gate_<split>_<UTC time>.jsonl and .md (answers and SQL; no secrets, no ESPN text).
 A busy or failed model call (503 after retries and the fallback model) is written as an error for that
-question and the run goes on; a daily quota, a key or a config error stops the run.
+question and the run goes on; a daily quota, a key or a config error stops the run. MAX_BUSY model errors of
+kind 'server' in a row also stop it: the model is down, and more tries only use the daily quota.
 """
 import argparse
 import csv
@@ -37,6 +41,7 @@ from app.tools.base import ToolContext  # noqa: E402
 
 GATE = ROOT / "eval" / "gate_30.csv"
 OUT = ROOT / "eval" / "results"
+MAX_BUSY = 2
 
 
 def key_numbers(expected_value: str) -> list[tuple[float, int]]:
@@ -79,13 +84,21 @@ def score(row: dict, a) -> dict:
     elif exp_val.lower().startswith("no "):
         ok = a.status in ("refused", "no_rows")
         why = "no data, said so" if ok else f"expected no rows/refusal, got {a.status}"
+    elif "grade the method" in row.get("notes", ""):
+        limits = answer_check.sql_limits(a.sql or "")
+        asked = {v for v, _, _ in answer_check.numbers_in_text(row["question"])}
+        minimum = [v for v in answer_check.stated_limits(text) if v not in asked]
+        note_ok = exp_beh != "answer_with_coverage_note" or bool(a.coverage_note)
+        why = (f"status {a.status}" if a.status != "answered" else
+               "no minimum stated" if not minimum else
+               "stated minimum is not in the SQL" if not set(minimum) <= limits else
+               "a limit in the question is not in the SQL" if not asked <= limits else
+               "no coverage note" if not note_ok else "ok (numbers depend on a threshold: check by hand)")
+        ok = why.startswith("ok")
     else:
         missing = [n for n in key_numbers(exp_val) if not in_answer(n, text)]
         note_ok = exp_beh != "answer_with_coverage_note" or bool(a.coverage_note)
         ok = a.status == "answered" and not missing and note_ok
-        if ok and "grade the method" in row.get("notes", ""):
-            why = "ok (numbers depend on a threshold: check by hand)"
-            return {"pass": ok, "why": why, "counting_rule_error": rule_error}
         why = ("ok" if ok else f"status {a.status}" if a.status != "answered" else
                f"missing numbers {[m[0] for m in missing]}" if missing else "no coverage note")
     return {"pass": ok, "why": why, "counting_rule_error": rule_error}
@@ -117,7 +130,7 @@ def main() -> int:
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     OUT.mkdir(exist_ok=True)
     jl = OUT / f"gate_{a.split if not a.qids else 'qids'}_{stamp}.jsonl"
-    results, cost, stopped = [], 0.0, None
+    results, cost, stopped, busy = [], 0.0, None, 0
     with open(jl, "w", encoding="utf-8") as f:
         for row in rows:
             if a.max_usd is not None and cost >= a.max_usd:
@@ -147,7 +160,13 @@ def main() -> int:
                     results.append(rec)
                     f.write(json.dumps(rec, default=str) + "\n")
                     print(f"{rec['qid']} {rec['split']:8s} ERROR {rec['why']}", flush=True)
+                    busy = busy + 1 if error.kind == "server" else 0
+                    if busy >= MAX_BUSY:
+                        stopped = f"{rec['qid']}: the model was busy {busy} times in a row"
+                        print(f"STOP at {stopped}", flush=True)
+                        break
                     continue
+                busy = 0
                 cost += ans.cost_usd + route.cost_usd
                 rec = {"qid": row["qid"], "split": row["split"], "question": row["question"],
                        "route": "template" if tmpl else route.intent,

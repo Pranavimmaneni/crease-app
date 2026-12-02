@@ -8,6 +8,8 @@ The model's content goes back unchanged (it carries thought signatures).
 503 (busy): wait 2, 5, 10 and 30 s, then move the chat to a fallback model (GEMINI_FALLBACK_MODEL, else
 FALLBACK_MODELS; "none" turns it off). Thought signatures belong to one model, so a chat that moves starts
 again from the question on the fallback model. ModelReply.model says which model served each turn.
+Slow call: a request with no deadline gets an HTTP timeout of CALL_TIMEOUT_S (on 29 Nov one question took 22 min).
+A timeout is not tried again on the same model; it moves to the fallback model like a 503.
 Game plan (fix plan of 1 Dec): a chat can carry `deadline` (time.monotonic() value) and `allow_restart = False`.
 With a deadline, a retry wait that would end past it is not done (the error goes up at once), and each request
 gets an HTTP timeout of the time left. With allow_restart False, the chat moves to the fallback model only
@@ -110,6 +112,7 @@ def fallback_model(model: str) -> str | None:
     return None if not alt or alt.lower() == "none" or alt == model else alt
 
 
+CALL_TIMEOUT_S = 90.0  # one request, when the chat has no deadline
 MIN_CALL_S = 3.0  # with a deadline, a retry needs at least this much time left after its wait
 
 
@@ -129,7 +132,7 @@ def _call(client, model: str, contents, config, *, sleep=time.sleep, deadline: f
         if deadline is not None and clock() >= deadline:
             raise ModelError("Gemini call stopped: the deadline passed", kind="timeout")
         try:
-            cfg = config if deadline is None else _with_timeout(config, deadline - clock())
+            cfg = _with_timeout(config, CALL_TIMEOUT_S if deadline is None else deadline - clock())
             return client.models.generate_content(model=model, contents=contents, config=cfg)
         except Exception as e:  # google-genai raises its own errors.APIError family; map by status code
             code = getattr(e, "code", None)
@@ -139,6 +142,9 @@ def _call(client, model: str, contents, config, *, sleep=time.sleep, deadline: f
             daily = code == 429 and ("per day" in text or "perday" in text or "per_day" in text)
             if deadline is not None and code is None and clock() >= deadline - 0.5:
                 raise ModelError("Gemini call stopped at the deadline (HTTP timeout)", kind="timeout") from e
+            if deadline is None and (code == 504 or (code is None and "Timeout" in type(e).__name__)):
+                raise ModelError(f"Gemini call timed out (limit {CALL_TIMEOUT_S:g} s)", retryable=True,
+                                 kind="server") from e
             wait = (tries_5xx[0] if kind == "server" and tries_5xx else
                     tries_429[0] if kind == "rate_limit" and tries_429 and not daily else None)
             if wait is not None and (deadline is None or clock() + wait + MIN_CALL_S <= deadline):

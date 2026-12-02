@@ -2,12 +2,14 @@
 
 The stats agent ends by calling submit_answer. Before the answer is accepted, code checks:
 1. Every number in the answer text is in a tool result (after rounding), in the question, or a fixed constant.
+   A limit that the main SQL filters on may also be stated as a limit ("at least 150 balls", "under 110").
 2. balls_query_id is a get_balls result, and the stated sample equals its ball count.
    An answer from ball-level SQL (core_ball, deliveries, ball_locations) must have one.
 3. Coverage: a layer the SQL used (line/length, wagon, styles, ...) was checked with check_coverage.
    Coverage below 20% for the scope -> the answer must be a refusal. Below 90% -> a coverage note is required.
 4. Counting rules on the SQL behind the answer: super overs left out; bowler wickets not from is_wicket;
    retired hurt not counted as out.
+5. An answer has real words and comes from at least one tool call that worked (not "x").
 Each problem is a short sentence the model can act on.
 """
 from __future__ import annotations
@@ -39,6 +41,33 @@ _DATE = re.compile(r"\b(19|20)\d\d-\d\d-\d\d\b")
 _SEASON = re.compile(r"\b(19|20)\d\d[-/](\d\d)\b")
 _OVERS = re.compile(r"\bovers?\s+\d{1,2}(\s*(-|to|–)\s*\d{1,2})?\b", re.I)
 _NUM = re.compile(r"(?<![A-Za-z0-9_.])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?![A-Za-z0-9_]|\.\d)")
+
+
+# a limit in SQL (HAVING COUNT(*) >= 10): the token before the sign, the sign, the number
+_SQL_LIMIT = re.compile(r"([\w)]+)\s*(?:>=|<=|>|<)\s*(\d+(?:\.\d+)?)\b")
+# a limit as a reader writes it: "at least 150", "minimum of 150", "under 110", "150 or more", "150+"
+_LIMIT_NUM = r"\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?"
+_STATED_LIMIT = re.compile(
+    rf"(?:\b(?:at least|at most|minimum(?: of)?|min\.?|maximum(?: of)?|more than|less than|fewer than|over|under|above"
+    rf"|below)|[<>]=?)\s*({_LIMIT_NUM})(?![\w]|\.\d)|\b({_LIMIT_NUM})(?:\s+or\s+(?:more|fewer|less)\b|\+|-plus\b)", re.I)
+
+
+def sql_limits(sql: str) -> set[float]:
+    """Numbers a query filters on with < or >. Ids and keys are left out: they are not facts about the answer."""
+    return {float(num) for left, num in _SQL_LIMIT.findall((sql or "").lower())
+            if not left.endswith(("_id", "_no", "_key"))}
+
+
+def stated_limits(text: str) -> list[float]:
+    return [float((m.group(1) or m.group(2)).replace(",", "")) for m in _STATED_LIMIT.finditer(text or "")]
+
+
+def _without_sql_limits(text: str, sql: str) -> str:
+    """The text without the limits that the SQL really has. Only a number written as a limit is let through:
+    "at least 150 balls" may use the 150 of the SQL, "he scored 150" may not."""
+    limits = sql_limits(sql)
+    return _STATED_LIMIT.sub(
+        lambda m: " " if float((m.group(1) or m.group(2)).replace(",", "")) in limits else m.group(0), text)
 
 
 def numbers_in_text(text: str) -> list[tuple[float, int, str]]:
@@ -137,7 +166,9 @@ def check(submission: dict, ctx: ToolContext, question: str) -> list[str]:
     text = submission.get("answer") or ""
     problems: list[str] = []
 
-    bad = unsupported_numbers(text + " " + (submission.get("coverage_note") or ""), ctx, question)
+    main_query = ctx.queries.get(submission.get("main_query_id")) or {}
+    stated = _without_sql_limits(text, main_query.get("sql") or "")
+    bad = unsupported_numbers(stated + " " + (submission.get("coverage_note") or ""), ctx, question)
     if bad:
         problems.append("these numbers are not in any tool result: " + ", ".join(sorted(set(bad))[:10])
                         + ". Write only numbers that a tool returned (rounding is fine), or run SQL that returns them.")
@@ -146,6 +177,12 @@ def check(submission: dict, ctx: ToolContext, question: str) -> list[str]:
         if status in ("refused", "no_rows", "clarify") and not (submission.get("reason") or text).strip():
             problems.append("give the reason in `reason`")
         return problems
+
+    if len(re.findall(r"[A-Za-z]{2,}", text)) < 3:
+        problems.append("the answer text is empty or not a sentence: write the answer in 1 to 3 short sentences")
+    if not any(not c.is_error for c in ctx.calls if c.name != "submit_answer"):
+        problems.append("no tool call worked, so nothing supports the answer: run SQL that returns the numbers, "
+                        "or set status 'refused' with the reason")
 
     main_id = submission.get("main_query_id")
     balls_id = submission.get("balls_query_id")

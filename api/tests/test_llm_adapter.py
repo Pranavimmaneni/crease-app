@@ -262,3 +262,41 @@ def test_anthropic_key_comes_from_settings(monkeypatch):
     assert e.value.kind == "config"
     monkeypatch.setitem(settings(), "ANTHROPIC_API_KEY", "sk-ant-test-not-real")
     assert ap.AnthropicProvider()._client.api_key == "sk-ant-test-not-real"
+
+
+def test_gemini_slow_call_has_a_time_limit_and_moves_to_the_fallback(monkeypatch):
+    """29 Nov: one gate question took 22 minutes, because a request with no deadline had no timeout."""
+    import httpx
+    from google.genai import types
+
+    from app.config import settings
+    from app.llm.base import ModelError
+
+    class Slow504(Exception):
+        code = 504
+
+    class Client:
+        def __init__(self, error):
+            self.error, self.seen, self.timeouts = error, [], []
+            self.models = self
+
+        def generate_content(self, *, model, contents, config):
+            self.seen.append(model)
+            self.timeouts.append(config.http_options.timeout)
+            if model == gp.STRONG_MODEL:
+                raise self.error
+            return NS(candidates=[NS(content=types.Content(role="model", parts=[types.Part(text="done")]),
+                                     finish_reason=types.FinishReason.STOP)], usage_metadata=None)
+
+    cfg = RoleConfig(gp.STRONG_MODEL, "high", 100)
+    for error in (httpx.ReadTimeout("slow"), Slow504("deadline exceeded")):
+        monkeypatch.delitem(settings(), "GEMINI_FALLBACK_MODEL", raising=False)
+        c = Client(error)
+        assert gp.GeminiChat(c, cfg, ["sys"], [], "q").step().text == "done"
+        assert c.seen == [gp.STRONG_MODEL, gp.DEFAULT_MODEL]  # not tried again on the slow model
+        assert c.timeouts == [int(gp.CALL_TIMEOUT_S * 1000)] * 2
+
+        monkeypatch.setitem(settings(), "GEMINI_FALLBACK_MODEL", "none")
+        with pytest.raises(ModelError) as e:
+            gp.GeminiChat(Client(error), cfg, ["sys"], [], "q").step()
+        assert e.value.kind == "server" and "timed out" in str(e.value)
