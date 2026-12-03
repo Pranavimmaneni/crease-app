@@ -559,3 +559,48 @@ def test_gate_runner_stops_after_two_busy_errors_in_a_row(monkeypatch, tmp_path,
     assert rg.main() == 0
     assert len(kinds) - len(left) == asked
     assert ("busy 2 times in a row" in capsys.readouterr().out) is stopped
+
+
+CUT_SQL = ("SELECT p.scorecard_name, t.balls, t.sr, t.n_below FROM t JOIN core_player AS p ON p.player_id = t.batter_id "
+           "ORDER BY sr ASC LIMIT 4")
+CUT_ROWS = [["LD Chandimal", 171, 87.7, 38], ["JP Faulkner", 179, 89.9, 38], ["LRPL Taylor", 491, 94.5, 38],
+            ["GC Wilson", 160, 95.0, 38]]
+
+
+def cut_claims(text, sql=CUT_SQL, rows=CUT_ROWS, more=None):
+    queries = {1: {"sql": sql, "columns": ["scorecard_name", "balls", "sr", "n_below"], "rows": rows, "tables": []}}
+    return ac.cut_list_claims(text, ctx_with({}, {**queries, **(more or {})}))
+
+
+def test_a_cut_list_does_not_prove_the_biggest_of_another_column():
+    """Q140 (3 Dec): "Taylor has the biggest sample at 491 balls" came from the 10 lowest strike rates of 38.
+    The biggest sample of the 38 is MS Dhoni with 747 balls."""
+    bad = "38 batters strike below 110. LRPL Taylor (94.5) has the biggest sample at 491 balls."
+    assert cut_claims(bad) == ["biggest ... 491"]
+    assert cut_claims("GC Wilson has the fewest balls, 160.") == ["fewest ... 160"]
+    assert cut_claims(bad, sql=CUT_SQL.replace("ORDER BY sr ASC", "ORDER BY 3")) == ["biggest ... 491"]
+    assert cut_claims(bad, sql=CUT_SQL.replace("ORDER BY sr", "ORDER BY t.sr")) == ["biggest ... 491"]
+    ctx = ctx_with({"run_sql": {"rows": CUT_ROWS}}, {1: {"sql": CUT_SQL, "columns": ["scorecard_name", "balls", "sr",
+                   "n_below"], "rows": CUT_ROWS, "tables": []}})
+    out = ac.check({"status": "answered", "answer": bad, "main_query_id": 1}, ctx, "SR below 110?")
+    assert any("is not proven" in p for p in out)
+
+
+def test_claims_the_rows_can_support_are_accepted():
+    bad = "LRPL Taylor (94.5) has the biggest sample at 491 balls."
+    for good in ("The lowest are LD Chandimal (SR 87.7, 171 balls) and LRPL Taylor (94.5, 491 balls).",
+                 "The lowest is LD Chandimal at 87.7, with at least 160 balls.",
+                 "The lowest of the 38 is LD Chandimal at 87.7. LRPL Taylor faced 491 balls.",
+                 "LD Chandimal has the lowest strike rate, from 171 balls.", "The most are 38 batters."):
+        assert cut_claims(good) == [], good
+    assert cut_claims(bad, sql=CUT_SQL.replace("LIMIT 4", "LIMIT 10")) == []  # the list is whole
+    assert cut_claims(bad, sql=CUT_SQL.replace("ORDER BY sr ASC", "ORDER BY balls DESC")) == []
+    assert cut_claims(bad, sql="not sql at all (") == []
+    other = {"sql": "SELECT MAX(balls) AS m FROM t", "columns": ["m"], "rows": [[491]], "tables": []}
+    assert cut_claims(bad, more={2: other}) == []  # another query shows the claim
+
+
+def test_superlative_claims_leave_out_limits_and_stop_at_the_next_word():
+    assert ac.superlative_claims("At least 150 balls, at most 20 wickets.") == []
+    got = ac.superlative_claims("The most runs with at least 100 balls is 1,649, the lowest is 12. Then 7.")
+    assert [(w, [n[2] for n in ns]) for w, ns in got] == [("most", ["1,649"]), ("lowest", ["12"])]

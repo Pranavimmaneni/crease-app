@@ -90,6 +90,8 @@ What to write (submit_answer)
   (for example ball speed, slower balls, field placings), a competition or format that is not in the data
   (women's cricket, ODIs, Tests, state leagues ball by ball), or a question that is not about cricket stats.
 - status 'no_rows' when the SQL found nothing; say why (scope, ids, coverage).
+- A list with LIMIT proves only the column it is sorted by. Do not say "the biggest", "the most" or "the lowest" of
+  another column from that list: rows you did not see can change it. Leave it out, or get it from SQL on the whole group.
 - Do not add numbers from memory. Do not guess. A refusal with a clear reason is better than a wrong number.
 
 Data limits to know

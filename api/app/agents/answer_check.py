@@ -10,6 +10,7 @@ The stats agent ends by calling submit_answer. Before the answer is accepted, co
 4. Counting rules on the SQL behind the answer: super overs left out; bowler wickets not from is_wicket;
    retired hurt not counted as out.
 5. An answer has real words and comes from at least one tool call that worked (not "x").
+6. "The biggest ... N" is not taken from a cut list: a LIMIT list proves only the column it is sorted by.
 Each problem is a short sentence the model can act on.
 """
 from __future__ import annotations
@@ -17,7 +18,12 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterable
+from decimal import Decimal
 
+import sqlglot
+from sqlglot import exp
+
+from app.data.sqlguard import MODEL_ROWS
 from app.tools.base import ToolContext
 
 REFUSE_BELOW = 20.0
@@ -128,6 +134,89 @@ def unsupported_numbers(text: str, ctx: ToolContext, question: str) -> list[str]
     return [raw for value, dec, raw in numbers_in_text(text) if not number_supported(value, dec, known)]
 
 
+_SUPERLATIVE = re.compile(r"\b(biggest|largest|greatest|highest|longest|most|smallest|lowest|fewest|shortest|least)\b", re.I)
+_MAX_WORDS = {"biggest", "largest", "greatest", "highest", "longest", "most"}
+CLAIM_CHARS = 80  # how far after the word its number may be
+
+
+def superlative_claims(text: str) -> list[tuple[str, list[tuple[float, int, str]]]]:
+    """(word, numbers after it in the same sentence, near it). 'at least' and 'at most' are limits, not claims."""
+    out = []
+    for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z])", text or ""):
+        words = [m for m in _SUPERLATIVE.finditer(sentence)
+                 if not re.search(r"\bat\s+$", sentence[:m.start()], re.I)]
+        for m, nxt in zip(words, [*words[1:], None]):
+            # a cut part of a number must not be read as a number: cut at a space
+            part = sentence[m.end():nxt.start() if nxt else len(sentence)]
+            if len(part) > CLAIM_CHARS:
+                part = part[:CLAIM_CHARS].rsplit(" ", 1)[0]
+            out.append((m.group(1).lower(), numbers_in_text(_STATED_LIMIT.sub(" ", part))))
+    return out
+
+
+def _cut_list_sort(query: dict) -> int | None:
+    """The index of the column that a cut list is sorted by. None: the list is whole, or the sort is not clear."""
+    try:
+        tree = sqlglot.parse_one(query["sql"], read="postgres")
+    except Exception:
+        return None
+    limit, order = tree.args.get("limit"), tree.args.get("order")
+    if not isinstance(tree, exp.Select) or limit is None or order is None:
+        return None
+    try:
+        size = int(limit.expression.name)
+    except (AttributeError, ValueError):
+        return None
+    if len(query.get("rows") or []) < min(size, MODEL_ROWS):
+        return None  # every row is here
+    key = order.expressions[0].this
+    if isinstance(key, exp.Literal) and key.is_int:
+        return int(key.name) - 1
+    names = [c.lower() for c in query.get("columns") or []]
+    if isinstance(key, exp.Column) and key.name.lower() in names:
+        return names.index(key.name.lower())
+    for i, col in enumerate(tree.expressions):
+        if col.unalias() == key:
+            return i
+    return None
+
+
+def _is_number(v) -> bool:
+    return isinstance(v, (int, float, Decimal)) and not isinstance(v, bool)
+
+
+def _claim_from_cut_list(word: str, value: float, dec: int, query: dict, sort: int | None) -> bool | None:
+    """None: the number is not in these rows. True: it is only the largest (or smallest) of a column that the
+    cut list is not sorted by, in a row other than the first. False: the rows can support it."""
+    found = None
+    for c in range(len(query["rows"][0]) if query.get("rows") else 0):
+        col = [row[c] for row in query["rows"]]
+        hits = [i for i, v in enumerate(col) if _is_number(v) and abs(float(v) - value) <= 10 ** -dec / 2 + 1e-9]
+        if not hits:
+            continue
+        nums = [float(v) for v in col if _is_number(v)]
+        extreme = max(nums) if word in _MAX_WORDS else min(nums)
+        if sort is None or c == sort or 0 in hits or min(nums) == max(nums) or float(col[hits[0]]) != extreme:
+            return False
+        found = True
+    return found
+
+
+def cut_list_claims(text: str, ctx: ToolContext) -> list[str]:
+    """Claims such as "the biggest sample at 491 balls" where 491 is the biggest only in the rows that were shown.
+    (Q140, 3 Dec: a list of the 10 lowest strike rates out of 38.)"""
+    queries = [(q, _cut_list_sort(q)) for q in ctx.queries.values() if not q.get("balls_sql")]
+    out = []
+    for word, numbers in superlative_claims(text):
+        for value, dec, raw in numbers:
+            seen = [r for r in (_claim_from_cut_list(word, value, dec, q, s) for q, s in queries) if r is not None]
+            if seen:  # the first number that is in the rows is the number of the claim
+                if all(seen):
+                    out.append(f"{word} ... {raw}")
+                break
+    return out
+
+
 def rule_problems(sql: str) -> list[str]:
     """Counting-rule problems in one SQL text (glossary rules; PRD v2 4.1)."""
     low = sql.lower()
@@ -180,6 +269,10 @@ def check(submission: dict, ctx: ToolContext, question: str) -> list[str]:
 
     if len(re.findall(r"[A-Za-z]{2,}", text)) < 3:
         problems.append("the answer text is empty or not a sentence: write the answer in 1 to 3 short sentences")
+    for claim in cut_list_claims(text, ctx):
+        problems.append(f"'{claim}' is not proven: the SQL returned only part of the list, sorted by another column, so "
+                        "rows you did not see can change it. Leave that claim out, or run SQL on the whole group "
+                        "(sort by that column, or no LIMIT).")
     if not any(not c.is_error for c in ctx.calls if c.name != "submit_answer"):
         problems.append("no tool call worked, so nothing supports the answer: run SQL that returns the numbers, "
                         "or set status 'refused' with the reason")
