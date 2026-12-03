@@ -50,7 +50,10 @@ def bat_cell_id(player_id: int, kind: str, phase: int, ipl: bool = False) -> str
 
 def _window(before: str, seasons_back: int) -> str:
     d = datetime.date.fromisoformat(before)
-    return d.replace(year=d.year - seasons_back).isoformat()
+    try:
+        return d.replace(year=d.year - seasons_back).isoformat()
+    except ValueError:  # 29 February
+        return d.replace(year=d.year - seasons_back, day=28).isoformat()
 
 
 def _in(prefix: str, values) -> tuple[str, dict]:

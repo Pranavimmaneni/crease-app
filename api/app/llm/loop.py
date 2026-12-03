@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from app.llm.base import Chat, ModelReply, ToolResult, Usage
+from app.llm.base import ModelError, Chat, ModelReply, ToolResult, Usage
 from app.tools.base import Tool, ToolContext, run_tool
 
 MAX_PAUSES = 3
@@ -34,7 +34,11 @@ def run_tool_loop(chat: Chat, tools: list[Tool], ctx: ToolContext, *, max_tool_c
     out = LoopResult("other", "")
     calls = pauses = 0
     while True:
-        reply: ModelReply = chat.step()
+        try:
+            reply: ModelReply = chat.step()
+        except ModelError as error:
+            error.spent = out  # the turns before the error cost money: the caller logs them
+            raise
         out.turns += 1
         out.usage.add(reply.usage)
         out.cost_usd += reply.cost_usd

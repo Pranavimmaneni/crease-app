@@ -98,3 +98,52 @@ def test_coverage_note_on_style_filters():
 def test_no_rows_and_unknown_season():
     a = ans("Most runs in IPL 2005")  # no IPL season in 2005
     assert a is not None and a.status == "no_rows"
+
+
+@pytest.mark.parametrize("q", [
+    "Most runs against CSK", "Most runs against Chennai Super Kings in IPL 2024", "Highest team total against India in T20I",
+    "How many matches did Mumbai Indians lose in IPL 2020?", "Most runs in IPL 2020 to 2022",
+    "Most runs in IPL between 2019 and 2022", "Most runs in IPL before 2015", "Jasprit Bumrah average in IPL",
+    "Virat Kohli runs in the last 5 matches", "Most runs by uncapped players in IPL 2024",
+    "Virat Kohli runs in finals", "Most runs by left-handers in IPL 2024", "Most wickets by spinners in IPL 2024",
+    "Virat Kohli runs in IPL and BBL", "Most runs in a season in IPL", "Virat Kohli highest score in IPL",
+    "How many maidens has Jasprit Bumrah bowled in IPL?", "Most hundreds against spin in IPL",
+    "Best bowling figures in the powerplay in IPL", "How many caps does Virat Kohli have?",
+    "Virat Kohli runs in matches won in IPL", "Best economy in the last four overs in IPL 2024",
+    "Highest individual score at home in IPL", "Who dismissed Virat Kohli most in chases"])
+def test_a_template_never_ignores_a_part_of_the_question(q):
+    assert T.match(T.parse(q)) is None, q
+
+
+def test_after_a_year_starts_the_next_year():
+    assert T.parse("Most runs in IPL after 2020").date_from == "2021-01-01"
+    assert T.parse("Most runs in IPL since 2020").date_from == "2020-01-01"
+
+
+def test_team_and_venue_are_named_in_the_answer():
+    assert "at Eden Gardens" in ans("Highest total at Eden Gardens").sentence
+    assert "by Mumbai Indians" in ans("Highest team total by Mumbai Indians in IPL").sentence
+
+
+def test_hundreds_in_the_powerplay_at_a_venue_do_not_crash():
+    assert T.match(T.parse("Virat Kohli hundreds in the powerplay at Wankhede Stadium")) is None
+
+
+def test_the_suggested_questions_are_free():
+    for q in ["Fastest at the death", "Who scores fastest at the death?", "Who gets Kohli out?", "Chasing at Wankhede"]:
+        a = ans(q)
+        assert a is not None and a.status == "ok", q
+    assert ans("Fastest at the death").template == "best_strike_rate"
+    assert T.match(T.parse("Fastest bowler at the death")) is None
+    assert ans("Fastest fifty in IPL").template == "fastest_fifty"
+
+
+@pytest.mark.parametrize("q", ["Virat Kohli most runs in an IPL match", "Does Virat Kohli have the most runs in IPL",
+                               "Most runs in an IPL game", "Most runs against spin by left-handers in IPL 2024"])
+def test_one_match_or_a_ranking_is_not_a_total(q):
+    assert T.match(T.parse(q)) is None, q
+
+
+def test_a_competition_name_is_not_read_as_a_player():
+    p = T.parse("Most runs in Syed Mushtaq Ali Trophy 2023")
+    assert p.comp == "SMAT" and not p.players and not p.unclear_name

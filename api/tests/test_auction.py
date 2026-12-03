@@ -95,6 +95,57 @@ def test_csv_upload_parsing():
         pool_mod.parse_upload("name,overseas,role\nA,no,bowler\n")  # too few players
 
 
+def _csv(*rows):
+    lines = ["name,overseas,role,player_id,base_cr", *rows, *(f"Filler Zz{i},no,bowler,,0.5" for i in range(25))]
+    return "\n".join(lines)
+
+
+@pytest.mark.parametrize("bad", [["A B,no,bowler,,nan"], ["A B,no,bowler,,-1"], ["A B,no,bowler,,inf"],
+                                 ["A B,no,bowler,12,1", "C D,no,bowler,12,1"], ["A B,no,bowler,,1", "a b,no,bowler,,1"]])
+def test_csv_upload_refuses_bad_rows(bad):
+    with pytest.raises(pool_mod.PoolError):
+        pool_mod.parse_upload(_csv(*bad))
+
+
+def test_csv_upload_links_names_and_reports_the_rest(pool):
+    rows = pool_mod.parse_upload(_csv("Heinrich Klaasen,yes,keeper,,2", "Virat Kohli,yes,batter,,2",
+                                      "Nobody Inthedata,no,batter,,1", "Wrong Id,no,batter,999999999,1"))
+    unlinked = pool_mod.link_upload(rows)
+    by = {r["name"]: r["player_id"] for r in rows}
+    assert by["Heinrich Klaasen"] is not None
+    assert by["Virat Kohli"] is None and "Virat Kohli" in unlinked  # the CSV says overseas, the data says India
+    assert {"Nobody Inthedata", "Wrong Id"} <= set(unlinked)
+    players = pool_mod.build_from_upload(rows)
+    card = pool_mod.upload_card(players)
+    assert card["left_out"] == [] and card["expected_sold"] == round(sum(p["p_sell"] for p in players), 1)
+    assert next(p for p in players if p["name"] == "Wrong Id")["reason"].endswith("no data found")
+
+
+def test_public_state_has_no_admin_email(client):
+    for t in client.get("/api/auction/state").json()["teams"]:
+        assert not (t["plan"] and "reviewed_by" in t["plan"])
+
+
+def test_fixture_links_use_the_venue_ids_of_the_stat_pages(client):
+    rows = client.get("/api/fixtures?days=400&include_past=true").json()["fixtures"]
+    linked = [f for f in rows if f["page_venue_id"]]
+    for f in {x["page_venue_id"]: x for x in linked}.values():
+        page = client.get(f"/api/venues/{f['page_venue_id']}")
+        assert page.status_code == 200
+
+
+def test_leap_day_and_odd_digits():
+    from app.gameplan.inputs import _window
+
+    assert _window("2028-02-29", 3) == "2025-02-28"
+    from fastapi import HTTPException
+
+    from app.routers.gameplan import _resolve
+
+    with pytest.raises(HTTPException):
+        _resolve("²²", "team")
+
+
 def test_fixtures_and_about(client):
     r = client.get("/api/fixtures?days=400&include_past=true")
     assert r.status_code == 200 and r.json()["fixtures"]

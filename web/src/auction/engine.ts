@@ -103,6 +103,7 @@ export interface TeamState {
   overseas: number
   counts: Record<string, number>
   needs: Gap[]
+  start: Gap[] // the gaps when the auction opened (for the report card)
   plan: Plan | null
   targets: Map<number, { tier: number; max: number }>
   shortlist: Map<number, { tier: number; gap: string }> // built from the gaps when there is no reviewed plan
@@ -395,6 +396,7 @@ export function createAuction(
       overseas: t.overseas_held,
       counts: { ...t.counts },
       needs: (plan?.gaps ?? gapsFromCounts(t.counts, t.overseas_slots)).map((g) => ({ ...g })),
+      start: (plan?.gaps ?? gapsFromCounts(t.counts, t.overseas_slots)).map((g) => ({ ...g })),
       plan,
       targets: new Map((plan?.targets ?? []).map((x) => [x.player_id, { tier: x.tier, max: x.max_bid_cr }])),
       shortlist: new Map(),
@@ -580,8 +582,10 @@ export function startLot(a: Auction): LiveLot | null {
   if (!lot) return null
   const rng = rngFrom(mix(a.seed, lot.no, a.round === 'main' ? 1 : 2))
   const p = lot.player
-  // Market gate: a separate seeded stream, so the gate does not shift the other draws.
-  const draw = rngFrom(mix(a.seed, lot.no, a.round === 'main' ? 11 : 12))()
+  // Market gate: a separate seeded stream, so the gate does not shift the other draws. p_sell is the chance to be
+  // sold at the auction, not at one lot, so the draw is the same in both rounds: a player with no market in the
+  // main round has none in the accelerated round (except for a team that must reach the minimum squad).
+  const draw = rngFrom(mix(a.seed, lot.no, 11))()
   const pSell = p.p_sell ?? 1
   const market = { p_sell: pSell, draw: round2(draw), open: draw <= pSell }
   const limits: Record<string, number> = {}
@@ -728,7 +732,10 @@ export function closeLot(a: Auction, live: LiveLot, isLive = false): LotResult {
   // A repeat lot in the accelerated round replaces the first 'unsold' result.
   if (a.round === 'accelerated') {
     const i = a.results.findIndex((r) => r.player_id === p.id && !r.sold)
-    if (i >= 0 && sold) a.results[i] = result
+    if (i >= 0 && sold) {
+      a.results.splice(i, 1) // the sale is the newest result, so 'Last lots' shows it
+      a.results.push(result)
+    }
     a.accelerated.shift()
   } else {
     a.results.push(result)

@@ -66,7 +66,7 @@ _NAME_SQL = {"team": "SELECT name FROM teams WHERE team_id = :id",
 
 def _resolve(name: str, kind: str) -> tuple[int, str]:
     """A team or venue from the pickers (an ID) or from free text (a name). An ID gets its name from the warehouse."""
-    if name.isdigit():
+    if re.fullmatch(r"[0-9]{1,9}", name):
         rows = ask_warehouse().query(_NAME_SQL[kind], {"id": int(name)}).rows
         if not rows:
             raise HTTPException(status_code=400, detail=f"Unknown {kind}: {name}")
@@ -176,20 +176,21 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
             except Exception:  # noqa: BLE001
                 r.plan = None
         if r.plan is None:
-            yield json.dumps({"stage": "error", "reason": r.error_kind or "error", "counted": False,
-                              "message": failure_message(r.error_kind) + NOT_COUNTED_NOTE}) + "\n"
             _finish(query_id, "failed", f"{pipeline.NOT_COUNTED}{r.error_kind}: {r.error}"[:500], started, r,
                     record=run_record(inputs, r))
+            yield json.dumps({"stage": "error", "reason": r.error_kind or "error", "counted": False,
+                              "message": failure_message(r.error_kind) + NOT_COUNTED_NOTE}) + "\n"
             return
         if r.status == "ok":
-            yield plan_event(r, started)
+            # saved before the plan is sent: a closed tab must not hide the cost
             _finish(query_id, "ok", None, started, r, record=run_record(inputs, r))
+            yield plan_event(r, started)
             return
         reason = fail_reason(r)
-        yield plan_event(r, started, reason, failure_message(reason) + DATA_ONLY_NOTE + NOT_COUNTED_NOTE)
         detail = r.error if r.status == "model_error" else "; ".join(r.problems)
         _finish(query_id, "time_limit" if reason == "timeout" else "failed",
                 f"{pipeline.NOT_COUNTED}{reason}: {detail}"[:500], started, r, record=run_record(inputs, r))
+        yield plan_event(r, started, reason, failure_message(reason) + DATA_ONLY_NOTE + NOT_COUNTED_NOTE)
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")
 

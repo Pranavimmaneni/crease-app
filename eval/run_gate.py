@@ -73,6 +73,17 @@ def template_answer(question: str):
                                    sample_matches=t.sample_matches, loop_status="template", models=["template"])
 
 
+# "the 15 lowest all fall under 100" is a result, not a limit that the answer chose. "min 150 balls" is a limit.
+_RESULT_CLAIM = re.compile(
+    r"\b(?:fall|falls|fell|is|are|was|were|stay|stays|stayed|sit|sits|sat|finish|finished)\s+(?:all\s+|both\s+|well\s+|just\s+)?"
+    r"(?:under|below|over|above|less than|more than|fewer than)\s+\d[\d,]*(?:\.\d+)?", re.I)
+
+
+def stated_minimums(text: str, asked: set[float]) -> list[float]:
+    """The limits that the answer sets itself: not the question's own limits and not result claims."""
+    return [v for v in answer_check.stated_limits(_RESULT_CLAIM.sub(" ", text or "")) if v not in asked]
+
+
 def score(row: dict, a) -> dict:
     exp_beh, exp_val = row["expected_behavior"], row["expected_value"]
     text = " ".join(x for x in (a.text, a.coverage_note or "", a.reason or "") if x)
@@ -87,7 +98,7 @@ def score(row: dict, a) -> dict:
     elif "grade the method" in row.get("notes", ""):
         limits = answer_check.sql_limits(a.sql or "")
         asked = {v for v, _, _ in answer_check.numbers_in_text(row["question"])}
-        minimum = [v for v in answer_check.stated_limits(text) if v not in asked]
+        minimum = stated_minimums(text, asked)
         note_ok = exp_beh != "answer_with_coverage_note" or bool(a.coverage_note)
         why = (f"status {a.status}" if a.status != "answered" else
                "no minimum stated" if not minimum else

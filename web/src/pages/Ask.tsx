@@ -1,7 +1,7 @@
 // Ask answer page (F7): big number + one sentence + result table (up to 20 rows) + the SQL used.
 // The answer sentence is model output: it is shown as plain text, never as HTML.
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useLocation, Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { postJson, type AskResult } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { num } from '../lib/format'
@@ -312,6 +312,7 @@ function Answer({ result }: { result: AskResult }) {
 
 export default function Ask() {
   const [params] = useSearchParams()
+  const { key: visit } = useLocation() // changes when the same question is asked again
   const question = params.get('q') ?? ''
   const mode = (params.get('mode') as 'stats' | 'text' | null) ?? undefined
   const draft = params.get('draft') ?? '' // "Ask about him": fill the box, do not ask yet
@@ -327,22 +328,28 @@ export default function Ask() {
     setError('')
     postJson<AskResult>('/api/ask', { question, mode })
       .then((answer) => {
+        if (asked.current !== key) return // a newer question was asked; this reply is late
         setResult(answer)
         if (answer.route === 'model' || answer.status === 'quota') refresh() // the quota bar changed
       })
-      .catch((e: Error) => setError(e.message))
-  }, [question, mode, refresh])
+      .catch((e: Error) => {
+        if (asked.current !== key) return
+        asked.current = '' // so that the same question can be tried again
+        setError(e.message)
+      })
+  }, [question, mode, refresh, visit])
   return (
     <>
       <Page className="py-4">
+        {!result && <h1 className="sr-only">Ask a cricket question</h1>}
         <AskForm initial={question || draft} compact />
       </Page>
-      {!question && (
+      {question.trim().length < 3 && (
         <Page>
           <Empty>Type a question about men's T20 cricket, then press Ask.</Empty>
         </Page>
       )}
-      {question && !result && !error && <Loading label="Asking" />}
+      {question.trim().length >= 3 && !result && !error && <Loading label="Asking" />}
       {error && (
         <Page>
           <div role="alert" className="border border-orange p-4 text-sm text-orange">Ask is not answering right now ({error}). Try again soon.</div>

@@ -84,6 +84,20 @@ def test_cte_name_cannot_hide_a_blocked_table():
     assert not v.ok
 
 
+@pytest.mark.parametrize("sql", [
+    "WITH x AS (SELECT * FROM users), users AS (SELECT 1 AS a) SELECT * FROM x",         # defined too late
+    "SELECT * FROM users WHERE 1 IN (WITH users AS (SELECT 1 AS a) SELECT a FROM users)",  # other part of the query
+    "SELECT * FROM (WITH users AS (SELECT 1 AS a) SELECT * FROM users) s UNION ALL SELECT * FROM users",
+    "WITH users AS (SELECT * FROM users) SELECT * FROM users",                           # reads the real table
+    'WITH "USERS" AS (SELECT 1 AS a) SELECT * FROM users',                               # another name in Postgres
+])
+def test_cte_name_is_only_good_where_the_query_can_see_it(sql):
+    from app.ask import sqlcheck
+
+    assert not sqlguard.check(sql, allowed=FIXED_ALLOWED).ok, sql
+    assert not sqlcheck.check(sql).ok, sql
+
+
 @needs_warehouse
 def test_live_allowlist_has_no_private_or_staging_tables():
     names = allowlist.load(warehouse())

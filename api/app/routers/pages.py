@@ -2,6 +2,7 @@
 
 Every stat endpoint takes the filters ?comp=IPL&from=2021&to=2024 (see app/filters.py).
 """
+from functools import lru_cache
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -32,7 +33,20 @@ def meta(conn: Connection = Depends(get_conn)) -> dict:
         GROUP BY c.competition_id, c.short_name, c.name ORDER BY c.competition_id
         """
     ).fetchall()
-    return {"competitions": comps}
+    pages = conn.execute("SELECT COUNT(*) AS matches, MAX(match_date)::text AS last_date FROM matches").fetchone()
+    return {"competitions": comps, "data": {"pages": pages, "ask": _ask_data()}}
+
+
+@lru_cache
+def _ask_data() -> dict | None:
+    """The data behind Ask and Game plan: another, newer copy than the stat pages. None when it is not there."""
+    from app.data.warehouse import QueryError, QueryTimeout, page_warehouse
+
+    try:
+        n, last = page_warehouse().query("SELECT COUNT(*), MAX(match_date) FROM matches").rows[0]
+    except (QueryError, QueryTimeout, OSError, RuntimeError):
+        return None
+    return {"matches": int(n), "last_date": str(last)[:10]}
 
 
 @router.get("/search")

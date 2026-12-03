@@ -9,7 +9,8 @@ services:
     rootDir: api
     buildCommand: pip install -r requirements.txt
     # --proxy-headers: the real visitor IP (rate limits) and https (Secure cookies) come from the proxy headers.
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'
+    # fetch_data.py does nothing while CREASE_DATA_URL is empty. A bad download stops the start of the new version.
+    startCommand: python scripts/fetch_data.py && uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
@@ -27,3 +28,21 @@ services:
         value: "10"
       - key: QUOTA_TIMEZONE
         value: America/New_York
+      # Phase 3 data files: one private folder, checked by SHA-256 at start (api/scripts/fetch_data.py).
+      - key: CREASE_DATA_URL
+        sync: false
+      - key: CREASE_DATA_TOKEN
+        sync: false
+      - key: CREASE_FILES_DIR
+        value: /tmp/crease
+      - key: WAREHOUSE_BACKEND
+        value: duckdb
+      - key: WAREHOUSE_DUCKDB
+        value: /tmp/crease/warehouse/crease.duckdb
+      - key: RAG_INDEX_DIR
+        value: /tmp/crease/rag_lean_f2
+      # Phase 3 models. OFF until a key is set and the choice is approved.
+      - key: MODEL_PROVIDER
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false

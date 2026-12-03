@@ -18,6 +18,7 @@ export interface Fixture {
   team_link_confidence: string | number | null
   venue_name: string | null
   venue_id: number | null
+  page_venue_id?: number | null // the venue ID of the stat pages; none = no link
   venue_link_confidence: string | number | null
   source_url: string | null
   source: string | null
@@ -247,6 +248,7 @@ export interface AdminAuctionResponse {
 export interface PoolUploadResult {
   pool_version: number
   players: number
+  unlinked: string[] // names with no player in the data: priced from the base price only
 }
 
 export interface GenerateResult {

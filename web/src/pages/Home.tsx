@@ -19,9 +19,10 @@ function StatCard({ card }: { card: Card }) {
   const value = card.kind === 'bowler_edge' ? num(card.value, 1) : sr(card.value)
   const compare = card.kind === 'bowler_edge' ? num(card.compare_value, 1) : sr(card.compare_value)
   const link = card.kind === 'venue' && card.venue_id ? `/venues/${card.venue_id}` : card.kind === 'weak_spot' ? `/matchups/${card.player_id}` : `/players/${card.player_id}`
+  const [filters] = useFilters()
   return (
     <Link
-      to={link}
+      to={withFilters(link, filters)}
       className={`relative flex min-h-[230px] w-[300px] shrink-0 snap-start flex-col overflow-hidden p-5 sm:w-auto lg:min-h-[300px] ${style.bg}`}
     >
       <span aria-hidden="true" className={`absolute top-0 -right-8 h-full w-12 -skew-x-[14deg] ${style.stripe}`} />

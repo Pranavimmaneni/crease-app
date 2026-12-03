@@ -25,6 +25,8 @@ SESSION_DAYS = 30
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 PASSWORD_MIN, PASSWORD_MAX = 8, 128
 
+# One hash takes 64 MiB, so at most 2 run at the same time (the server has little memory).
+_hash_slots = threading.BoundedSemaphore(2)
 _hasher = PasswordHasher()  # Argon2id with the library's current safe defaults
 _DUMMY_HASH = _hasher.hash("not a real password")  # keeps a wrong email as slow as a wrong password
 
@@ -38,12 +40,14 @@ def require_csrf_header(x_requested_with: str | None = Header(None)) -> None:
 # ---------------------------------------------------------------- passwords
 
 def hash_password(password: str) -> str:
-    return _hasher.hash(password)
+    with _hash_slots:
+        return _hasher.hash(password)
 
 
 def verify_password(stored_hash: str | None, password: str) -> bool:
     try:
-        return _hasher.verify(stored_hash or _DUMMY_HASH, password) and stored_hash is not None
+        with _hash_slots:
+            return _hasher.verify(stored_hash or _DUMMY_HASH, password) and stored_hash is not None
     except (VerificationError, InvalidHashError):
         return False
 

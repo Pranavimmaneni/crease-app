@@ -20,13 +20,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const version = useRef(0)
   const refresh = useCallback(async () => {
     const started = version.current
-    let next = GUEST
     try {
-      next = await getFresh<Me>('/api/auth/me')
+      const next = await getFresh<Me>('/api/auth/me') // a guest gets { user: null }
+      if (version.current === started) setMe(next)
     } catch {
-      // keep GUEST
+      // A network failure is not a sign-out: keep what we know.
     }
-    if (version.current === started) setMe(next)
     setReady(true)
   }, [])
   const change = useCallback(async (path: string, body?: unknown) => {

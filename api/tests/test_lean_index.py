@@ -14,7 +14,8 @@ def ix():
 
 def test_law_number_is_found_first(ix):
     hits = ix.search("What does Law 41.3.4 say about replacing the ball when its condition was changed?", k=5)
-    assert hits[0].chunk_id == "f0054862"
+    m = hits[0].meta  # chunk ids change with each index build; the law and its number do not
+    assert (m["doc_type"], m["rule_no"], m["is_current"]) == ("law", "41.3.4", 1)
 
 
 def test_espn_text_is_cut_to_a_short_quote(ix):

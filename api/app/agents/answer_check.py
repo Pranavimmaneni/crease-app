@@ -257,7 +257,8 @@ def check(submission: dict, ctx: ToolContext, question: str) -> list[str]:
 
     main_query = ctx.queries.get(submission.get("main_query_id")) or {}
     stated = _without_sql_limits(text, main_query.get("sql") or "")
-    bad = unsupported_numbers(stated + " " + (submission.get("coverage_note") or ""), ctx, question)
+    reason = "" if status == "answered" else submission.get("reason") or ""  # shown when there is no answer
+    bad = unsupported_numbers(f"{stated} {submission.get('coverage_note') or ''} {reason}", ctx, question)
     if bad:
         problems.append("these numbers are not in any tool result: " + ", ".join(sorted(set(bad))[:10])
                         + ". Write only numbers that a tool returned (rounding is fine), or run SQL that returns them.")

@@ -19,7 +19,7 @@ export default defineConfig({
       manifest: {
         name: 'Crease – T20 cricket stats',
         short_name: 'Crease',
-        description: "Men's T20 cricket stats from 1.2M balls. Ask a question, see every ball.",
+        description: "Men's T20 cricket stats from 2M balls. Ask a question, see every ball.",
         start_url: '/',
         scope: '/',
         display: 'standalone',

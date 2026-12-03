@@ -168,7 +168,7 @@ class PostgresWarehouse:
                 try:
                     with conn.cursor() as cur:
                         cur.execute(f"SET LOCAL statement_timeout = '{int(timeout_s * 1000)}ms'")
-                        cur.execute(text, params or None)
+                        cur.execute(text, params or {})  # a dict, also when empty: %% must become %
                         columns = [d.name for d in cur.description or []]
                         raw = cur.fetchmany(max_rows + 1) if max_rows is not None else cur.fetchall()
                 finally:

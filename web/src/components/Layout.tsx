@@ -1,7 +1,9 @@
 // App frame: phone top bar + bottom tabs, desktop top nav (docs/design.md, "Layout").
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useState, type FormEvent } from 'react'
+import { useApi } from '../lib/api'
 import { useFilters, withFilters } from '../lib/filters'
+import { num } from '../lib/format'
 import { AccountLink, QuotaBar } from './Account'
 import { OfflineBanner } from './Offline'
 
@@ -57,7 +59,7 @@ function DesktopSearch() {
     if (text.trim().length >= 2) navigate(`/players?q=${encodeURIComponent(text.trim())}`)
   }
   return (
-    <form onSubmit={submit} role="search" className="flex h-10 w-full min-w-[150px] max-w-[510px] items-center gap-2 bg-surface px-4">
+    <form onSubmit={submit} role="search" className="flex h-10 w-full min-w-[90px] max-w-[510px] items-center gap-2 bg-surface px-4">
       <span className="text-muted">
         <SearchIcon />
       </span>
@@ -69,6 +71,24 @@ function DesktopSearch() {
         className="w-full bg-transparent text-sm text-paper placeholder:text-muted focus:outline-none"
       />
     </form>
+  )
+}
+
+const STAT_PAGES = ['/', '/players', '/matchups', '/venues']
+
+interface DataMeta {
+  data?: { pages: { matches: number; last_date: string }; ask: { matches: number; last_date: string } | null }
+}
+
+/** The stat pages and Ask read two copies of the data, so their totals can differ. */
+function DataNote() {
+  const d = useApi<DataMeta>('/api/meta').data?.data
+  if (!d) return null
+  return (
+    <p className="mx-auto mt-10 w-full max-w-[1440px] px-4 text-xs text-muted lg:px-[76px]">
+      Stat pages use {num(d.pages.matches)} matches, up to {d.pages.last_date}.
+      {d.ask && d.ask.matches !== d.pages.matches && ` Ask and Game plan use ${num(d.ask.matches)} matches, up to ${d.ask.last_date}, so a total can differ.`}
+    </p>
   )
 }
 
@@ -95,7 +115,7 @@ export default function Layout() {
 
       {/* Desktop top nav */}
       <header className="hidden h-16 items-center bg-ink lg:flex">
-        <div className="mx-auto flex w-full max-w-[1440px] items-center gap-4 px-6 xl:gap-6 xl:px-[76px]">
+        <div className="mx-auto flex w-full max-w-[1440px] items-center gap-2 px-4 xl:gap-6 xl:px-[76px]">
           <Logo />
           <DesktopSearch />
           <nav aria-label="Main" className="flex items-stretch gap-1">
@@ -104,7 +124,7 @@ export default function Layout() {
                 key={tab.to}
                 to={withFilters(tab.to, filters)}
                 className={({ isActive }) =>
-                  `label flex h-10 -skew-x-6 items-center whitespace-nowrap px-3 text-[13px] xl:px-4 ${isActive ? `${ACTIVE_DESKTOP[tab.to]} text-white` : 'text-paper hover:text-volt'}`
+                  `label flex h-10 -skew-x-6 items-center whitespace-nowrap px-2 text-[11px] xl:px-4 xl:text-[13px] ${isActive ? `${ACTIVE_DESKTOP[tab.to]} text-white` : 'text-paper hover:text-volt'}`
                 }
               >
                 <span className="skew-x-6">{tab.label}</span>
@@ -122,6 +142,7 @@ export default function Layout() {
 
       <main id="main" className="pb-24 lg:pb-16">
         <Outlet />
+        {STAT_PAGES.includes(section) && <DataNote />}
         <footer className="mx-auto mt-12 flex w-full max-w-[1440px] flex-wrap gap-4 px-4 text-xs text-muted lg:px-[76px]">
           <Link to="/about" className="hover:text-paper">About, sources and licences</Link>
           <Link to="/fixtures" className="hover:text-paper">Fixtures</Link>

@@ -107,7 +107,8 @@ function BattingView({ profile, filters }: { profile: Profile; filters: Filters 
   const wagon = useApi<Wagon>(`${base}/wagon${query(filters)}`)
   const pitch = useApi<BatPitchMap>(`${base}/pitch-map${query(filters)}`)
   const [tab, setTab] = useTab<BatTab>('overview')
-  if (bat.error) return <Page><ErrorBox message={bat.error} /></Page>
+  const failed = bat.error ?? (tab !== 'overview' && tab !== 'phases' ? (tab === 'shots' ? wagon.error : pitch.error) : undefined)
+  if (failed) return <Page><ErrorBox message={failed} /></Page>
   if (!bat.data) return <Loading />
   const b = bat.data
   const s = b.summary
@@ -152,6 +153,7 @@ function BattingView({ profile, filters }: { profile: Profile; filters: Filters 
 function favoriteZone(wagon: Wagon | undefined, hand: Profile['batting_hand']) {
   if (!wagon || wagon.runs_with_location === 0) return null
   const zones = wagon.zones.filter((z) => z.zone != null)
+  if (!zones.length) return null
   const top = zones.reduce((a, z) => (z.runs > a.runs ? z : a), zones[0])
   const leg = zones.filter((z) => isLegSide(z.zone!, hand)).reduce((n, z) => n + z.runs, 0)
   return {
@@ -207,7 +209,7 @@ function BatOverview({ b, wagon, pitch, profile, filters }: { b: Batting; wagon?
               </div>
             </div>
           ) : (
-            <div className="mt-3"><Empty>No wagon-wheel data under this filter.</Empty></div>
+            <div className="mt-3">{wagon ? <Empty>No wagon-wheel data under this filter.</Empty> : <Loading />}</div>
           )}
           {wagon && <LocationNote balls={wagon.balls_with_location} />}
         </section>
@@ -518,7 +520,8 @@ function BowlPitch({ profile, filters }: { profile: Profile; filters: Filters })
   const pitch = useApi<BowlPitchMap>(`/api/players/${profile.player_id}/bowling/pitch-map${query(filters, { hand: hand || undefined })}`)
   return (
     <div className="mt-5 grid gap-4 lg:grid-cols-[1.5fr_1fr]">
-      <PitchPanel pitch={pitch.data} hand={hand} setHand={setHand} />
+      {pitch.error && <ErrorBox message={pitch.error} />}
+      {!pitch.error && <PitchPanel pitch={pitch.data} hand={hand} setHand={setHand} />}
       <HowOut pitch={pitch.data} />
     </div>
   )
@@ -526,6 +529,7 @@ function BowlPitch({ profile, filters }: { profile: Profile; filters: Filters })
 
 function VsBatters({ profile, filters }: { profile: Profile; filters: Filters }) {
   const list = useApi<{ batters: H2H[] }>(`/api/players/${profile.player_id}/bowling/vs-batters${query(filters)}`)
+  if (list.error) return <div className="mt-5"><ErrorBox message={list.error} /></div>
   if (!list.data) return <Loading />
   return (
     <>
@@ -550,9 +554,9 @@ export function H2HList({ rows, filters }: { rows: H2H[]; filters: Filters }) {
             <span className="display text-right text-[26px] lg:order-last lg:text-[30px]">{sr(r.strike_rate)}</span>
             <span className="col-span-2 flex items-center gap-2 lg:col-span-1">
               <span className="h-3 bg-purple" style={{ width: `${(r.balls / max) * 100}%` }} />
-              <span className="shrink-0 text-xs">{r.balls} balls</span>
+              <span className="shrink-0 text-xs">{r.balls} balls{r.balls < 30 ? ' · low sample' : ''}</span>
             </span>
-            <span className="col-span-2 flex gap-1 lg:col-span-1" aria-label={`${r.outs} outs`}>
+            <span className="col-span-2 flex items-center gap-1 lg:col-span-1" aria-label={`${r.outs} outs`}>
               {r.outs === 0 ? (
                 <span className="text-xs text-muted">never out</span>
               ) : (
@@ -560,6 +564,7 @@ export function H2HList({ rows, filters }: { rows: H2H[]; filters: Filters }) {
                   <span key={i} className="flex h-6 w-6 items-center justify-center rounded-full bg-red text-[10px] font-black text-white">W</span>
                 ))
               )}
+              {r.outs > 0 && <span className="ml-1 text-xs">{r.outs}</span>}
             </span>
           </Link>
         </li>

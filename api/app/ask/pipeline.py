@@ -135,6 +135,7 @@ def _finish(conn: Connection, query_id: int, status: str, sql: str | None, error
 
 # ---------------------------------------------------------------- quota
 
+# An Ask question that could not reach the model is free in the same way.
 # A game plan that fails on our side (model error, model quota, timeout, failed plan check, data error) is logged
 # with error_text starting with this mark. It does not use the user's quota (fix plan of 1 Dec, Day 1 item 4).
 NOT_COUNTED = "not counted: "
@@ -142,11 +143,10 @@ NOT_COUNTED = "not counted: "
 
 def quota_used(conn: Connection, user_id: int | None, *, visitor: str | None = None, kind: str = "ask") -> int:
     """Today's model rows for a user (or, with user_id None, for a guest's visitor_hash). kind: ask or game_plan.
-    Game plans: a row that ended on our side (status not 'ok' and error_text starting with NOT_COUNTED) is free.
+    A row that ended on our side (status not 'ok' and error_text starting with NOT_COUNTED) is free.
     A row still in progress counts, so two plans at once cannot pass the limit."""
     mode_rule = "mode = 'game_plan'" if kind == "game_plan" else "mode <> 'game_plan'"
-    free_rule = ("AND NOT (status <> 'ok' AND COALESCE(error_text, '') LIKE %(free)s)" if kind == "game_plan"
-                 else "")
+    free_rule = "AND NOT (status <> 'ok' AND COALESCE(error_text, '') LIKE %(free)s)"
     who = "user_id = %(user)s" if user_id is not None else "user_id IS NULL AND visitor_hash = %(visitor)s"
     return conn.execute(
         f"""
@@ -321,12 +321,15 @@ def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str
     qt_id = _question_text_id(conn, question)
     elapsed = lambda: int((time.monotonic() - started) * 1000)  # noqa: E731
 
-    # 1a. Saved answer. One flagged as wrong is not served until an admin fixes or dismisses the flag.
+    # 1a. Saved answer. One that a signed-in user flagged as wrong is not served until an admin
+    # fixes or dismisses the flag. A guest's flag goes to the admin list, but it does not hide an answer for everyone.
+    # An admin's own answer stays.
     cached = conn.execute(
         """
         SELECT * FROM ask_cache c WHERE c.body_hash = %(h)s
-          AND NOT EXISTS (SELECT 1 FROM query_log q WHERE q.question_text_id = %(qt)s
-                          AND q.flagged_wrong AND q.review_status = 'open')
+          AND (c.source = 'admin' OR NOT EXISTS (
+                SELECT 1 FROM query_log q WHERE q.question_text_id = %(qt)s AND q.user_id IS NOT NULL
+                          AND q.flagged_wrong AND q.review_status = 'open'))
         """,
         {"h": body_hash(question), "qt": qt_id},
     ).fetchone()

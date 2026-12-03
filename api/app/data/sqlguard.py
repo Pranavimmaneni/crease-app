@@ -83,6 +83,27 @@ def _function_name(node: exp.Func) -> str:
     return node.sql_name().upper()
 
 
+def reads_cte(table: exp.Table) -> bool:
+    """True when this name is a CTE that the query can see here. A CTE with the same name in another part of the
+    query does not count: there the name means the real table."""
+    def key(ident) -> str:  # quoted names keep their case in Postgres
+        return ident.name if ident.args.get("quoted") else ident.name.lower()
+
+    node, inside = table.parent, {id(table)}
+    while node is not None:
+        inside.add(id(node))
+        with_ = node.args.get("with_") or node.args.get("with")
+        if isinstance(with_, exp.With):
+            for cte in with_.expressions:
+                if id(cte) in inside:
+                    break  # a CTE sees only the CTEs before it
+                alias = cte.args.get("alias")
+                if alias is not None and isinstance(alias.this, exp.Identifier) and key(alias.this) == key(table.this):
+                    return True
+        node = node.parent
+    return False
+
+
 def check(sql: str, *, allowed: frozenset[str] | None = None, dialect: str = "duckdb",
           row_cap: int = ROW_CAP) -> Verdict:
     """Check model SQL. `allowed` defaults to the live allow-list. `dialect`: 'duckdb' or 'postgres'."""
@@ -139,7 +160,6 @@ def check(sql: str, *, allowed: frozenset[str] | None = None, dialect: str = "du
             return refuse("parameters are not allowed in model SQL")
 
     allowed = allowlist.ask_tables() if allowed is None else allowed
-    ctes = {c.alias_or_name.lower() for c in tree.find_all(exp.CTE)}
     used: list[str] = []
     for table in tree.find_all(exp.Table):
         if not isinstance(table.this, exp.Identifier):
@@ -147,7 +167,7 @@ def check(sql: str, *, allowed: frozenset[str] | None = None, dialect: str = "du
         if table.args.get("db") or table.args.get("catalog"):
             return refuse("schema prefixes are not allowed")
         name = table.name.lower()
-        if name in ctes:
+        if reads_cte(table):
             continue
         if allowlist.is_never(name) or name not in allowed:
             return refuse(f"table '{name}' is not allowed")

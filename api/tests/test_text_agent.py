@@ -54,6 +54,14 @@ def test_text_check_rules():
     assert c("", "not_found") and not text_check.check({"status": "not_found", "answer": "", "reason": "none"}, TEXTS, "q")
 
 
+def test_text_check_also_reads_the_reason_and_texts_that_are_not_cited():
+    copied = "If the umpires consider that the condition of the ball has been unfairly changed they shall change it"
+    assert any("copies" in p for p in text_check.check({"status": "not_found", "answer": "", "reason": copied}, TEXTS, "q"))
+    assert any("copies" in p for p in text_check.check({"status": "answered", "answer": copied + " [T1]."}, TEXTS, "q"))
+    two = 'It says "edges to the keeper" and "A brilliant catch at long-on".'
+    assert any("ESPN quotes" in p for p in text_check.check({"status": "refused", "answer": "", "reason": two}, TEXTS, "q"))
+
+
 def test_text_agent_with_tools_and_check():
     def submit(res):
         ref = last(res, "get_rule")["hits"][0]["ref"]

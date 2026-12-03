@@ -47,8 +47,8 @@ function FixtureRow({ f }: { f: Fixture }) {
           {stage && <> · {stage}</>}
         </p>
         <p className="mt-1 text-xs text-muted break-words">
-          {f.venue_id ? (
-            <Link to={`/venues/${f.venue_id}`} className="text-paper underline underline-offset-2">
+          {f.page_venue_id ? (
+            <Link to={`/venues/${f.page_venue_id}`} className="text-paper underline underline-offset-2">
               {f.venue_name ?? 'Venue'}
             </Link>
           ) : (

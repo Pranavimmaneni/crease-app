@@ -1,10 +1,12 @@
 // Routes. Filters ride along in the query string on every page.
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import Layout from './components/Layout'
+import { PageBoundary, PageTitle } from './components/PageShell'
 import { AuthProvider } from './lib/auth'
 import About from './pages/About'
 import Account from './pages/Account'
 import Auction from './pages/Auction'
+import AuctionProof from './pages/AuctionProof'
 import Fixtures from './pages/Fixtures'
 import GamePlan from './pages/GamePlan'
 import More from './pages/More'
@@ -39,6 +41,8 @@ export default function App() {
   return (
     <AuthProvider>
     <BrowserRouter>
+      <PageTitle />
+      <PageBoundary>
       <Routes>
         <Route path="signin" element={<SignIn mode="signin" />} />
         <Route path="signup" element={<SignIn mode="signup" />} />
@@ -54,6 +58,7 @@ export default function App() {
           <Route path="venues/:id" element={<Venue />} />
           <Route path="account" element={<Account />} />
           <Route path="auction" element={<Auction />} />
+          <Route path="auction/proof" element={<AuctionProof />} />
           <Route path="gameplan" element={<GamePlan />} />
           <Route path="fixtures" element={<Fixtures />} />
           <Route path="about" element={<About />} />
@@ -61,6 +66,7 @@ export default function App() {
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>
+      </PageBoundary>
     </BrowserRouter>
     </AuthProvider>
   )

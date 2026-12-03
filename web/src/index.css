@@ -46,6 +46,21 @@
   }
 }
 
+/* A phone zooms in on a text box under 16 px. */
+@media (max-width: 1023px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+/* The search boxes hide their own outline, so the box around them shows the focus. */
+[role="search"]:focus-within,
+input[type="search"]:focus-visible {
+  outline: 3px solid var(--color-volt) !important;
+  outline-offset: 2px;
+}
+
 @layer components {
   /* Display type: names, big numbers, headings. */
   .display {

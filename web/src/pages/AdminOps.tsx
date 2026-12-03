@@ -847,7 +847,10 @@ function PoolUpload({ disabled, onDone }: { disabled: boolean; onDone: () => voi
       onDone()
       setLabel('')
       setFile(null)
-      return `Pool version ${done.pool_version} is stored with ${plural(done.players, 'player')}. It is now active. Store and approve the plans again.`
+      const gap = done.unlinked.length
+        ? ` No data found for ${plural(done.unlinked.length, 'player')} (priced from the base price only): ${done.unlinked.join(', ')}.`
+        : ' Every player has a link to the data.'
+      return `Pool version ${done.pool_version} is stored with ${plural(done.players, 'player')}. It is now active. Store and approve the plans again.${gap}`
     })
   return (
     <div className="border-2 border-ink p-4">

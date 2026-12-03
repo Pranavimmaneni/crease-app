@@ -156,8 +156,8 @@ function Card({ it, inputs, pageIds, who, own }: { it: PlanItem; inputs: InputsE
       <p className="mt-3 text-[14px] leading-snug">{it.text}</p>
       {link && (
         <div className="mt-3">
-          <Link to={link.to} className="label inline-flex min-h-11 items-center text-[11px] text-volt underline underline-offset-4">
-            {link.label} →
+          <Link to={link.to} target="_blank" className="label inline-flex min-h-11 items-center text-[11px] text-volt underline underline-offset-4">
+            {link.label} (new tab) →
           </Link>
           <p className="text-[11px] text-muted">{link.note}</p>
         </div>

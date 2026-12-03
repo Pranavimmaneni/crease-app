@@ -148,18 +148,20 @@ export function Feed({ live }: { live: LiveLot }) {
 const RANK: Record<string, number> = { High: 0, Some: 1, Low: 2 }
 
 /** Who wants this player: AI teams with interest (no limits shown until they drop out), and your own fit. */
-export function Rivals({ live, me }: { live: LiveLot; me: TeamState }) {
+export function Rivals({ live, me }: { live: LiveLot; me: TeamState | null }) {
   const rows = Object.values(live.reasons)
     .filter((r) => r.kind === 'interest')
     .map((r) => ({ r, level: r.fit.priority === 'high' || r.fit.tier === 1 ? 'High' : r.fit.priority === 'medium' ? 'Some' : 'Low' }))
     .sort((x, y) => RANK[x.level] - RANK[y.level] || y.r.slots.purse_per_slot_cr - x.r.slots.purse_per_slot_cr)
-  const mine = gapFor(me, live.lot.player)
+  const mine = me ? gapFor(me, live.lot.player) : null
   return (
     <div>
-      <p className="text-[13px]">
-        <span className="font-bold">You: </span>
-        {mine ? `this fills your ${gapName(mine.role)} gap (${mine.priority}, ${mine.count} to fill).` : 'no gap of yours for this role.'}
-      </p>
+      {me && (
+        <p className="text-[13px]">
+          <span className="font-bold">You: </span>
+          {mine ? `this fills your ${gapName(mine.role)} gap (${mine.priority}, ${mine.count} to fill).` : 'no gap of yours for this role.'}
+        </p>
+      )}
       {rows.length ? (
         <ul className="mt-2 divide-y divide-line text-[13px]">
           {rows.map(({ r, level }) => (

@@ -36,10 +36,10 @@ COMPETITIONS = [
 ]
 PHASES = [(r"\b(power ?play|first six overs|overs 1 (to )?6)\b", 1, "in the powerplay"),
           (r"\b(middle overs|overs 7 (to )?15)\b", 2, "in the middle overs"),
-          (r"\b(death( overs)?|last (four|five|4|5) overs|overs 16 (to )?20)\b", 3, "in the death overs")]
+          (r"\b(death( overs)?|last (five|5) overs|overs 16 (to )?20)\b", 3, "in the death overs")]
 KINDS = [  # (regex, SQL condition on core_ball b, words)
     (r"\b(left arm wrist spin|chinaman)\b", "b.bowl_kind = 'left-arm wrist-spin'", "left-arm wrist spin"),
-    (r"\b(left arm orthodox|slow left arm)\b", "b.bowl_kind = 'left-arm orthodox'", "left-arm orthodox"),
+    (r"\b(left arm orthodox( spin(ners?)?)?|slow left arm( orthodox)?)\b", "b.bowl_kind = 'left-arm orthodox'", "left-arm orthodox"),
     (r"\b(wrist spin(ners?)?)\b", "b.bowler_spin_type = 'wrist'", "wrist spin"),
     (r"\b(finger spin(ners?)?)\b", "b.bowler_spin_type = 'finger'", "finger spin"),
     (r"\b(leg ?spin(ners?)?|leg ?break|leggies?)\b", "b.bowl_kind = 'leg-spin'", "leg-spin"),
@@ -63,6 +63,7 @@ class Entity:
     name: str
     start: int
     team_ids: tuple[int, ...] = ()  # teams: every team_id with the same canonical_team_id
+    end: int = 0  # where the name ends in the normalized question
 
 
 @dataclass
@@ -86,6 +87,9 @@ class Parsed:
     hand_words: str = ""
     min_balls: int | None = None
     top: int | None = None
+    kind_against: bool = False  # the bowling kind comes right after "against", "v" or "facing"
+    hand_against: bool = False  # the same for the batting hand
+    used: list[tuple[int, int]] = field(default_factory=list)  # parts of the text that parse() understood
     unclear_name: bool = False  # a word looked like a name but could not be resolved for sure
 
 
@@ -106,6 +110,22 @@ def _players() -> dict[int, tuple[str, int, str]]:
     return {int(i): (n or s, int(m or 0), norm(n or s).split(" ")[-1] if (n or s) else "")
             for i, s, n, m in ask_warehouse().query(
                 "SELECT player_id, scorecard_name, full_name, n_matches FROM core_player").rows}
+
+
+@lru_cache
+def _roles() -> dict[int, str]:
+    return {int(i): r.lower() for i, r in ask_warehouse().query(
+        "SELECT player_id, playing_role FROM core_player WHERE playing_role IS NOT NULL").rows}
+
+
+def _rate_unclear(p: Parsed, player_id: int) -> bool:
+    """"Bumrah average": for a bowler or an all-rounder this can be the bowling rate."""
+    if _has(p, r"(runs?|scored|score|fift(y|ies)|hundreds?|centur(y|ies)|sixes|fours|batting)"):
+        return False
+    role = _roles().get(player_id, "")
+    if "round" in role:
+        return _has(p, r"(average|dot)")
+    return "bowl" in role
 
 
 @lru_cache
@@ -197,27 +217,36 @@ def parse(question: str) -> Parsed:
     text = norm(question)
     p = Parsed(question=question, text=text)
     for rx, cid, short in COMPETITIONS:
-        if re.search(rx, text):
+        if m := re.search(rx, text):
             p.comp_id, p.comp = cid, short
+            p.used.append(m.span())
             break
     for rx, ph, words in PHASES:
-        if re.search(rx, text):
+        if m := re.search(rx, text):
             p.phase, p.phase_words = ph, words
+            p.used.append(m.span())
             break
+    before = r"(?:\b(against|vs|v|versus|facing|to)\s+)?"
     for rx, cond, words in KINDS:
-        if re.search(rx, text):
-            p.kind_sql, p.kind_words = cond, words
+        if m := re.search(before + f"(?:{rx})", text):
+            p.kind_sql, p.kind_words, p.kind_against = cond, words, bool(m.group(1))
+            p.used.append(m.span())
             break
     for rx, h, words in HANDS:
-        if re.search(rx, text):
-            p.hand, p.hand_words = h, words
+        if m := re.search(before + f"(?:{rx})", text):
+            p.hand, p.hand_words, p.hand_against = h, words, bool(m.group(1))
+            p.used.append(m.span())
             break
-    m = re.search(r"\b(min(imum)?|at least)\s+(\d{2,4})\s+balls\b", text)
-    p.min_balls = int(m.group(3)) if m else None
+    m = re.search(r"\b(min(imum)?( of)?|at least)\s+(\d{2,4})\s+balls( faced| bowled)?\b", text)
+    p.min_balls = int(m.group(4)) if m else None
+    if m:
+        p.used.append(m.span())
     m = re.search(r"\btop\s+(\d{1,2})\b", text)
     p.top = int(m.group(1)) if m else None
+    if m:
+        p.used.append(m.span())
     _parse_seasons(p, text)
-    taken: list[tuple[int, int]] = []
+    taken: list[tuple[int, int]] = list(p.used)  # "ali" in "syed mushtaq ali" is not a player
     skip = re.compile("|".join(rx for rx, *_ in COMPETITIONS + PHASES + KINDS + HANDS))
     for gram, start in _grams(text):
         span = (start, start + len(gram))
@@ -231,6 +260,8 @@ def parse(question: str) -> Parsed:
         if ent is None:
             continue
         taken.append(span)
+        ent.end = span[1]
+        p.used.append(span)
         bucket = {"player": p.players, "team": p.teams, "venue": p.venues}[ent.kind]
         if all(e.id != ent.id for e in bucket):
             bucket.append(ent)
@@ -246,15 +277,22 @@ def _parse_seasons(p: Parsed, text: str) -> None:
         a, b = int(m.group(1)), int(f"{m.group(2) or str(m.group(1))[:2]}{m.group(3)}")
         if p.comp_id and b == a + 1 and f"{a}-{str(b)[2:]}" in {k for c, k, *_ in _seasons() if c == p.comp_id}:
             p.season_keys, p.season_words = [f"{a}-{str(b)[2:]}"], f"{a}-{str(b)[2:]}"
+            p.used.append(m.span())
             return
         if b >= a:
             years = list(range(a, b + 1))
+            p.used.append(m.span())
     if not years:
         m = re.search(r"\b(since|from|after)\s+(20\d\d)\b", text)
         if m:
-            p.date_from, p.season_words = f"{m.group(2)}-01-01", f"since {m.group(2)}"
+            first = int(m.group(2)) + (1 if m.group(1) == "after" else 0)
+            p.date_from, p.season_words = f"{first}-01-01", f"since {first}"
+            p.used.append(m.span())
             return
-        years = [int(y) for y in re.findall(r"\b(20\d\d)\b", text)][:1]
+        m = re.search(r"\b(20\d\d)\b", text)  # a second year stays unread, so no template answers (see unread())
+        if m:
+            years = [int(m.group(1))]
+            p.used.append(m.span())
     if not years:
         return
     p.season_words = str(years[0]) if len(years) == 1 else f"{years[0]}-{str(years[-1])[2:]}"
@@ -366,6 +404,69 @@ def _has(p: Parsed, rx: str) -> bool:
     return re.search(rx, p.text) is not None
 
 
+# Words that do not change what is asked. "against", "between", "before", "by" + a hand, "last", "won" are not here.
+PLAIN = r"a|an|the|of|in|on|at|to|for|by|with|is|are|was|were|has|have|had|did|does|do|his|her|their|who|what|which|" \
+        r"how|many|much|and|s|show|me|tell|give|list|please|player|players|t20|t20s|cricket|all time|ever|" \
+        r"history|career|overall|data|record|records|stats|numbers|matches|games"
+BATTER, BOWLER = r"batters?|batsm[ae]n|batting", r"bowlers?|bowling"
+SCORED = r"scored|score|scores|scoring|made|make|makes|hit|hits|got"
+TAKEN = r"taken|took|take|takes|got|bowled"
+# template: (words it may read, filters it uses). Any other word or filter sends the question to the agent.
+READS: dict[str, tuple[str, str]] = {
+    "player_batting": (rf"runs?|strike rates?|sr|average|half|fift(y|ies)|hundreds?|centur(y|ies)|sixes|fours|rate|"
+                       rf"boundar(y|ies)|percentages?|percent|pct|dot balls?|total|balls faced|faced|{SCORED}|{BATTER}",
+                       "kind phase"),
+    "player_bowling": (rf"wickets?|econ|economy|rate|average|strike rate|dot balls?|percentages?|percent|pct|total|"
+                       rf"balls bowled|{TAKEN}|{BOWLER}", "hand phase"),
+    "head_to_head": (r"vs|v|versus|against|head to head|h2h|faces?|faced|facing|runs?|strike rate|sr|dismissals?|"
+                     r"dismissed|outs?|times|matchup|balls|against each other", "phase"),
+    "who_dismisses": (r"most|gets|got|get|out|dismisses|dismissed|dismiss|nemesis|bunny|often|times|bowlers?|wicket",
+                      "phase top"),
+    "dismissal_types": (r"dismissals?|types?|gets?|got|been|out|modes?|ways?|usually|dismissed", "phase"),
+    "most_runs": (rf"most|runs|top|run|scorers?|leading|highest|total|{SCORED}|{BATTER}", "kind phase min top"),
+    "most_wickets": (rf"most|wickets|wicket|top|takers?|leading|highest|total|{TAKEN}|{BOWLER}", "hand phase min top"),
+    "most_sixes": (rf"most|sixes|total|{SCORED}|{BATTER}", "kind phase min top"),
+    "most_fours": (rf"most|fours|total|{SCORED}|{BATTER}", "kind phase min top"),
+    "best_strike_rate": (rf"best|highest|strike rates?|fastest|scorers?|scor(es?|ed)|top|{BATTER}", "kind phase min top"),
+    "best_economy": (rf"most|best|lowest|econom(y|ies)|economical|tightest|rates?|top|{BOWLER}", "hand phase min top"),
+    "most_dots": (rf"most|dot balls|total|{BOWLER}|bowled", "hand phase min top"),
+    "highest_score": (rf"highest|individual|personal|best|innings|scores?|scored|{BATTER}", "top"),
+    "best_figures": (rf"best|figures|innings|{BOWLER}", "top"),
+    "most_hundreds": (rf"most|hundreds|centuries|tons|{SCORED}|{BATTER}", "top"),
+    "most_fifties": (rf"most|fifties|half|centuries|{SCORED}|{BATTER}", "top"),
+    "fastest_fifty": (rf"fastest|fifty|50|half century|balls|{SCORED}|{BATTER}", "top"),
+    "hat_tricks": (r"hat|hattricks?|tricks?|there|been|taken|took|bowlers?", ""),
+    "most_pom": (r"most|match|of the|awards?|pom|man|motm|won|winners?", "top"),
+    "season_winner": (r"won|win|winners?|champions?|title|trophy|final|tournament|league", ""),
+    "highest_total": (r"highest|biggest|largest|team|teams|totals?|scores?|innings|scored", "top"),
+    "lowest_total": (r"lowest|smallest|team|teams|totals?|scores?|innings|scored", "top"),
+    "team_record": (r"won|win|wins|play|played", ""),
+    "venue_first_innings": (r"average|first|1st|innings|scores?|totals?|par|batting|bat|team|teams", ""),
+    "venue_chase": (r"chas\w*|bowl|field|bowling|fielding|first|wins?|won|winning|percentages?|percent|pct|rates?|"
+                    r"success|successful|often|teams?|sides?", ""),
+    "caps": (r"capped|caps|debut(ed)?|when|make", ""),
+}
+READS["batter_at_venue"], READS["bowler_at_venue"] = READS["player_batting"], READS["player_bowling"]
+
+
+def unread(p: Parsed, template: str) -> str:
+    """The part of the question that this template would ignore. Not empty: the template must not answer."""
+    words, uses = READS[template]
+    if p.kind_sql and ("kind" not in uses or not p.kind_against):
+        return p.kind_words
+    if p.hand and ("hand" not in uses or not p.hand_against):
+        return p.hand_words
+    for name, value in (("phase", p.phase), ("min", p.min_balls), ("top", p.top)):
+        if value and name not in uses:
+            return name
+    chars = list(p.text)
+    for start, end in p.used:  # spans can overlap, so each character is marked, not cut
+        chars[start:end] = "|" * (end - start)
+    left = "".join(chars)
+    more = "|seasons?|year|edition" if p.season_words else ""
+    return re.sub(rf"\b({words}|{PLAIN}{more})\b|\|", " ", left).strip()
+
+
 BATTING_WORDS = r"\b(runs?|scored|score|strike rate|sr|batting average|average|fift(y|ies)|hundreds?|centur(y|ies)|" \
                 r"sixes|fours|boundar(y|ies)|boundary percentage|dot ball|batting)\b"
 BOWLING_WORDS = r"\b(wickets?|economy|econ|bowling average|bowling strike rate|dot balls? bowled|bowling|bowled|" \
@@ -398,8 +499,8 @@ FROM core_ball b WHERE b.batter_id = :pid AND {where}"""
              (r"\bfift(y|ies)|half centur", "fifties", "fifties"), (r"\bsixes\b", "sixes", "sixes"), (r"\bfours\b", "fours", "fours"),
              (r"\baverage\b", "average", "batting average")]
     big, label = next(((c, lbl) for rx, c, lbl in focus if _has(p, rx)), ("runs", "runs"))
-    if p.phase and big in ("hundreds", "fifties"):
-        return None  # milestones are per innings, not per phase
+    if big in ("hundreds", "fifties") and (p.phase or p.kind_sql):
+        return None  # milestones are per innings, not per phase or bowling kind
     return TemplateAnswer("player_batting", f"{x.name} batting", "", sql, params, [], [], big_label=label,
                           big_value=big, balls_sql=f"SELECT b.delivery_id FROM core_ball b WHERE b.batter_id = :pid "
                                                    f"AND b.is_ball_faced AND {where}", balls_params=dict(params),
@@ -495,9 +596,11 @@ GROUP BY b.wicket_kind ORDER BY n DESC, b.wicket_kind"""
     return TemplateAnswer("dismissal_types", f"How {x.name} gets out", "", sql, params, [], [], "n", "dismissals")
 
 
-def _at_venue(p: Parsed, bowling: bool) -> TemplateAnswer:
+def _at_venue(p: Parsed, bowling: bool) -> TemplateAnswer | None:
     x, v = p.players[0], p.venues[0]
     t = _player_bowling(p) if bowling else _player_batting(p)
+    if t is None:
+        return None
     t.sql = t.sql.replace("FROM core_ball b WHERE", "FROM core_ball b WHERE b.venue_id = :vid AND", 1)
     t.balls_sql = t.balls_sql.replace("FROM core_ball b WHERE", "FROM core_ball b WHERE b.venue_id = :vid AND", 1)
     if not bowling:  # the subqueries (outs, fifties, hundreds) must also be at the venue
@@ -515,7 +618,8 @@ LEADERS = {  # name: (regex, per-player SQL expression, label, is_batting, order
                      "SUM(b.bowler_wickets)", "wickets", False, "DESC"),
     "most_sixes": (r"\bmost sixes\b", "SUM(CASE WHEN b.is_six THEN 1 ELSE 0 END)", "sixes", True, "DESC"),
     "most_fours": (r"\bmost fours\b", "SUM(CASE WHEN b.is_four THEN 1 ELSE 0 END)", "fours", True, "DESC"),
-    "best_strike_rate": (r"\b(best|highest) strike rates?\b|\bfastest scorers?\b",
+    "best_strike_rate": (r"\b(best|highest) strike rates?\b|\bfastest scorers?\b|\bscor(es?|ed) (the )?fastest\b|"
+                         r"\bfastest (at|in) the (death|power ?play|middle)",
                          f"ROUND(100.0 * SUM(b.runs_batter) / NULLIF({FACED}, 0), 1)", "strike rate", True, "DESC"),
     "best_economy": (r"\b(best|lowest) econom(y|ies)\b|\bmost economical\b|\btightest\b",
                      f"ROUND(6.0 * SUM(b.bowler_runs) / NULLIF({LEGAL}, 0), 2)", "economy", False, "ASC"),
@@ -705,7 +809,12 @@ FROM core_player WHERE player_id = :pid"""
 # ---------------------------------------------------------------- match
 
 def match(p: Parsed) -> TemplateAnswer | None:
-    """One template, or None (then the agent answers)."""
+    """One template, or None (then the agent answers). A template answers only when it reads the whole question."""
+    t = _match(p)
+    return None if t is None or unread(p, t.template) else t
+
+
+def _match(p: Parsed) -> TemplateAnswer | None:
     if p.unclear_name or _has(p, r"\b(women|odi|test match|tests)\b") and not _has(p, r"\bcapped\b"):
         return None
     if _has(p, r"\b(line|length|yorker|wagon|zone|shot|speed|kph|pace of|weather|dew|commentary|beaten|"
@@ -718,6 +827,8 @@ def match(p: Parsed) -> TemplateAnswer | None:
     has_rate = _has(p, RATE_OR_MULTI)
 
     if np_ == 1 and nt == 0 and _has(p, r"\b(capped|caps|debut(ed)?)\b"):
+        if _has(p, r"\bhow many\b") or p.season_words or nv or p.comp not in (None, "T20I"):
+            return None  # the table has the first match in each format, not the number of caps or a league debut
         return _caps(p)
     if np_ == 2 and nt == 0 and nv == 0 and _has(p, r"\b(vs|v|versus|against|head to head|h2h|face|faced|facing)\b"):
         return _head_to_head(p)
@@ -731,7 +842,7 @@ def match(p: Parsed) -> TemplateAnswer | None:
         batting = _has(p, BATTING_WORDS) and not _has(p, r"\b(wickets?|economy|bowling)\b")
         if bowling == batting:
             return None
-        if p.kind_sql and bowling:
+        if batting and _rate_unclear(p, p.players[0].id):
             return None
         if nv == 1:
             return _at_venue(p, bowling)
@@ -764,7 +875,7 @@ def match(p: Parsed) -> TemplateAnswer | None:
             return _team_totals(p, lowest=False)
         if _has(p, r"\b(lowest|smallest) (team )?totals?\b"):
             return _team_totals(p, lowest=True)
-    if nt == 1 and np_ == 0 and nv == 0 and _has(p, r"\bhow many (matches|games)\b.*\b(win|won|play|played|lose|lost)\b"):
+    if nt == 1 and np_ == 0 and nv == 0 and _has(p, r"\bhow many (matches|games)\b.*\b(win|won|play|played)\b"):
         if not (p.season_keys or p.date_from or p.comp):
             return None
         return _team_record(p)
@@ -814,7 +925,7 @@ def _sentence(t: TemplateAnswer, p: Parsed, cols: list[str], rows: list[list]) -
             return ""
         a, b = p.players[0].name, p.players[1].name
         return (f"{a} has scored {r['runs']} runs off {r['balls']} balls against {b} {scope_words(p, with_kind=False)}, "
-                f"strike rate {r['strike_rate']}, out {r['dismissals']} times to him ({r['matches']} matches).")
+                f"strike rate {r['strike_rate']}, out {r['dismissals']} times to {b} ({r['matches']} matches).")
     if t.template == "who_dismisses":
         return (f"{r['bowler']} has dismissed {p.players[0].name} most often {scope_words(p, with_kind=False)}: "
                 f"{r['dismissals']} times in {r['balls']} balls.")
@@ -845,7 +956,8 @@ def _sentence(t: TemplateAnswer, p: Parsed, cols: list[str], rows: list[list]) -
         return f"{p.teams[0].name} won {r['won']} of {r['played']} matches {scope_words(p, with_kind=False)}{nr}{tied}."
     if t.template in ("highest_total", "lowest_total"):
         word = "lowest completed" if t.template == "lowest_total" else "highest"
-        return (f"The {word} total {scope_words(p, with_kind=False)} is {r['runs']}/{r['wickets']} by {r['team']} "
+        where = (f"at {p.venues[0].name} " if p.venues else "") + (f"by {p.teams[0].name} " if p.teams else "")
+        return (f"The {word} total {where}{scope_words(p, with_kind=False)} is {r['runs']}/{r['wickets']} by {r['team']} "
                 f"v {r['opponent']} on {r['match_date']}.")
     if t.template == "season_winner":
         if len(rows) == 1:

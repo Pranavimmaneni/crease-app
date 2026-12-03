@@ -24,6 +24,7 @@ class ModelError(RuntimeError):
     def __init__(self, message: str, *, retryable: bool = False, kind: str = "error"):
         super().__init__(message)
         self.retryable = retryable
+        self.spent = None  # LoopResult of the turns before the error (app/llm/loop.py)
         self.kind = kind  # 'auth', 'rate_limit', 'bad_request', 'server', 'network', 'config', 'error'
 
 

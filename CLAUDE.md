@@ -25,7 +25,7 @@ docs/
 ```
 
 ## Data
-- Clean data is NOT in this repo. It is in the sister folder `../crease-data/master/` (`csv/` for COPY, `parquet/` for pandas). 13 tables, 1,222,887 deliveries.
+- Clean data is NOT in this repo. It is in `~/Downloads/crease-data/` (the folder in `../crease-data` on the Desktop is an old copy; do not use it). Freeze 2 (2 Dec 2026): 8,740 matches, 1,999,338 balls. The Phase 1 pages on Neon still use 5,282 matches and 1,222,887 balls.
 - Never commit data files, `.env` or keys. Add them to `.gitignore`.
 - Database: PostgreSQL 18 on Neon. Connection strings come from `.env` (see `.env.example`).
 - For quick local checks without Postgres, DuckDB can query the Parquet files directly.
@@ -95,3 +95,9 @@ docs/
 - Mock auction: pool and price model `api/app/auction/pool.py`, `valuation.py` (numpy quantile boosting; train 2018-24, test 2025-26), team plans by rules `plans.py`, routes `api/app/routers/auction.py`. Engine in the browser `web/src/auction/engine.ts`; tests `npm --prefix web run test:engine` (real data after `api/.venv/Scripts/python.exe api/scripts/dump_auction_state.py`, which writes outside git).
 - Fixtures and About: `api/app/routers/info.py`; pages `web/src/pages/Fixtures.tsx`, `About.tsx`.
 - Model-free tests: `api/.venv/Scripts/python.exe -m pytest api/tests/test_sqlguard.py api/tests/test_stats_tools.py api/tests/test_llm_adapter.py api/tests/test_gate_30.py api/tests/test_lean_index.py api/tests/test_stats_agent.py api/tests/test_templates_v2.py api/tests/test_text_agent.py api/tests/test_gameplan.py`
+
+## Project source of truth
+- At the start of each task, read ~/Downloads/crease-data/CREASE_MASTER.md (sections 0, 2, 18, 19).
+- When you change a decision, a schema, a model, a threshold or the status, update the master file
+  in the same task: the relevant section, plus one line in sections 18 and 21.
+- If the master file and the code disagree, say so and ask me which one is right.

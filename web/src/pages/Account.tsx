@@ -45,14 +45,14 @@ export default function Account() {
         <div className="bg-volt p-5 text-ink">
           <p className="label text-[11px]">New questions left today</p>
           <p className="display mt-2 text-[64px]">
-            {quota?.left ?? '–'}
-            <span className="text-[28px]"> of {quota?.limit ?? 10}</span>
+            {quota && quota.limit === null ? 'No limit' : (quota?.left ?? '–')}
+            {quota?.limit != null && <span className="text-[28px]"> of {quota.limit}</span>}
           </p>
           <p className="mt-2 text-[13px]">Resets at midnight New York time. Popular and saved questions don't count.</p>
         </div>
         <div className="flex flex-col justify-between gap-3 bg-surface p-5">
           <p className="text-sm text-paper/85">
-            {user.role === 'admin' ? 'You are an admin.' : 'Free account.'} To change your password, ask the Crease
+            {user.role === 'admin' ? 'You are an admin.' : user.role === 'analyst' ? 'You are an analyst.' : 'Free account.'} To change your password, ask the Crease
             admin.
           </p>
           <div className="flex flex-wrap gap-2">

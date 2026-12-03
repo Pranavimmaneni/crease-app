@@ -43,7 +43,7 @@ def main() -> int:
                                [(h.meta["doc_type"], h.meta.get("rule_no") or h.meta.get("term")) for h in hits[:3]]))
     lines = [f"# Lean index retrieval eval: {len(ev)} questions, k = 5", "",
              f"Index: {ix.manifest['chunks']:,} chunks ({ix.manifest['dense_chunks']:,} with vectors), built "
-             f"{ix.manifest['built_at']} from the 23 Nov corpus. Weights (a priori): {ix.manifest['weights']}.", "",
+             f"{ix.manifest['built_at']}. Weights (a priori): {ix.manifest['weights']}.", "",
              "| mode | recall@5 | MRR | full index recall@5 | full index MRR | p50 ms | p90 ms |", "|---|---|---|---|---|---|---|"]
     for mode in MODES:
         r = [x for x in rows if x[0] == mode]

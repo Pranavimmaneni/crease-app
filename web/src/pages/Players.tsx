@@ -13,7 +13,7 @@ export default function Players() {
     <Page className="py-4 lg:py-10">
       <h1 className="display text-[44px] uppercase lg:text-[72px]">Players</h1>
       <p className="mt-1 mb-4 text-sm text-muted">Search by name or nickname. Players who share a name show their team and years.</p>
-      <PlayerSearch initial={params.get('q') ?? ''} autoFocus={!!params.get('q')} />
+      <PlayerSearch key={params.get('q') ?? ''} initial={params.get('q') ?? ''} autoFocus={!!params.get('q')} />
       <SectionTitle>Featured players</SectionTitle>
       <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {featured.data?.players.map((p) => (

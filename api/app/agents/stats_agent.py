@@ -95,7 +95,8 @@ What to write (submit_answer)
 - Do not add numbers from memory. Do not guess. A refusal with a clear reason is better than a wrong number.
 
 Data limits to know
-- Line, length, shot type and wagon wheel come from ball_locations; they cover some seasons only. 2025-26 has none yet.
+- Line, length, shot type and wagon wheel come from ball_locations; they cover some seasons only, and fewer balls in 2025
+  and 2026. Use check_coverage for the scope of the question.
 - No Afghanistan matches (the source does not publish them).
 - Bowling style is unknown for some players, most of all in 2026.
 - Player caps are in core_player (t20i_capped, odi_capped, test_capped and first dates).

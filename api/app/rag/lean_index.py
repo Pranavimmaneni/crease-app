@@ -418,6 +418,7 @@ class LeanIndex:
         k = max(1, min(k, self.n))
         top = np.argpartition(-total, k - 1)[:k]
         top = top[np.argsort(-total[top])]
+        top = [i for i in top if mask[i]]  # fewer than k when the filters leave fewer
         return [self._hit(int(i), float(total[i]), r, query, {c: float(v[i]) for c, v in used.items()})
                 for r, i in enumerate(top, 1)]
 

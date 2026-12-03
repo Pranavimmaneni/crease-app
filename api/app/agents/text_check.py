@@ -37,6 +37,7 @@ def refs_in(text: str) -> list[str]:
 def check(submission: dict, texts: dict[str, dict], question: str) -> list[str]:
     status = submission.get("status")
     answer = submission.get("answer") or ""
+    reason = submission.get("reason") or ""  # shown to the user when there is no answer
     problems: list[str] = []
     refs = refs_in(answer)
     unknown = [r for r in refs if r not in texts]
@@ -46,10 +47,13 @@ def check(submission: dict, texts: dict[str, dict], question: str) -> list[str]:
         problems.append("cite each claim with a ref in square brackets, for example [T1]")
     cited = {r: texts[r] for r in refs if r in texts}
 
-    quotes = [m.group(1) for m in _QUOTED.finditer(answer)]
+    quotes = [(m.group(1), cited) for m in _QUOTED.finditer(answer)]
+    quotes += [(m.group(1), texts) for m in _QUOTED.finditer(reason)]
     espn = 0
-    for q in quotes:
-        source = next((t for t in cited.values() if _contains(t["text"], q)), None)
+    for q, allowed in quotes:
+        source = next((t for t in allowed.values() if _contains(t["text"], q)), None)
+        if source is None and allowed is texts:
+            continue  # words of the question in quotation marks; a long copy is found below
         if source is None:
             problems.append(f'the quote "{q[:60]}" is not in any cited text: quote exactly, or paraphrase')
             continue
@@ -61,10 +65,10 @@ def check(submission: dict, texts: dict[str, dict], question: str) -> list[str]:
     if espn > 1:
         problems.append(f"{espn} ESPN quotes: at most one per answer; paraphrase the rest")
 
-    outside = _QUOTED.sub(" ", answer)
+    outside = _QUOTED.sub(" ", answer) + " . " + _QUOTED.sub(" ", reason)
     ow = _words(outside)
     grams = {" ".join(ow[i:i + COPY_RUN]) for i in range(len(ow) - COPY_RUN + 1)}
-    for ref, t in cited.items():
+    for ref, t in texts.items():  # every retrieved text: also one that the answer does not cite
         if t["licence"] in FREE or not grams:
             continue
         cw = " ".join(_words(t["text"]))

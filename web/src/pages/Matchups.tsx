@@ -14,6 +14,7 @@ export default function Matchups() {
   const profile = useApi<Profile>(`/api/players/${id}`)
   const data = useApi<MatchupData>(`/api/matchups/${id}${query(filters)}`)
   const m = data.data
+  if (profile.error) return <Page><ErrorBox message={profile.error} /></Page>
   const weak = m?.weakest_cell
   return (
     <>

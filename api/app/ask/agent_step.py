@@ -51,6 +51,14 @@ def log_agent_run(conn: Connection, query_id: int, agent: str, model: str | None
         )
 
 
+def log_failed_run(conn: Connection, query_id: int, agent: str, error: ModelError, ms: int) -> None:
+    """The cost of the turns before a model error, so that the daily spend cap sees it."""
+    spent = error.spent
+    if spent is not None and spent.models:
+        log_agent_run(conn, query_id, agent, ", ".join(spent.models), spent.usage, spent.cost_usd, None,
+                      f"model_error:{error.kind}", ms)
+
+
 def rows_hash(columns: list, rows: list) -> str:
     return hashlib.sha256(json.dumps([columns, rows], default=str, separators=(",", ":")).encode()).hexdigest()
 
@@ -114,8 +122,11 @@ def run_text(conn: Connection, result, question: str, provider, query_id: int, e
     try:
         a = text_agent.answer(question, provider)
     except ModelError as error:
+        log_failed_run(conn, query_id, "rag", error, elapsed())
+        from app.ask.pipeline import NOT_COUNTED
+
         result.status, result.message = "failed", "Ask could not reach the model. Please try again."
-        finish(conn, query_id, "failed", None, f"model: {error.kind}", None, elapsed())
+        finish(conn, query_id, "failed", None, f"{NOT_COUNTED}model: {error.kind}", None, elapsed())
         return
     result.model = ", ".join(a.models) or None
     log_agent_run(conn, query_id, "rag", result.model, a.usage, a.cost_usd, a.tool_calls, a.loop_status, a.ms)
@@ -158,8 +169,11 @@ def run(conn: Connection, result, question: str, provider, query_id: int, elapse
     try:
         a = stats_agent.answer(question, provider)
     except ModelError as error:
+        log_failed_run(conn, query_id, "stats", error, elapsed())
+        from app.ask.pipeline import NOT_COUNTED
+
         result.status, result.message = "failed", "Ask could not reach the model. Please try again."
-        finish(conn, query_id, "failed", None, f"model: {error.kind}", None, elapsed())
+        finish(conn, query_id, "failed", None, f"{NOT_COUNTED}model: {error.kind}", None, elapsed())
         return
     result.model = ", ".join(a.models) or None
     log_agent_run(conn, query_id, "stats", result.model, a.usage, a.cost_usd, a.tool_calls, a.loop_status, a.ms)

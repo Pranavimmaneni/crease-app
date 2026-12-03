@@ -73,7 +73,7 @@ def test_get_schema_refuses_tables_off_the_allow_list():
 
 def test_check_coverage_gives_a_note_below_90_percent():
     r, _ = call(ctx(), "check_coverage", {"layer": "line_length", "competition": "IPL", "season_key": "2025"})
-    assert r["pct"] == 0.0 and r["coverage_note"].startswith("Coverage note")
+    assert r["pct"] == 1.5 and r["coverage_note"].startswith("Coverage note")  # freeze 2: 253 of 17,285 balls
     r, _ = call(ctx(), "check_coverage", {"layer": "balls", "competition": "IPL"})
     assert r["pct"] == 100.0 and r["coverage_note"] is None
     r, err = call(ctx(), "check_coverage", {"layer": "balls", "competition": "XYZ"})

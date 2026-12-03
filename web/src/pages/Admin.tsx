@@ -142,7 +142,7 @@ function DataHealth() {
         <div className="flex flex-wrap items-center gap-4">
           <h2 className="display text-[30px] uppercase">Data loads</h2>
           <p className="flex-1 text-[13px] text-[#4b5260]">
-            Loads run from the command line (db/load.py). The button arrives in Phase 2.
+            Loads run from the command line (db/load.py), not from this page.
           </p>
           <button disabled className="display h-12 cursor-not-allowed bg-ink px-5 text-[20px] text-white uppercase opacity-40">
             Run data load

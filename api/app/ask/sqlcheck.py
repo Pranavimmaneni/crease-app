@@ -11,11 +11,13 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import ParseError
 
+from app.data.sqlguard import reads_cte
+
 MAX_ROWS = 200
 
 CRICKET_TABLES = {
     "competitions", "teams", "venues", "venue_aliases", "bowling_styles", "players", "matches",
-    "match_players", "innings", "deliveries", "wickets", "ball_locations", "commentary", "bowling_groups",
+    "match_players", "innings", "deliveries", "wickets", "ball_locations", "bowling_groups",
 }
 VIEWS = {"mv_batter_phase", "mv_bowler_phase", "mv_pitch_map", "mv_batter_venue", "mv_venue_season",
          "mv_innings_totals"}
@@ -72,14 +74,15 @@ def check(sql: str) -> Checked:
         if isinstance(node, FORBIDDEN_NODES):
             return Checked(False, reason=f"{type(node).__name__.upper()} is not allowed")
 
-    cte_names = {cte.alias_or_name.lower() for cte in tree.find_all(exp.CTE)}
+    if any(w.args.get("recursive") for w in tree.find_all(exp.With)):
+        return Checked(False, reason="recursive CTEs are not allowed")
     for table in tree.find_all(exp.Table):
         if not isinstance(table.this, exp.Identifier):
             return Checked(False, reason="table functions are not allowed")
         if table.db or table.catalog:
             return Checked(False, reason="schema prefixes are not allowed")
         name = table.name.lower()
-        if name not in CRICKET_TABLES | VIEWS | cte_names:
+        if not reads_cte(table) and name not in CRICKET_TABLES | VIEWS:
             return Checked(False, reason=f"table '{name}' is not allowed")
 
     for func in tree.find_all(exp.Func):

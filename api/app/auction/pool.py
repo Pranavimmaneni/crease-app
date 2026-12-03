@@ -20,7 +20,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from app import appsettings
-from app.auction import sell
+from app.auction import backtest, sell
 from app.auction import valuation as val
 from app.data.warehouse import duckdb_path, page_warehouse
 
@@ -124,8 +124,11 @@ def build_derived(model: val.PriceModel | None = None, history: val.History | No
                              if r["last_auction_outcome"] else None),
         })
     players.sort(key=lambda p: (-p["p50"], p["name"]))
+    widths = sorted(p["p90"] / p["p10"] for p in players if p["p10"] > 0)
     card = {**model.card, "sell_model": seller[1] if seller else None, "left_out": left_out,
-            "expected_sold": round(sum(p["p_sell"] for p in players), 1)}
+            "expected_sold": round(sum(p["p_sell"] for p in players), 1),
+            "pool_band_width_median": round(widths[len(widths) // 2], 2) if widths else None,
+            "real_auctions": backtest.real_reference(h, model, wh)}
     return {"pool_version": 1, "label": DERIVED_LABEL, "source": "derived", "players": players,
             "model_card": card}
 
@@ -134,7 +137,7 @@ def derived_pool() -> dict:
     with _lock:
         if "derived" in _cache:
             return _cache["derived"]
-        path = cache_dir() / "pool_v1_sell.json"  # v1 + sell model; rebuilt when the warehouse or model changes
+        path = cache_dir() / "pool_v1_ref.json"  # v1 + sell model + real-auction reference; rebuilt when the warehouse or model changes
         newest = max(duckdb_path().stat().st_mtime,
                      sell.MODEL_PATH.stat().st_mtime if sell.MODEL_PATH.exists() else 0)
         if path.exists() and path.stat().st_mtime >= newest:
@@ -185,7 +188,7 @@ def parse_upload(text: str) -> list[dict]:
     if not CSV_COLUMNS <= cols:
         raise PoolError(f"The CSV needs the columns {', '.join(sorted(CSV_COLUMNS))}.")
     yes = lambda v: str(v or "").strip().lower() in ("1", "y", "yes", "true")  # noqa: E731
-    out = []
+    out, seen = [], set()
     for n, raw in enumerate(reader, start=2):
         r = {k.strip().lower(): (v or "").strip() for k, v in raw.items() if k}
         if not r.get("name"):
@@ -196,6 +199,12 @@ def parse_upload(text: str) -> list[dict]:
             base = float(r["base_cr"]) if r.get("base_cr") else None
         except ValueError:
             raise PoolError(f"Row {n}: player_id and base_cr must be numbers.") from None
+        if base is not None and not 0.1 <= base <= 50:  # also refuses nan and inf
+            raise PoolError(f"Row {n}: base_cr must be from 0.1 to 50 (crore).")
+        key = pid if pid is not None else r["name"].lower()
+        if key in seen:
+            raise PoolError(f"Row {n}: {r['name']} is in the list twice.")
+        seen.add(key)
         out.append({"player_id": pid, "name": r["name"][:80], "overseas": yes(r.get("overseas")),
                     "capped": yes(r.get("capped")) if r.get("capped") else None, "role": role,
                     "nationality": r.get("nationality") or None, "base_cr": base,
@@ -203,6 +212,44 @@ def parse_upload(text: str) -> list[dict]:
     if not 20 <= len(out) <= 1000:
         raise PoolError("A pool needs from 20 to 1000 players.")
     return out
+
+
+def link_upload(rows: list[dict]) -> list[str]:
+    """Fill player_id from the name when one player in the data has exactly that name. Returns the names that have
+    no link. A link is refused when India/overseas in the register does not agree with the data."""
+    from app.ask.templates_v2 import norm
+
+    wh = page_warehouse()
+    country = {int(i): c for i, c in wh.query("SELECT player_id, country FROM core_player", max_rows=None).rows}
+    by_name: dict[str, set[int]] = {}
+    for a, i in wh.query("SELECT alias_norm, entity_id FROM ref_aliases WHERE entity_type = 'player'",
+                         max_rows=None).rows:
+        by_name.setdefault(a, set()).add(int(i))
+    agrees = lambda pid, r: pid in country and (  # noqa: E731
+        country[pid] is None or (country[pid] == "India") != r["overseas"])
+    used = {r["player_id"] for r in rows if r["player_id"] is not None}
+    unlinked = []
+    for r in rows:
+        if r["player_id"] is None:
+            ids = [i for i in by_name.get(norm(r["name"]), ()) if agrees(i, r)] if " " in norm(r["name"]) else []
+            if len(ids) == 1 and ids[0] not in used:
+                r["player_id"] = ids[0]
+                used.add(ids[0])
+        elif not agrees(r["player_id"], r):
+            r["player_id"] = None
+        if r["player_id"] is None:
+            unlinked.append(r["name"])
+    return unlinked
+
+
+def upload_card(players: list[dict]) -> dict | None:
+    """The price model's own facts, with the numbers about the pool made again for this pool."""
+    base = derived_pool().get("model_card")
+    if not base:
+        return None
+    widths = sorted(p["p90"] / p["p10"] for p in players if p["p10"] > 0)
+    return {**base, "left_out": [], "expected_sold": round(sum(p["p_sell"] for p in players), 1),
+            "pool_band_width_median": round(widths[len(widths) // 2], 2) if widths else None}
 
 
 def build_from_upload(rows: list[dict]) -> list[dict]:
@@ -228,7 +275,8 @@ def build_from_upload(rows: list[dict]) -> list[dict]:
         players.append({"id": int(r["player_id"] or 2_000_000 + i), "player_id": r["player_id"], "name": r["name"],
                         "nationality": r["nationality"], "overseas": r["overseas"], "capped": bool(capped),
                         "role": r["role"], "bowl": r["bowl"], "bowl_kind": None, "bat_hand": None,
-                        "age": facts["age"] if r["player_id"] else None, "reason": "Official register",
+                        "age": facts["age"] if r["player_id"] else None, 
+                        "reason": "Official register" if r["player_id"] else "Official register, no data found",
                         "last_team": None, "last_price_cr": facts["last_price_cr"], "base_cr": base,
                         "p10": max(p10, base), "p50": max(p50, base), "p90": max(p90, base),
                         "form": {"matches_24m": None, "runs_24m": None, "sr_24m": facts["bat_sr"],

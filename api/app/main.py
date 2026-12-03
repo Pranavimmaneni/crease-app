@@ -1,10 +1,11 @@
 """Crease API. Run: uvicorn app.main:app --reload"""
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 
 from app.ask.runner import close_ask_pool
-from app.db import close_pool
+from app.data import warehouse
+from app.db import close_pool, connection
 from app.routers import admin, admin_ops, ask, auction, auth, gameplan, info, pages
 
 
@@ -13,6 +14,7 @@ async def lifespan(app: FastAPI):
     yield
     close_pool()
     close_ask_pool()
+    warehouse.close_all()
 
 
 app = FastAPI(title="Crease API", lifespan=lifespan)
@@ -29,4 +31,23 @@ app.include_router(info.router)
 
 @app.get("/api/health")
 def health() -> dict:
+    """Render restarts the API when this fails, so a database that sleeps does not fail it."""
     return {"status": "ok"}
+
+
+@app.get("/api/ready")
+def ready(response: Response) -> dict:
+    """What works now: the app database and the warehouse. 503 when one is down. No secrets, no error text."""
+    out = {"database": False, "warehouse": False}
+    try:
+        with connection(timeout=5) as conn:
+            out["database"] = conn.execute("SELECT 1 AS ok").fetchone()["ok"] == 1
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        out["warehouse"] = bool(warehouse.page_warehouse().query("SELECT COUNT(*) FROM ref_fixtures").rows)
+    except Exception:  # noqa: BLE001
+        pass
+    if not all(out.values()):
+        response.status_code = 503
+    return out

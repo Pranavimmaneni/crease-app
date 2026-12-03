@@ -123,7 +123,7 @@ export function useApi<T>(path: string | null): Loaded<T> {
   useEffect(() => {
     if (!path) return
     let live = true
-    setState((s) => ({ ...s, loading: true, error: undefined }))
+    setState({ loading: true }) // old numbers never show under a new name or filter
     getJson<T>(path)
       .then((data) => live && setState({ data, loading: false }))
       .catch((e: Error) => live && setState({ error: e.message, loading: false }))

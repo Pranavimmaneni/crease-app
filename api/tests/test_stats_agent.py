@@ -302,9 +302,9 @@ def test_gate_runner_scores_answers():
     assert rg.score(rows["Q092"], A("answered", "Left-arm pace went at 9.0 an over (1602 balls)."))["pass"]
     assert rg.score(rows["Q092"], A("answered", "Economy 9.00."))["pass"]
     partial = rows["Q170"]
-    text = "Outside off, good length took 120 wickets."
+    text = "Outside off, good length took 141 wickets."
     assert not rg.score(partial, A("answered", text))["pass"]
-    assert rg.score(partial, A("answered", text, coverage_note="Line/length known for 54.6%"))["pass"]
+    assert rg.score(partial, A("answered", text, coverage_note="Line/length known for 61.8%"))["pass"]
     assert rg.score(rows["Q007"], A("unchecked", "", problems=["the SQL reads balls but does not leave out super "
                                                                 "overs"]))["counting_rule_error"]
 
@@ -604,3 +604,21 @@ def test_superlative_claims_leave_out_limits_and_stop_at_the_next_word():
     assert ac.superlative_claims("At least 150 balls, at most 20 wickets.") == []
     got = ac.superlative_claims("The most runs with at least 100 balls is 1,649, the lowest is 12. Then 7.")
     assert [(w, [n[2] for n in ns]) for w, ns in got] == [("most", ["1,649"]), ("lowest", ["12"])]
+
+
+def test_the_cost_before_a_model_error_is_kept():
+    from app.llm.base import ModelError, ModelReply, Usage
+    from app.llm.loop import run_tool_loop
+
+    class Chat:
+        n = 0
+
+        def step(self):
+            self.n += 1
+            if self.n == 2:
+                raise ModelError("down", kind="server")
+            return ModelReply("pause", model="m", usage=Usage(10, 5), cost_usd=0.02)
+
+    with pytest.raises(ModelError) as e:
+        run_tool_loop(Chat(), [], None)
+    assert e.value.spent.cost_usd == 0.02 and e.value.spent.models == ["m"]

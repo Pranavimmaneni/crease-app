@@ -49,6 +49,8 @@ def state(conn: Connection = Depends(get_conn)) -> dict:
         plan = plans.get(t["team"])
         reviewed = bool(plan and plan.get("reviewed_by"))
         live = plan if plan and (reviewed or not require_review) else None
+        if live:  # this page is public: no admin email
+            live = {k: v for k, v in live.items() if k not in ("reviewed_by", "reviewed_at")}
         teams.append({**t, "plan": live, "plan_status": "reviewed" if reviewed else "draft" if plan else "none"})
     return {"pool": {"version": pool["pool_version"], "label": pool["label"], "source": pool["source"],
                      "derived": pool["source"] == "derived", "model_card": pool.get("model_card")},
@@ -69,7 +71,11 @@ def save_run(body: RunBody, user: User = Depends(require_user), conn: Connection
         raise HTTPException(status_code=409, detail="Saved runs are not set up yet (the Phase 3 migration).")
     if body.team not in pool_mod.TEAM_IDS:
         raise HTTPException(status_code=422, detail="Unknown team.")
-    if len(json.dumps(body.summary)) > 60_000:
+    try:
+        size = len(json.dumps(body.summary, allow_nan=False))
+    except ValueError:
+        raise HTTPException(status_code=422, detail="The run summary has a value that is not a number.") from None
+    if size > 60_000:
         raise HTTPException(status_code=413, detail="The run summary is too large.")
     with conn.transaction():
         n = conn.execute("SELECT COUNT(*) AS n FROM auction_runs WHERE user_id = %(u)s",
@@ -161,10 +167,10 @@ def upload_pool(body: PoolUpload, user: User = Depends(require_admin), conn: Con
         rows = pool_mod.parse_upload(body.csv)
     except pool_mod.PoolError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
+    unlinked = pool_mod.link_upload(rows)
     players = pool_mod.build_from_upload(rows)
-    version = pool_mod.store_pool(conn, body.label, "upload", players, pool_mod.derived_pool().get("model_card"),
-                                  user.user_id)
-    return {"pool_version": version, "players": len(players)}
+    version = pool_mod.store_pool(conn, body.label, "upload", players, pool_mod.upload_card(players), user.user_id)
+    return {"pool_version": version, "players": len(players), "unlinked": unlinked}
 
 
 @admin.post("/pool/{version}/activate", dependencies=[Depends(require_csrf_header)])

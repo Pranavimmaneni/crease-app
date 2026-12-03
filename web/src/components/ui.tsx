@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { query, useApi, type CompMeta, type Filters, type SearchResult } from '../lib/api'
-import { COMPS, useFilters } from '../lib/filters'
+import { COMPS, useFilters, withFilters } from '../lib/filters'
 import { seasons } from '../lib/format'
 
 export function Page({ children, className = '' }: { children: ReactNode; className?: string }) {
@@ -113,10 +113,13 @@ export function Loading({ label = 'Loading' }: { label?: string }) {
 
 export function ErrorBox({ message }: { message: string }) {
   const offline = typeof navigator !== 'undefined' && !navigator.onLine
+  const missing = message === 'Not found'
   return (
     <div role="alert" className="my-6 border border-orange p-4 text-sm text-orange">
       {offline
         ? "You're offline, and this page was not saved on this phone yet. Connect and try again."
+        : missing
+          ? 'This is not in Crease. Check the link, or search for the name.'
         : `Could not load this (${message}). The server may be waking up: wait a minute, then reload.`}
     </div>
   )
@@ -229,6 +232,7 @@ export function PlayerSearch({
   placeholder?: string
   playersOnly?: boolean
 }) {
+  const [filters] = useFilters()
   const [text, setText] = useState(initial)
   const [q, setQ] = useState(initial)
   const timer = useRef<number | undefined>(undefined)
@@ -272,7 +276,7 @@ export function PlayerSearch({
                     {body}
                   </button>
                 ) : (
-                  <Link className={row} to={`/players/${p.player_id}`}>
+                  <Link className={row} to={withFilters(`/players/${p.player_id}`, filters)}>
                     {body}
                   </Link>
                 )}
@@ -282,7 +286,7 @@ export function PlayerSearch({
           {!playersOnly &&
             data.venues.map((v) => (
               <li key={`v${v.venue_id}`}>
-                <Link className={row} to={`/venues/${v.venue_id}`}>
+                <Link className={row} to={withFilters(`/venues/${v.venue_id}`, filters)}>
                   <span className="font-semibold">{v.name}</span>
                   <span className="text-xs text-muted">Ground · {v.city ?? ''} · {v.matches} matches</span>
                 </Link>
@@ -292,7 +296,7 @@ export function PlayerSearch({
             data.teams.map((t) => (
               <li key={`t${t.team_id}`} className={row}>
                 <span className="font-semibold">{t.name}</span>
-                <span className="text-xs text-muted">Team · team questions come with Ask</span>
+                <span className="text-xs text-muted">Team · ask about it on the Ask page</span>
               </li>
             ))}
           {data.players.length + (playersOnly ? 0 : data.venues.length + data.teams.length) === 0 && (

@@ -78,14 +78,17 @@ export default function GamePlan() {
           setStop(response.status === 429 ? { kind: 'quota' } : { kind: 'request', status: response.status, message: detailText(body, response.status) })
           return
         }
+        let ended = false
         for await (const ev of readStream(response)) {
           if (ctl.signal.aborted) return
+          if (ev.stage === 'plan' || ev.stage === 'error') ended = true
           if (ev.stage === 'inputs') {
             setInputsAt(Date.now())
             loadPageIds(ev, ctl.signal)
           }
           setEvents((list) => [...list, ev])
         }
+        if (!ended) setStop({ kind: 'request', status: null, message: 'The connection closed before the plan was ready. Try again.' })
         refresh()
       } catch (err) {
         if (ctl.signal.aborted) return

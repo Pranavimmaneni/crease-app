@@ -20,7 +20,7 @@ def open_pool() -> None:
         _pool = ConnectionPool(
             settings()["DATABASE_URL_APP"],
             min_size=1,
-            max_size=5,
+            max_size=15,  # a question holds one connection while the model answers
             kwargs={"row_factory": dict_row, "autocommit": True},
             check=ConnectionPool.check_connection,  # Neon closes idle connections after a sleep
             open=True,
@@ -35,9 +35,9 @@ def close_pool() -> None:
 
 
 @contextmanager
-def connection() -> Iterator[Connection]:
+def connection(timeout: float | None = None) -> Iterator[Connection]:
     open_pool()
-    with _pool.connection() as conn:
+    with _pool.connection(timeout) as conn:
         yield conn
 
 
