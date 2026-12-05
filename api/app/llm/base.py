@@ -17,7 +17,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Protocol
 
-ROLES = ("router", "stats", "rag", "gameplan", "gameplan_fallback")
+ROLES = ("router", "stats", "rag", "gameplan", "gameplan_fallback", "auction_plan", "auction_plan_fallback",
+         "auction_team")
 
 
 class ModelError(RuntimeError):

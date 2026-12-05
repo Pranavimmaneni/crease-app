@@ -86,6 +86,9 @@ export interface SettingValues {
   quota_game_plan: QuotaMap
   daily_cap_usd: number
   auction_require_review: boolean
+  agent_gameplan_analyst: boolean
+  agent_auction_assistant: boolean
+  agent_auction_teams: boolean
 }
 
 export type SettingKey = keyof SettingValues

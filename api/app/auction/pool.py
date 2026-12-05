@@ -32,6 +32,50 @@ INCREMENTS = [{"from_cr": 0.0, "step_cr": 0.05}, {"from_cr": 1.0, "step_cr": 0.1
 BASE_PRICES_CR = [2.0, 1.5, 1.25, 1.0, 0.75, 0.5, 0.4, 0.3]
 TEAM_IDS = {"CSK": [22], "DC": [24, 25], "GT": [27], "KKR": [30], "LSG": [31], "MI": [32], "PBKS": [34, 28],
             "RCB": [39, 38], "RR": [35], "SRH": [40]}
+# Players in the derived pool who will not be in the 2027 auction (warehouse player_id -> why). The official
+# register (an admin CSV upload) replaces the derived pool and this list.
+UNAVAILABLE = {378: "not available for IPL 2027 (Travis Head; Pranav, 5 Dec 2026)"}
+# Fixes to the warehouse retained list (stg_auction2027_retained, 184 players): (team, name) -> (warehouse
+# player_id, official role). The ID is set for the 5 players the warehouse does not link (None: not in the match
+# data). The role is the official list role where the warehouse role is missing or different; the team role counts
+# (mart_auction_team_2027) use these roles. Source: scouts/auction_ipl/_team_needs_player_detail.csv (22 Nov 2026).
+# Remove when the pipeline carries the official role and the IDs (test plan finding L2-6, 5 Dec 2026).
+RETAINED_FIX_2027: dict[tuple[str, str], tuple[int | None, str | None]] = {
+    ("CSK", "Kartik Sharma"): (None, 'keeper'),
+    ("CSK", "Ramakrishna Ghosh"): (4998, 'allrounder'),
+    ("DC", "Ashutosh Sharma"): (None, 'allrounder'),
+    ("DC", "Auqib Dar"): (2755, 'allrounder'),
+    ("DC", "Madhav Tiwari"): (None, 'allrounder'),
+    ("DC", "Sameer Rizvi"): (None, 'allrounder'),
+    ("DC", "Tripurana Vijay"): (None, 'allrounder'),
+    ("DC", "Vipraj Nigam"): (None, 'allrounder'),
+    ("DC", "Zeeshan Ansari"): (None, 'bowler'),
+    ("GT", "Ashok Sharma"): (None, 'bowler'),
+    ("GT", "Gurnoor Singh Brar"): (3435, 'bowler'),
+    ("GT", "Manav Suthar"): (None, 'bowler'),
+    ("KKR", "Angkrish Raghuvanshi"): (None, 'batter'),
+    ("KKR", "Saurabh Dubey"): (None, 'bowler'),
+    ("LSG", "Akshat Raghuwanshi"): (None, 'batter'),
+    ("LSG", "Arshin Kulkarni"): (None, 'allrounder'),
+    ("LSG", "Mukul Choudhary"): (577, 'keeper'),
+    ("LSG", "Prince Yadav"): (None, 'bowler'),
+    ("MI", "Naman Dhir"): (None, 'allrounder'),
+    ("PBKS", "Harnoor Pannu"): (None, 'batter'),
+    ("PBKS", "Priyansh Arya"): (None, 'allrounder'),
+    ("RCB", "Abhinandan Singh"): (None, 'bowler'),
+    ("RCB", "Kanishk Chouhan"): (None, 'allrounder'),
+    ("RCB", "Vicky Ostwal"): (None, 'allrounder'),
+    ("RR", "Aman Rao Perala"): (None, 'batter'),
+    ("RR", "Brijesh Sharma"): (None, 'bowler'),
+    ("RR", "Lhuan-dre Pretorius"): (None, 'batter'),
+    ("RR", "Yash Raj Punja"): (None, 'bowler'),
+    ("SRH", "Krains Fuletra"): (None, 'allrounder'),
+    ("SRH", "Praful Hinge"): (None, 'bowler'),
+    ("SRH", "Sakib Hussain"): (None, 'bowler'),
+    ("SRH", "Salil Arora"): (None, 'keeper'),
+    ("SRH", "Shivang Kumar"): (None, 'allrounder'),
+    ("SRH", "Smaran Ravichandran"): (4374, 'batter'),
+}
 _lock = threading.Lock()
 _cache: dict = {}
 
@@ -89,13 +133,20 @@ def build_derived(model: val.PriceModel | None = None, history: val.History | No
         ORDER BY p.candidate_id
         """, max_rows=None).dicts()
     seller = sell.load()
+    kept = retained_ids(wh)
     players, left_out = [], []
     for r in rows:
+        if r["player_id"] in kept:
+            left_out.append({"name": r["player"], "why": f"retained by {kept[r['player_id']]} (official list)"})
+            continue
         if r["withdrawal_ban_flag"]:
             left_out.append({"name": r["player"], "why": "2-season IPL ban covers 2027"})
             continue
         if r["retired"]:
             left_out.append({"name": r["player"], "why": "retired (official release list)"})
+            continue
+        if r["player_id"] in UNAVAILABLE:
+            left_out.append({"name": r["player"], "why": UNAVAILABLE[r["player_id"]]})
             continue
         x, facts = val.features(h, r["player_id"], 2027, val.AUCTION_2027, overseas=bool(r["overseas"]),
                                 role=val.norm_role(r["playing_role"]) if r["playing_role"] else None)
@@ -137,7 +188,8 @@ def derived_pool() -> dict:
     with _lock:
         if "derived" in _cache:
             return _cache["derived"]
-        path = cache_dir() / "pool_v1_ref.json"  # v1 + sell model + real-auction reference; rebuilt when the warehouse or model changes
+        # v1 + sell model + real-auction reference + UNAVAILABLE + retained players out; rebuilt when the warehouse or model changes
+        path = cache_dir() / "pool_v1_ret.json"
         newest = max(duckdb_path().stat().st_mtime,
                      sell.MODEL_PATH.stat().st_mtime if sell.MODEL_PATH.exists() else 0)
         if path.exists() and path.stat().st_mtime >= newest:
@@ -310,22 +362,49 @@ def store_pool(conn: Connection, label: str, source: str, players: list[dict], c
 
 # ---------------------------------------------------------------- teams
 
+def _retained_rows(wh) -> list[dict]:
+    """The official retained list with RETAINED_FIX_2027 applied: team, name, player_id, overseas, salary_cr,
+    official_role (None: use the warehouse role)."""
+    rows = wh.query("SELECT team, player, player_id, overseas, salary_cr FROM stg_auction2027_retained "
+                    "ORDER BY team, salary_cr DESC, player", max_rows=None).dicts()
+    out = []
+    for r in rows:
+        pid, role = RETAINED_FIX_2027.get((r["team"], r["player"]), (None, None))
+        out.append({"team": r["team"], "name": r["player"],
+                    "player_id": int(r["player_id"]) if r["player_id"] is not None else pid,
+                    "overseas": bool(r["overseas"]), "salary_cr": r["salary_cr"], "official_role": role})
+    return out
+
+
+def retained_ids(wh=None) -> dict[int, str]:
+    """{warehouse player_id: team} for the retained players (they are not in the auction pool)."""
+    return {r["player_id"]: r["team"] for r in _retained_rows(wh or page_warehouse()) if r["player_id"] is not None}
+
+
 def team_state() -> list[dict]:
     """Purse, slots and squad make-up for the 10 franchises. Overseas slots = min(8 - overseas held, open slots)
-    (PRD v2 4.5 step 1; the source column adds up to a different total)."""
+    (PRD v2 4.5 step 1; the source column adds up to a different total). The squad is the official retained list
+    (all 184 players, also the 10 the player mart does not link); a player's role is the official role, else the
+    warehouse role, else one from the ball counts. The role counts are counted from these roles, so the squad list
+    and the counts always agree (finding L2-6)."""
     wh = page_warehouse()
     teams = wh.query("SELECT * FROM mart_auction_team_2027 ORDER BY team").dicts()
-    retained = wh.query(
-        """
-        SELECT team_2027 AS team, player_id, player_name, overseas, playing_role, pace_or_spin, retained_salary_cr,
-               age_at_auction
-        FROM mart_auction_player_2027 WHERE status_2027 = 'retained' ORDER BY team_2027, retained_salary_cr DESC
-        """, max_rows=None).dicts()
+    retained = _retained_rows(wh)
+    ids = [r["player_id"] for r in retained if r["player_id"] is not None]
+    mart = {int(m["player_id"]): m for m in wh.query(
+        "SELECT player_id, playing_role, pace_or_spin, t20_balls_24m, t20_bowl_balls_24m FROM mart_auction_player_2027 "
+        "WHERE player_id IN (SELECT UNNEST(:ids))", {"ids": ids}, max_rows=None).dicts()}
     out = []
     for t in teams:
-        squad = [{"player_id": r["player_id"], "name": r["player_name"], "overseas": bool(r["overseas"]),
-                  "role": val.norm_role(r["playing_role"]), "bowl": (r["pace_or_spin"] or "").lower() or None,
-                  "salary_cr": r["retained_salary_cr"]} for r in retained if r["team"] == t["team"]]
+        squad = []
+        for r in retained:
+            if r["team"] != t["team"]:
+                continue
+            m = mart.get(r["player_id"]) or {}
+            role = r["official_role"] or val.norm_role(m.get("playing_role"), m.get("t20_balls_24m") or 0,
+                                                       m.get("t20_bowl_balls_24m") or 0)
+            squad.append({"player_id": r["player_id"], "name": r["name"], "overseas": r["overseas"], "role": role,
+                          "bowl": (m.get("pace_or_spin") or "").lower() or None, "salary_cr": r["salary_cr"]})
         slots = int(t["slots_left"])
         out.append({
             "team": t["team"], "name": t["team_name"], "purse_cr": float(t["purse_left_cr"]),
@@ -333,9 +412,9 @@ def team_state() -> list[dict]:
             "overseas_held": int(t["overseas_held"]), "slots": slots,
             "overseas_slots": max(0, min(OVERSEAS_MAX - int(t["overseas_held"]), slots)),
             "overseas_slots_source": int(t["overseas_slots_left"]),
-            "counts": {"batter": int(t["batters"]), "keeper": int(t["keepers"]), "allrounder": int(t["all_rounders"]),
-                       "bowler": int(t["bowlers"]), "pace": int(t["pace_bowlers_specialist_or_ar"]),
-                       "spin": int(t["spinners_specialist_or_ar"]), "unknown": int(t["role_unknown"])},
+            "counts": {**{k: sum(p["role"] == k for p in squad) for k in ("batter", "keeper", "allrounder", "bowler")},
+                       "pace": int(t["pace_bowlers_specialist_or_ar"]), "spin": int(t["spinners_specialist_or_ar"]),
+                       "unknown": 0},
             "median_age": t["median_age"], "retained": squad,
             # Sub-needs for the AI strategy (engine.ts): wrist spin and left-hand batting in the retained squad.
             "sub": {"wrist_spin": int(t["wrist_spinners_any_role"] or 0), "left_bat": int(t["left_hand_batters"] or 0)},

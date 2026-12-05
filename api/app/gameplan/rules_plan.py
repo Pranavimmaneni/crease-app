@@ -401,6 +401,15 @@ def banned_numbers(inputs: dict) -> set[float]:
     return ids
 
 
+# Words that are units or the method's own limits, not data: "per 100 balls", "at least 30 balls", "the 30-ball
+# line". They are taken out before the number check (5 Dec 2026 smoke test: 2 false alarms cost a fix turn).
+_METHOD_LIMITS = "|".join(str(n) for n in sorted({WEAK_MIN_BALLS, THREAT_MIN_BALLS, PHASE_MIN_BALLS, OWN_MIN_BALLS,
+                                                  LOW_SAMPLE}))
+_UNIT_PHRASES = re.compile(
+    rf"\bper\s+(100|hundred)\b|\b(at least|under|fewer than|more than|over|below|minimum of|min\.?)\s+"
+    rf"({_METHOD_LIMITS})\s+balls?\b|\b({_METHOD_LIMITS})-ball\b", re.I)
+
+
 def text_problems(text: str, item: dict, banned: set[float] | frozenset = frozenset()) -> list[str]:
     """Problems with one plan text: a number that is not in the item's own evidence numbers, a number that is an ID
     or a year, or a date. Rounding is fine (178 for 178.4). An ID that is also exactly one of the item's own numbers
@@ -409,7 +418,7 @@ def text_problems(text: str, item: dict, banned: set[float] | frozenset = frozen
     if _ISO_DATE.search(text or "") or _DAY_MONTH.search(text or ""):
         problems.append("the text has a date")
     known = item_numbers(item)
-    for value, decimals, raw in numbers_in_text(text or ""):
+    for value, decimals, raw in numbers_in_text(_UNIT_PHRASES.sub(" ", text or "")):
         if decimals == 0 and value in banned and value not in known:
             problems.append(f"{raw} is an ID or a date part")
         elif not number_supported(value, decimals, known):

@@ -1,5 +1,5 @@
 """Game plan: inputs with no future data (PRD v2 4.4 leakage test on 10 backtest matches), shrinkage, likely XI and
-batting order, the rule-based plan and its number check, the model text rewrite, quota and run log (fake models)."""
+batting order, the rule-based plan and its number check, the model-written plan and its checks, quota and run log (fake models)."""
 import re
 
 import pytest
@@ -216,49 +216,123 @@ def test_weakness_and_threat_items_meet_the_thresholds():
     assert toss["call"] == want
 
 
-def test_a_rewrite_with_an_id_or_another_items_number_is_rejected():
+def _plan_for(x, text=None, summary="Bowl first and attack their top order with the kinds below."):
+    """A model submission made from the rules plan: every item cites its rules cells (always accepted)."""
+    items = []
+    for it in rp.build_rules_plan(x)["items"]:
+        d = {"type": it["type"], "text": text or it["text"], "evidence_ids": [e["cell_id"] for e in it["evidence"]]}
+        d.update({k: it[k] for k in ("player_id", "phase", "call") if it.get(k) is not None})
+        if it.get("kinds"):
+            d["kinds"] = it["kinds"]
+        items.append(d)
+    return {"summary": {"text": summary, "evidence_ids": ["venue:toss"]}, "items": items}
+
+
+def test_a_model_item_with_an_id_or_an_uncited_number_is_dropped():
     x = gi.get_gameplan_inputs(39, 61, "2026-04-10", wh=warehouse())
-    plan = rp.build_rules_plan(x)
-    items = plan["items"]
-    weak = next(it for it in items if it["type"] == "weakness" and not it.get("no_clear_weakness"))
-    toss = next(it for it in items if it["type"] == "toss")
-    cell = weak["evidence"][0]["numbers"]
-    name = next(b["name"] for b in x["batters"] if b["player_id"] == weak["player_id"])
-    good = f"{name} struggles here: adjusted strike rate {cell['sr_shrunk']} against {cell['expected_sr']} expected."
-    other = cell["sr_shrunk"]  # a number from the weakness item, written in the conditions item
-    assert other not in rp.item_numbers(items[-1])
-    pairs = [{"id": weak["id"], "text": good},
-             {"id": toss["id"], "text": "Bowl first at venue 61."},  # the venue ID
-             {"id": items[-1]["id"], "text": f"Par is {other} runs."}]
-    new, accepted, rejected = ga.apply_rewrites(plan, pairs, x)
-    by_id = {it["id"]: it for it in new["items"]}
-    assert accepted == [weak["id"]] and by_id[weak["id"]]["text"] == good
-    assert by_id[weak["id"]]["text_source"] == "model" and new["source"] == "mixed"
-    assert by_id["toss"]["text_source"] == "rules" and by_id["toss"]["text"] == toss["text"]
-    assert by_id[items[-1]["id"]]["text"] == items[-1]["text"]
-    why = {r["id"]: " ".join(r["problems"]) for r in rejected}
-    assert "61 is an ID" in why["toss"] and "not in this item's evidence" in why[items[-1]["id"]]
-    banned = rp.banned_numbers(x)
-    assert ga.check_rewrite(weak, f"{name}: {weak['player_id']} is his ID.", banned, ga.player_names(x))
-    assert ga.check_rewrite(weak, f"{name} on 2026-04-10.", banned, ga.player_names(x))  # a date
-    assert ga.check_rewrite(weak, f"Someone else: {cell['sr_shrunk']}.", banned, ga.player_names(x))  # no name
-    assert ga.check_rewrite(toss, "Bowl first in 2026.", banned, {})  # a year
-
-
-def test_make_plan_with_fake_model_keeps_only_checked_texts():
-    m, x = _inputs()
     rules = rp.build_rules_plan(x)
-    first, second = rules["items"][0], rules["items"][1]
-    pairs = [{"id": first["id"], "text": first["text"].replace(": ", " - ", 1)},
-             {"id": second["id"], "text": second["text"] + " He made 99999 runs."}]
-    p = FakeProvider([[("submit_texts", {"items": pairs})]])
-    r = ga.make_plan(m[3], m[4], m[1], p, inputs=x)
-    assert r.status == "ok" and r.accepted == [first["id"]] and [x["id"] for x in r.rejected] == [second["id"]]
-    assert r.plan["items"][0]["text_source"] == "model" and r.plan["items"][1]["text"] == second["text"]
-    assert len(r.plan["items"]) == len(rules["items"])
+    body = _plan_for(x)
+    weak = next(i for i in body["items"] if i["type"] == "weakness" and "no clear weakness" not in i["text"])
+    cell = gi.evidence_index(x)[weak["evidence_ids"][0]]
+    name = next(b["name"] for b in x["batters"] if b["player_id"] == weak["player_id"])
+    weak["text"] = f"{name} struggles here: adjusted strike rate {cell['sr_shrunk']} against {cell['expected_sr']}."
+    toss = next(i for i in body["items"] if i["type"] == "toss")
+    toss["text"] = "Bowl first at venue 61."  # the venue ID
+    cond = next(i for i in body["items"] if i["type"] == "conditions")
+    cond["text"] = f"Par is {cell['sr_shrunk']} runs."  # a number from a cell it does not cite
+    r = ga.review_plan(body, x, rules)
+    why = {k["id"]: " ".join(k["problems"]) for k in r.rejected}
+    assert any("61 is an ID" in v for k, v in why.items() if "toss" in k)
+    assert any("not in the cited cells" in v for k, v in why.items() if "conditions" in k)
+    by_type = {}
+    for it in r.plan["items"]:
+        by_type.setdefault(it["type"], []).append(it)
+    assert any(it["text"] == weak["text"] and it["text_source"] == "model" for it in by_type["weakness"])
+    # the dropped toss and conditions items are filled from the rules plan, marked as code text
+    assert [it["text_source"] for it in by_type["toss"]] == ["rules"] and r.plan["source"] == "mixed"
+    assert r.plan["summary"]["text"].startswith("Bowl first") and r.plan["writer"] == "model"
+    checker = ga.Checker(x)
+    bad = [
+        {**weak, "evidence_ids": ["venue:toss"]},  # a batter item must cite his own cell first
+        {**weak, "text": weak["text"].replace(name.split()[-1], "Someone")},  # the player is not named
+        {**weak, "text": weak["text"] + " On 2026-04-10."},  # a date
+        {**weak, "evidence_ids": ["bat:999999:off-spin:2"]},  # an evidence ID that does not exist
+        {**toss, "text": "Bowl first in 2026.", "evidence_ids": ["venue:toss"]},  # a year
+        {**toss, "text": "Bowl first: their quicks bowl at 145 kph.", "evidence_ids": ["venue:toss"]},
+    ]
+    for raw in bad:
+        assert checker.item(raw, 1)[0] is None, raw
+
+
+def test_a_weakness_or_threat_must_cite_a_cell_that_shows_it():
+    x = gi.get_gameplan_inputs(22, 70, "2026-05-01", wh=warehouse())
+    checker = ga.Checker(x)
+    b, c = next((b, c) for b in x["batters"] for c in b["weakest_vs_kind_phase"]
+                if c["delta"] > 0 and c["outs_per_100_shrunk"] <= c["expected_outs_per_100"])
+    text = f"{b['name']} is slow against {c['kind']}: adjusted strike rate {c['sr_shrunk']}."
+    raw = {"type": "weakness", "player_id": b["player_id"], "evidence_ids": [c["evidence_id"]], "text": text}
+    card, problems = checker.item(raw, 1)
+    assert card is None and "below expected" in problems[0]
+    raw["text"] = f"{b['name']}: no clear weakness; his adjusted strike rate is {c['sr_shrunk']} here."
+    card, _ = checker.item(raw, 1)
+    assert card is not None and card["no_clear_weakness"]
+    w, ph = next((w, p) for w in x["bowlers"] for p in w["by_phase"] if p["delta"] > 0)
+    raw = {"type": "threat", "player_id": w["player_id"], "evidence_ids": [ph["evidence_id"]],
+           "text": f"{w['name']} has economy {ph['economy']} here."}
+    assert checker.item(raw, 1)[0] is None
+    raw = {"type": "phase", "phase": 2, "kinds": ["underarm"], "evidence_ids": [c["evidence_id"]], "text": "Bowl it."}
+    assert "kinds must be" in checker.item(raw, 1)[1][0]
+
+
+def test_too_few_items_that_pass_gives_no_plan():
+    x = gi.get_gameplan_inputs(22, 70, "2026-05-01", wh=warehouse())
+    body = _plan_for(x)
+    body["items"] = body["items"][:ga.MIN_ITEMS - 1]
+    r = ga.review_plan(body, x, rp.build_rules_plan(x))
+    assert r.plan is None and not r.usable
+
+
+def test_make_plan_with_fake_model_fixes_its_plan_once():
+    m, x = _inputs()
+    good = _plan_for(x)
+    first = {**good, "items": [dict(i) for i in good["items"]]}
+    first["items"][0]["text"] += " He made 99999 runs."
+    p = FakeProvider([[("submit_plan", first)], [("submit_plan", good)]])
+    r = ga.make_plan(m[3], m[4], m[1], p, inputs=x, labels={"opponent": "Them"})
+    assert r.status == "ok" and r.submits == 2 and not r.rejected
+    assert all(it["text_source"] == "model" for it in r.plan["items"]) and r.plan["summary"]
+    assert p.chats[0]["tools"][0]["name"] == "submit_plan" and len(p.chats[0]["tools"]) == 1
     user = p.chats[0]["user"]
-    assert "bat:" not in user and "evidence_id" not in user  # the model sees numbers, not cell IDs or rows
-    assert [t["name"] for t in p.chats[0]["tools"]] == ["submit_texts"]
+    assert "venue:toss" in user and '"opponent":"Them"' in user  # the model sees every cell with its ID
+    assert m[1] not in user  # but not the match date
+    fix = next(c for c in r.tool_calls if c.get("problems"))
+    assert "99999" in fix["problems"][0]
+
+
+def test_the_first_checked_plan_is_used_when_the_fix_turn_fails():
+    m, x = _inputs()
+    first = _plan_for(x)
+    first["items"][0]["text"] += " He made 99999 runs."
+
+    class Provider:
+        name = "FAKE"
+
+        def chat(self, role, **kw):
+            inner = FakeProvider([[("submit_plan", first)]]).chat(role, **kw)
+
+            class Chat:
+                def step(self):
+                    if inner.i >= 1:
+                        raise ModelError("busy", kind="server", retryable=True)
+                    return inner.step()
+
+                def add_tool_results(self, results):
+                    inner.add_tool_results(results)
+            return Chat()
+
+    r = ga.make_plan(m[3], m[4], m[1], Provider(), inputs=x, deadline_s=10)
+    assert r.status == "ok" and r.error_kind is None and len(r.rejected) == 1
+    assert "the first checked plan is used" in r.problems[-1]
 
 
 def test_no_provider_gives_the_rules_plan():
@@ -278,11 +352,6 @@ def test_gameplan_endpoint_needs_sign_in():
     assert r.status_code == 401
 
 
-def _texts_for(x):
-    """Model pairs that keep each rules text (always accepted)."""
-    return {"items": [{"id": it["id"], "text": it["text"]} for it in rp.build_rules_plan(x)["items"]]}
-
-
 def test_gameplan_endpoint_streams_inputs_then_a_checked_plan(tx_client, monkeypatch):
     import json as _json
 
@@ -290,7 +359,7 @@ def test_gameplan_endpoint_streams_inputs_then_a_checked_plan(tx_client, monkeyp
     from tests.conftest import make_user
 
     x = gi.get_gameplan_inputs(22, 70, "2026-05-01", wh=warehouse())  # CSK at Wankhede
-    monkeypatch.setattr(route, "LazyProvider", lambda: FakeProvider([[("submit_texts", _texts_for(x))]]))
+    monkeypatch.setattr(route, "LazyProvider", lambda: FakeProvider([[("submit_plan", _plan_for(x))]]))
     monkeypatch.setattr(route.llm, "configured", lambda: True)
     finished = []  # the stream logs on its own pooled connection, which cannot see this test's rows
     monkeypatch.setattr(route, "_finish", lambda *a, **k: finished.append(a[1]))
@@ -593,11 +662,11 @@ def test_no_model_key_gives_the_rules_plan_without_quota_and_the_run_is_saved(fa
     assert row == [("template", "ok")]  # logged, but never a model row
 
 
-def test_all_rewrites_rejected_gives_the_rules_plan_without_quota(fake_plan_api, monkeypatch):
+def test_a_rejected_model_plan_gives_the_rules_plan_without_quota(fake_plan_api, monkeypatch):
     api = fake_plan_api
     x = gi.get_gameplan_inputs(22, 70, "2026-05-01", wh=warehouse())
-    bad = {"items": [{"id": it["id"], "text": "Team 22 at venue 70."} for it in rp.build_rules_plan(x)["items"]]}
-    monkeypatch.setattr(api.route, "LazyProvider", lambda: FakeProvider([[("submit_texts", bad)]]))
+    bad = _plan_for(x, text="Team 22 at venue 70.")
+    monkeypatch.setattr(api.route, "LazyProvider", lambda: FakeProvider([[("submit_plan", bad)], [("submit_plan", bad)]]))
     events = _post(api)
     head = _assert_rules_plan_not_counted_and_saved(api, events, "rejected")
     assert head["rejected"] and not head["accepted"]
@@ -606,13 +675,14 @@ def test_all_rewrites_rejected_gives_the_rules_plan_without_quota(fake_plan_api,
 def test_a_checked_plan_counts_and_is_saved(fake_plan_api, monkeypatch):
     api = fake_plan_api
     x = gi.get_gameplan_inputs(22, 70, "2026-05-01", wh=warehouse())
-    monkeypatch.setattr(api.route, "LazyProvider", lambda: FakeProvider([[("submit_texts", _texts_for(x))]]))
+    monkeypatch.setattr(api.route, "LazyProvider", lambda: FakeProvider([[("submit_plan", _plan_for(x))]]))
     events = _post(api)
     assert [e["stage"] for e in events] == ["inputs", "plan"], events
     assert events[0]["model"] is True  # the page shows the "Writing the plan" step with a counter
     assert all(c["below_expected"] for b in events[0]["data"]["batters"] for c in b["weakest"])
     assert events[1]["model_used"] and events[1]["counted"] and events[1]["message"] is None
     assert all(it["text_source"] == "model" for it in events[1]["plan"]["items"])
+    assert events[1]["plan"]["writer"] == "model" and events[1]["plan"]["summary"]["text"]
     assert api.pipeline.quota_used(api.conn, 7, kind="game_plan") == 1
     head = api.runs[0]["calls"][0]
     assert api.runs[0]["stop"] == "ok" and head["counted"] is True and head["plan"]["items"]
@@ -829,3 +899,90 @@ def test_phase_plan_needs_60_balls_and_names_only_bowlers_who_beat_expected():
     own["bowlers"] = own["bowlers"][1:]
     pp = {i["id"]: i for i in phase_items(batters, own)}["phase:1"]
     assert "None of your right-arm pace bowlers beats the expected economy" in pp["text"]
+
+
+# ---------------------------------------------------------------- analyst mode (Pranav, 5 Dec 2026): the model asks
+
+def _fake_answers(monkeypatch, asked):
+    from app.analyst import core
+
+    def fake(question, provider, as_of=None):
+        asked.append((question, as_of))
+        return {"status": "answered", "text": f"Answer to: {question} Strike rate 101.5 in 40 balls.",
+                "columns": ["sr", "balls"], "rows": [[101.5, 40]], "source": "stats agent", "cost_usd": 0.02,
+                "usage": None, "models": ["fake-stats"]}
+    monkeypatch.setattr(core, "run_question", fake)
+
+
+def _analyst_script(x):
+    b = next(b for b in x["batters"] if b.get("name"))
+    q = f"How does {b['name']} do against leg-spin in the middle overs in the IPL since 2024?"
+    good = _plan_for(x)
+    good["items"].insert(0, {"type": "weakness", "player_id": b["player_id"], "evidence_ids": ["A1"],
+                             "text": f"{b['name']} scores slowly against leg-spin: strike rate 101.5 in 40 balls."})
+    return b, q, [[("ask", {"questions": [q, "Which bowlers took the most death-over wickets here?"]})],
+                  [("submit_plan", good)]]
+
+
+def test_analyst_mode_asks_its_own_questions_and_cites_the_answers(monkeypatch):
+    m, x = _inputs()
+    asked, events = [], []
+    _fake_answers(monkeypatch, asked)
+    b, q, script = _analyst_script(x)
+    p = FakeProvider(script)
+    r = ga.make_plan(m[3], m[4], m[1], p, inputs=x, analyst_mode=True, emit=events.append, deadline_s=20)
+    assert r.status == "ok", r.problems
+    assert [a[0] for a in asked] == [q, "Which bowlers took the most death-over wickets here?"]
+    assert all(a[1] == m[1] for a in asked)  # a past match: the questions use only matches before its date
+    first = r.plan["items"][0]
+    assert first["text_source"] == "model" and first["evidence"][0]["question"] == q
+    assert [s["id"] for s in r.questions] == ["A1", "A2"] and r.plan["questions"][0]["question"] == q
+    assert r.cost_usd >= 0.04 and "fake-stats" in r.models  # the sub-questions are counted in the cost
+    assert [e["stage"] for e in events][:4] == ["ask", "ask", "answer", "answer"] and events[-1]["stage"] == "checking"
+    assert [t["name"] for t in p.chats[0]["tools"]] == ["ask", "submit_plan"]
+    assert "ask" in " ".join(p.chats[0]["system"])
+
+
+def test_analyst_answer_must_be_about_the_player_and_the_budget_stops_questions(monkeypatch):
+    m, x = _inputs()
+    _fake_answers(monkeypatch, [])
+    from app.analyst import core
+
+    sources, budget = core.Sources(), core.Budget(max_questions=1)
+    tool = core.ask_tool(None, sources, budget)
+    out = tool.fn(None, questions=["How many sixes at this ground?", "Second question"])
+    assert len(out["answers"]) == 1 and out["not_asked"] == ["Second question"]
+    assert "no questions left" in tool.fn(None, questions=["Third"])["error"]
+    b = next(b for b in x["batters"] if b.get("name"))
+    raw = {"type": "weakness", "player_id": b["player_id"], "evidence_ids": ["A1"],
+           "text": f"{b['name']} scores at 101.5 against leg-spin."}
+    card, problems = ga.Checker(x, sources).item(raw, 1)
+    assert card is None and "must be about" in problems[0]  # A1 asked about sixes, not this batter
+    assert ga.Checker(x, sources).evidence(["A9"])[1]  # an answer that does not exist
+
+
+def test_the_analyst_switch_streams_questions_before_the_plan(fake_plan_api, monkeypatch):
+    api = fake_plan_api
+    x = gi.get_gameplan_inputs(22, 70, "2026-05-01", wh=warehouse())
+    _fake_answers(monkeypatch, [])
+    _, _, script = _analyst_script(x)
+    real_get = api.route.appsettings.get
+    monkeypatch.setattr(api.route.appsettings, "get",
+                        lambda c, k: True if k == "agent_gameplan_analyst" else real_get(c, k))
+    monkeypatch.setattr(api.route, "LazyProvider", lambda: FakeProvider(script))
+    events = _post(api)
+    stages = [e["stage"] for e in events]
+    assert stages[0] == "inputs" and events[0]["analyst"] is True and stages[-1] == "plan"
+    assert "ask" in stages and "answer" in stages and stages.index("answer") < stages.index("plan")
+    assert events[-1]["model_used"] and len(events[-1]["questions"]) == 2
+    head = api.runs[0]["calls"][0]
+    assert head["counted"] is True and len(head["questions"]) == 2
+
+
+def test_units_and_method_limits_are_not_data_numbers():
+    """5 Dec smoke test: 'per 100 balls' and 'the 30-ball line' (30 is also KKR's team ID) cost a fix turn."""
+    item = {"evidence": [{"numbers": {"outs_per_100_shrunk": 11.1, "balls": 36, "outs": 4}}]}
+    ok = "4 dismissals in 36 balls, 11.1 outs per 100 balls; above the 30-ball line and at least 60 balls overall."
+    assert rp.text_problems(ok, item, banned={30.0}) == []
+    assert rp.text_problems("He faced 30 balls.", item, banned={30.0}) == ["30 is an ID or a date part"]
+    assert rp.text_problems("Strike rate 100 in 36 balls.", item) == ["100 is not in this item's evidence"]

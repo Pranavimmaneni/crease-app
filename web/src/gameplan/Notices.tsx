@@ -13,7 +13,7 @@ const PLAN_REASON: Record<string, string> = {
   auth: 'Model key refused',
   config: 'Model not set up',
   bad_request: 'Model refused the request',
-  rejected: 'Model text failed the number check',
+  rejected: 'Model plan failed the number check',
   no_submit: 'Model stopped early',
   spend_cap: 'App spend limit reached',
   data_only: 'Data-only plan',
@@ -90,8 +90,8 @@ export function QuotaNotice({ limit, onDataOnly }: { limit: number | null; onDat
         </ActionButton>
       }
     >
-      The data-only plan is free: the same cards and numbers, with text written by code instead of the model. Your plans
-      reset tomorrow.
+      The data-only plan is free: code picks the points from the numbers by fixed rules and writes the text, with no
+      model. Your plans reset tomorrow.
     </Box>
   )
 }

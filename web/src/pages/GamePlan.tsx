@@ -1,7 +1,7 @@
 // Game plan (PRD v2 4.4; fix plan of 1 Dec, Day 3 item 9): a pre-match plan against an opponent at a ground.
-// The API streams newline-delimited JSON: the data inputs first (likely XI, bowlers, ground), then the plan. Code
-// builds every plan item from rules, with evidence cells; the model may only rewrite an item's text, and code checks
-// its numbers. When the model is off or fails, the text is the data-only version and the plan is not counted.
+// The API streams newline-delimited JSON: the data inputs first (likely XI, bowlers, ground), then the plan. The
+// model writes the whole plan from the inputs (since 5 Dec 2026), each item with its evidence cells, and code checks
+// every number. When the model is off or fails, the plan is the data-only version (rules) and is not counted.
 // Parts: web/src/gameplan/ (form, wait steps, plan cards, data view, notices).
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -12,6 +12,7 @@ import DataView, { XiNotice } from '../gameplan/DataView'
 import { ErrorNotice, PlanNotice, QuotaNotice, RequestNotice } from '../gameplan/Notices'
 import PlanCards from '../gameplan/PlanCards'
 import PlanForm from '../gameplan/PlanForm'
+import Questions, { questionsFromEvents } from '../gameplan/Questions'
 import WaitSteps from '../gameplan/WaitSteps'
 import { readStream, type ErrorEvent, type InputsEvent, type Options, type PlanEvent, type PlanRequest, type StreamEvent } from '../gameplan/types'
 
@@ -81,6 +82,7 @@ export default function GamePlan() {
         let ended = false
         for await (const ev of readStream(response)) {
           if (ctl.signal.aborted) return
+          if (ev.stage === 'wait') continue // heartbeat only
           if (ev.stage === 'plan' || ev.stage === 'error') ended = true
           if (ev.stage === 'inputs') {
             setInputsAt(Date.now())
@@ -105,6 +107,7 @@ export default function GamePlan() {
   const plan = events.find((e): e is PlanEvent => e.stage === 'plan')
   const failed = events.find((e): e is ErrorEvent => e.stage === 'error')
   const started = busy || events.length > 0
+  const asked = plan?.questions?.length ? plan.questions : questionsFromEvents(events)
 
   return (
     <Page className="py-6">
@@ -148,11 +151,13 @@ export default function GamePlan() {
           inputsMs={inputs ? inputs.ms : null}
           inputsAt={inputsAt}
           model={inputs?.model ?? !dataOnly}
+          analyst={!!inputs?.analyst}
           finished={!!plan}
           failed={!!failed || (!busy && !plan)}
           totalMs={plan ? plan.ms : null}
         />
       )}
+      {inputs?.analyst && <Questions items={asked} live={busy && !plan} />}
       {inputs && <XiNotice e={inputs} />}
       {plan && <PlanNotice e={plan} onRetry={() => submit(false)} />}
       {failed && <ErrorNotice e={failed} onRetry={() => submit(false)} />}

@@ -30,12 +30,15 @@ DEFAULT_MODEL = "gemini-3.5-flash-lite"
 # Flash. With billing on, set GEMINI_MODEL_STATS (and _RAG, _GAMEPLAN) = gemini-3.1-pro-preview.
 STRONG_MODEL = "gemini-3.5-flash"
 PRO_MODEL = "gemini-3.1-pro-preview"
-ROLE_MODELS = {"stats": STRONG_MODEL, "rag": STRONG_MODEL, "gameplan": STRONG_MODEL, "gameplan_fallback": STRONG_MODEL}
+ROLE_MODELS = {"stats": STRONG_MODEL, "rag": STRONG_MODEL, "gameplan": STRONG_MODEL, "gameplan_fallback": STRONG_MODEL,
+               "auction_plan": STRONG_MODEL, "auction_plan_fallback": STRONG_MODEL, "auction_team": STRONG_MODEL}
 RETRY_5XX = (2, 5, 10, 30)  # seconds; "high demand" 503s are often short
 FALLBACK_MODELS = {STRONG_MODEL: DEFAULT_MODEL, DEFAULT_MODEL: "gemini-3.1-flash-lite"}  # own free quota each
 RETRY_429 = (15,)  # per-minute limit; a daily quota still fails after this
-ROLE_THINKING = {"router": "low", "stats": "high", "rag": "low", "gameplan": "high", "gameplan_fallback": "high"}
-MAX_TOKENS = {"router": 1024, "stats": 8192, "rag": 8192, "gameplan": 16000, "gameplan_fallback": 16000}
+ROLE_THINKING = {"router": "low", "stats": "high", "rag": "low", "gameplan": "high", "gameplan_fallback": "high",
+                 "auction_plan": "high", "auction_plan_fallback": "high", "auction_team": "high"}
+MAX_TOKENS = {"router": 1024, "stats": 8192, "rag": 8192, "gameplan": 16000, "gameplan_fallback": 16000,
+              "auction_plan": 16000, "auction_plan_fallback": 16000, "auction_team": 16000}
 # Gemini function declarations take a JSON Schema; drop keys it may reject.
 _DROP = ("additionalProperties", "strict")
 

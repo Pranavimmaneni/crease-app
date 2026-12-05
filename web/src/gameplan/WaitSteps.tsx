@@ -39,6 +39,7 @@ export default function WaitSteps({
   inputsMs,
   inputsAt,
   model,
+  analyst = false,
   finished,
   failed,
   totalMs,
@@ -49,6 +50,8 @@ export default function WaitSteps({
   inputsAt: number | null
   /** the model will write the text */
   model: boolean
+  /** the model asks its own questions first (longer) */
+  analyst?: boolean
   /** the plan arrived */
   finished: boolean
   /** the run stopped with an error */
@@ -67,14 +70,14 @@ export default function WaitSteps({
         <Step state={read} title="Reading the data" detail={inputsMs !== null ? `(${(inputsMs / 1000).toFixed(1)} s)` : undefined} />
         <Step
           state={write}
-          title={model ? 'Writing the plan' : 'Writing the plan: data-only text, no model'}
+          title={model ? (analyst ? 'Asking questions and writing the plan' : 'Writing the plan') : 'Writing the plan: data-only text, no model'}
           detail={
             write === 'run'
               ? model
-                ? `${seconds} s · usually 20-45 s`
+                ? `${seconds} s · usually ${analyst ? '1.5-4 min' : '1-2 min'}`
                 : undefined
               : model && write === 'wait'
-                ? '(usually 20-45 s)'
+                ? `(usually ${analyst ? '1.5-4 min' : '1-2 min'})`
                 : undefined
           }
         />

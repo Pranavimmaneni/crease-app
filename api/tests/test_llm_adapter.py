@@ -20,8 +20,11 @@ def test_default_models_match_the_prd(monkeypatch):
     assert p.role("router").model == "claude-haiku-4-5-20251001"
     assert p.role("stats").model == "claude-sonnet-5-5"
     assert p.role("rag").model == "claude-sonnet-5-5"
-    assert p.role("gameplan").model == "claude-opus-5-5"
-    assert p.role("gameplan_fallback").model == "claude-sonnet-5-5"
+    # no Opus (Pranav, 5 Dec 2026): Sonnet writes the plans, Haiku is the fallback
+    for role in ("gameplan", "auction_plan", "auction_team"):
+        assert p.role(role).model == "claude-sonnet-5-5"
+    for role in ("gameplan_fallback", "auction_plan_fallback"):
+        assert p.role(role).model == "claude-haiku-4-5-20251001" and p.role(role).effort is None
 
 
 def test_sonnet_request_has_adaptive_thinking_effort_strict_tools_cache_and_fallback():

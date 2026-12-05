@@ -172,18 +172,45 @@ def stored_plans(conn: Connection, pool_version: int) -> dict[str, dict]:
                         "source": r["source"]} for r in rows}
 
 
-def save_plans(conn: Connection, pool: dict, plans: dict[str, dict]) -> int:
-    """Store generated plans for a pool version. A reviewed plan is kept unless its pool changed."""
+def _ensure_pool(conn: Connection, pool: dict) -> None:
+    if not conn.execute("SELECT 1 FROM auction_pools WHERE pool_version = %(v)s",
+                        {"v": pool["pool_version"]}).fetchone():
+        conn.execute("INSERT INTO auction_pools (pool_version, label, source, players, model_card, is_active) "
+                     "VALUES (%(v)s, %(l)s, %(s)s, %(p)s, %(c)s, NOT EXISTS (SELECT 1 FROM auction_pools "
+                     "WHERE is_active))",
+                     {"v": pool["pool_version"], "l": pool["label"], "s": pool["source"],
+                      "p": Jsonb(pool["players"]), "c": Jsonb(pool.get("model_card"))})
+
+
+def save_model_plan(conn: Connection, pool: dict, team: str, plan: dict) -> None:
+    """Store one AI franchise plan (app/analyst/auction.py) with source 'model'. It replaces the team's plan for
+    this pool version and needs a new review."""
     if not appsettings.table_exists(conn, "auction_pools"):
         raise RuntimeError("Run the Phase 3 migration first.")
     with conn.transaction():
-        if not conn.execute("SELECT 1 FROM auction_pools WHERE pool_version = %(v)s",
-                            {"v": pool["pool_version"]}).fetchone():
-            conn.execute("INSERT INTO auction_pools (pool_version, label, source, players, model_card, is_active) "
-                         "VALUES (%(v)s, %(l)s, %(s)s, %(p)s, %(c)s, NOT EXISTS (SELECT 1 FROM auction_pools "
-                         "WHERE is_active))",
-                         {"v": pool["pool_version"], "l": pool["label"], "s": pool["source"],
-                          "p": Jsonb(pool["players"]), "c": Jsonb(pool.get("model_card"))})
+        _ensure_pool(conn, pool)
+        conn.execute(
+            """
+            INSERT INTO auction_team_plans (pool_version, team, plan, source) VALUES (%(v)s, %(t)s, %(p)s, 'model')
+            ON CONFLICT (pool_version, team) DO UPDATE SET plan = EXCLUDED.plan, source = 'model',
+                   generated_at = now(), reviewed_by = NULL, reviewed_at = NULL
+            """, {"v": pool["pool_version"], "t": team, "p": Jsonb(plan)})
+
+
+def live_targets(plan: dict, agents_on: bool) -> dict:
+    """A model plan keeps the rules targets: with the switch agent_auction_teams off, the engine gets those."""
+    if plan.get("source") == "model" and not agents_on and "rules_targets" in plan:
+        return {**plan, "targets": plan["rules_targets"], "source": "rules", "agent_off": True}
+    return plan
+
+
+def save_plans(conn: Connection, pool: dict, plans: dict[str, dict]) -> int:
+    """Store generated plans for a pool version. A reviewed plan is kept unless its pool changed. A model plan is
+    replaced only when it is not reviewed."""
+    if not appsettings.table_exists(conn, "auction_pools"):
+        raise RuntimeError("Run the Phase 3 migration first.")
+    with conn.transaction():
+        _ensure_pool(conn, pool)
         n = 0
         for team, plan in plans.items():
             n += conn.execute(
@@ -191,7 +218,7 @@ def save_plans(conn: Connection, pool: dict, plans: dict[str, dict]) -> int:
                 INSERT INTO auction_team_plans (pool_version, team, plan, source) VALUES (%(v)s, %(t)s, %(p)s, 'rules')
                 ON CONFLICT (pool_version, team) DO UPDATE SET plan = EXCLUDED.plan, source = 'rules',
                        generated_at = now(), reviewed_by = NULL, reviewed_at = NULL
-                WHERE auction_team_plans.reviewed_by IS NULL
+                WHERE auction_team_plans.reviewed_by IS NULL AND auction_team_plans.source <> 'model'
                 """, {"v": pool["pool_version"], "t": team, "p": Jsonb(plan)}).rowcount
     return n
 

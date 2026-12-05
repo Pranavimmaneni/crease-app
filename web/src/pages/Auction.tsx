@@ -79,6 +79,7 @@ function Setup({ data, onStart }: { data: AuctionData; onStart: (team: string | 
   const [seconds, setSeconds] = useState(10)
   const [seed] = useState(() => Math.floor(Math.random() * 1_000_000))
   const card = data.pool.model_card
+  const assistantOn = !!useApi<{ on: boolean }>('/api/auction/assistant').data?.on
   return (
     <Page className="py-6">
       <p className="label text-[11px] text-volt">Mock IPL 2027 auction</p>
@@ -96,6 +97,11 @@ function Setup({ data, onStart }: { data: AuctionData; onStart: (team: string | 
         <Link to="/auction/proof" className="label inline-flex h-7 items-center border border-line-strong px-2 text-[10px] hover:bg-line">
           Does the AI work? See 200 test auctions
         </Link>
+        {assistantOn && (
+          <Link to="/auction/plan" className="label inline-flex h-7 items-center bg-volt px-2 text-[10px] text-ink">
+            Plan your auction with AI →
+          </Link>
+        )}
       </div>
 
       <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">

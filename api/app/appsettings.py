@@ -17,7 +17,12 @@ DEFAULTS: dict = {
     "quota_game_plan": {"user": 2, "analyst": 10, "admin": None},
     "daily_cap_usd": 10.0,
     "auction_require_review": True,  # an unreviewed AI team plan cannot go live
+    # Analyst agents (collab/SPEC_agentic_analyst.md, 5 Dec 2026). Off until their paid test passes.
+    "agent_gameplan_analyst": False,  # the game plan model asks its own questions through Ask
+    "agent_auction_assistant": False,  # signed-in users can ask the AI to plan their team's auction
+    "agent_auction_teams": False,  # the AI franchises bid from AI-written plans (made once per pool version)
 }
+AGENT_SWITCHES = ("agent_gameplan_analyst", "agent_auction_assistant", "agent_auction_teams")
 CAP_MESSAGE = "Today's model budget is used up. Try a suggested question: saved answers, templates, pages and " \
               "the auction still work."
 
@@ -74,7 +79,7 @@ def validate(key: str, value):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 500:
             raise ValueError("The daily cap must be a number of dollars from 0 to 500.")
         return float(value)
-    if key == "auction_require_review":
+    if key == "auction_require_review" or key in AGENT_SWITCHES:
         if not isinstance(value, bool):
             raise ValueError("Use true or false.")
         return value

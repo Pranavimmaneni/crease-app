@@ -41,9 +41,9 @@ def test_last_ipl_season_uses_only_matches_before_the_date():
     pool = pool_mod.derived_pool()
     smith = next(p for p in pool["players"] if p["name"] == "Steve Smith")
     assert backtest.last_ipl_season(h, smith["player_id"], val.AUCTION_2027) == 2021
-    head = next(p for p in pool["players"] if p["name"] == "Travis Head")
-    assert backtest.last_ipl_season(h, head["player_id"], val.AUCTION_2027) == 2026
-    assert backtest.last_ipl_season(h, head["player_id"], "2024-01-01") == 2017  # RCB 2017, then SRH from 2024
+    head = 378  # Travis Head (not in the pool since 5 Dec: not available for 2027)
+    assert backtest.last_ipl_season(h, head, val.AUCTION_2027) == 2026
+    assert backtest.last_ipl_season(h, head, "2024-01-01") == 2017  # RCB 2017, then SRH from 2024
     assert backtest.last_ipl_season(h, None, val.AUCTION_2027) is None
 
 

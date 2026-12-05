@@ -3,10 +3,10 @@
 Streams newline-delimited JSON:
 1. {"stage": "inputs", ...}: the data the plan is built on (likely XI in batting order, each batter's cells
    below expected, the bowlers by phase, the venue record and its window), in about 1 s.
-2. {"stage": "plan", "plan", "model_used", "counted", "reason", "message"}: always a complete plan. Code builds
-   it from rules (rules_plan.py); the model may only rewrite each item's text, and a rewrite that fails the number
-   check keeps the rules text. When the model is off (no key, or the daily spend cap), fails, times out, or has
-   every text rejected, the plan is the rules plan and the message says the text is the data-only version.
+2. {"stage": "plan", "plan", "model_used", "counted", "reason", "message"}: always a complete plan. The model
+   writes the whole plan from the inputs (agent.py, since 5 Dec 2026); code checks every item and drops one that
+   fails the number check. When the model is off (no key, or the daily spend cap), fails, times out, or too few of
+   its items pass, the plan is the rules plan (rules_plan.py) and the message says it is the data-only version.
    {"stage": "error", ...} only when the data cannot be read.
 The inputs event also says whether the model will run ("model"), so the page can show the right wait steps.
 data_only=true in the body skips the model (reason 'data_only'): the user gets the rules plan, never counted. The
@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import queue
 import re
 import threading
 import time
@@ -40,7 +41,7 @@ from app.ask import pipeline
 from app.ask.agent_step import log_agent_run, set_mode
 from app.db import connection, get_conn
 from app.data.warehouse import ask_warehouse
-from app.gameplan.agent import MODEL_DEADLINE_S, PlanResult, make_plan
+from app.gameplan.agent import ANALYST_DEADLINE_S, MODEL_DEADLINE_S, PlanResult, make_plan
 from app.gameplan.inputs import IPL_COMPETITION_ID, evidence_ids, get_gameplan_inputs, inputs_digest
 from app.gameplan.rules_plan import build_rules_plan
 from app.llm import LazyProvider
@@ -131,6 +132,8 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
         model_ready, off_reason = False, "spend_cap"
     else:
         model_ready, off_reason = True, None
+    # analyst mode (switch agent_gameplan_analyst): the model asks its own questions first (Pranav, 5 Dec 2026)
+    analyst_on = model_ready and bool(appsettings.get(conn, "agent_gameplan_analyst"))
     query_id, left = None, None
     if model_ready:
         qt_id = pipeline._question_text_id(conn, question)
@@ -156,6 +159,7 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
             return
         yield json.dumps({"stage": "inputs", "query_id": query_id, "quota_left": left, "opponent": opp_name,
                           "venue": venue_name, "date": date, "own_team": own_name, "model": model_ready,
+                          "analyst": analyst_on,
                           "likely_xi": [p["name"] for p in inputs["likely_xi"]["players"]],
                           "window": inputs["window"], "ms": inputs["ms"], "data": data_view(inputs)},
                          default=str) + "\n"
@@ -165,9 +169,17 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
             if query_id:
                 _finish(query_id, "ok", None, started, r, record=run_record(inputs, r, off_reason))
             return
+        labels = {"opponent": opp_name, "venue": venue_name, "own_team": own_name}
         try:
-            r = make_plan(opp_id, venue_id, date, LazyProvider(), own_team_id=own_id, inputs=inputs,
-                          deadline_s=MODEL_DEADLINE_S)
+            if analyst_on:
+                held: dict = {}
+                yield from stream_events(lambda emit: held.__setitem__("r", make_plan(
+                    opp_id, venue_id, date, LazyProvider(), own_team_id=own_id, inputs=inputs,
+                    deadline_s=ANALYST_DEADLINE_S, labels=labels, analyst_mode=True, emit=emit)))
+                r = held["r"]
+            else:
+                r = make_plan(opp_id, venue_id, date, LazyProvider(), own_team_id=own_id, inputs=inputs,
+                              deadline_s=MODEL_DEADLINE_S, labels=labels)
         except Exception as error:  # noqa: BLE001 - a fault in our code: show the rules plan, do not count it
             reason = error.kind if isinstance(error, ModelError) else "error"
             r = PlanResult("model_error", error_kind=reason, error=f"{type(error).__name__}: {error}"[:500])
@@ -195,6 +207,37 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
     return StreamingResponse(stream(), media_type="application/x-ndjson")
 
 
+HEARTBEAT_S = 15.0  # a line at least this often, so no proxy closes a quiet stream
+
+
+def stream_events(work):
+    """Run work(emit) in a thread and yield each event it emits as an NDJSON line, with a heartbeat line while it is
+    quiet. Re-raises an error from work."""
+    events: queue.Queue = queue.Queue()
+    failed: list[BaseException] = []
+
+    def run():
+        try:
+            work(events.put)
+        except BaseException as error:  # noqa: BLE001 - raised again in the stream
+            failed.append(error)
+        finally:
+            events.put(None)
+
+    threading.Thread(target=run, name="gameplan-analyst", daemon=True).start()
+    while True:
+        try:
+            ev = events.get(timeout=HEARTBEAT_S)
+        except queue.Empty:
+            yield json.dumps({"stage": "wait"}) + "\n"
+            continue
+        if ev is None:
+            break
+        yield json.dumps(ev, default=str) + "\n"
+    if failed:
+        raise failed[0]
+
+
 def fail_reason(r: PlanResult) -> str | None:
     if r.status == "model_error":
         return r.error_kind
@@ -202,7 +245,7 @@ def fail_reason(r: PlanResult) -> str | None:
 
 
 def plan_event(r: PlanResult, started: float, reason: str | None = None, message: str | None = None) -> str:
-    return json.dumps({"stage": "plan", "plan": r.plan, "model_used": r.status == "ok",
+    return json.dumps({"stage": "plan", "plan": r.plan, "model_used": r.status == "ok", "questions": r.questions,
                        "counted": r.status == "ok", "reason": reason, "message": message,
                        "accepted": len(r.accepted), "rejected": len(r.rejected), "models": r.models,
                        "ms": int((time.monotonic() - started) * 1000)}, default=str) + "\n"
@@ -220,16 +263,17 @@ OFF_MESSAGES = {
                   "It does not use your game plans for today."),
 }
 FAILURES = {
-    "daily_quota": "The plan model has reached its daily limit, so it did not rewrite the plan.",
-    "rate_limit": "The plan model is busy (too many requests this minute), so it did not rewrite the plan.",
-    "server": "The plan model had a server error (it is busy), so it did not rewrite the plan.",
-    "network": "Could not reach the plan model (network error), so it did not rewrite the plan.",
+    "daily_quota": "The plan model has reached its daily limit, so it did not write the plan.",
+    "rate_limit": "The plan model is busy (too many requests this minute), so it did not write the plan.",
+    "server": "The plan model had a server error (it is busy), so it did not write the plan.",
+    "network": "Could not reach the plan model (network error), so it did not write the plan.",
     "timeout": f"The plan model did not finish within {MODEL_DEADLINE_S:g} s, so the run was stopped.",
     "auth": "The plan model refused our key. An admin must fix the set-up.",
     "config": "The plan model is not set up. An admin must fix it.",
     "bad_request": "The plan model refused the request. An admin will look at it.",
-    "rejected": "The model's text did not pass the number checks, so it is not used. It is saved for an admin.",
-    "no_submit": "The plan model stopped before it sent its text. The run is saved for an admin.",
+    "rejected": "Too few parts of the model's plan passed the number checks, so it is not used. It is saved for an "
+                "admin.",
+    "no_submit": "The plan model stopped before it sent its plan. The run is saved for an admin.",
 }
 
 
@@ -257,7 +301,9 @@ def run_record(inputs: dict | None, r: PlanResult | None = None, reason: str | N
             "inputs_digest": inputs_digest(inputs) if inputs else None,
             "inputs_ms": inputs.get("ms") if inputs else None,
             "evidence_ids": len(evidence_ids(inputs)) if inputs else 0,
-            "turns": r.turns if r is not None else 0, "deadline_s": MODEL_DEADLINE_S}
+            "turns": r.turns if r is not None else 0, "submits": r.submits if r is not None else 0,
+            "questions": list(r.questions) if r is not None else [],
+            "deadline_s": MODEL_DEADLINE_S}
     calls = list(r.tool_calls) if r is not None else []
     if len(json.dumps([head] + calls, default=str)) > RUN_LOG_MAX_CHARS:
         head["plan"] = {"dropped": "too large for the run log", "counts": head["counts"]}

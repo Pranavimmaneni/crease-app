@@ -37,7 +37,7 @@ BALL_TABLES = {"core_ball", "deliveries", "ball_locations", "feat_ball_tags"}
 LAYER_TRIGGERS = [
     (re.compile(r"\b(pitch_line|pitch_length|shot_type|shot_control)\b", re.I), "line_length"),
     (re.compile(r"\b(wagon_zone|wagon_x|wagon_y)\b", re.I), "wagon"),
-    (re.compile(r"\bfeat_ball_tags\b", re.I), "commentary"),
+    (re.compile(r"\b(feat_ball_tags|mart_ball_tags_wide)\b", re.I), "commentary"),
     (re.compile(r"\b(bowl_kind|bowler_spin_type|bowler_pace_or_spin|bowler_arm)\b", re.I), "styles"),
     (re.compile(r"\bbatter_hand\b", re.I), "batting_hand"),
     (re.compile(r"\bcore_match_weather\b", re.I), "weather"),

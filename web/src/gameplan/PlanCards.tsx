@@ -32,10 +32,11 @@ function ownNames(inputs: InputsEvent): Names {
   return new Map((inputs.data.own_bowlers ?? []).filter((w) => w.name).map((w) => [w.player_id, w.name as string]))
 }
 
-/** Items of one section, in the order the section needs. */
+/** Items of one section, in the order the section needs. The model's batter cards keep its order (most important
+ * first); the rules' batter cards follow the batting order. */
 function ordered(plan: Plan, inputs: InputsEvent, types: PlanItem['type'][]): PlanItem[] {
   const items = plan.items.filter((it) => types.includes(it.type))
-  if (types[0] === 'weakness') {
+  if (types[0] === 'weakness' && plan.writer !== 'model') {
     const order = plan.top_order ?? inputs.data.batters.map((b) => b.player_id)
     const at = (pid?: number) => {
       const i = pid === undefined ? -1 : order.indexOf(pid)
@@ -138,7 +139,7 @@ function Card({ it, inputs, pageIds, who, own }: { it: PlanItem; inputs: InputsE
         <p className="label text-[10px] text-muted">{kicker}</p>
         <div className="flex flex-wrap gap-1">
           {it.low_sample && <SmallTag tone="amber">Low sample</SmallTag>}
-          <SmallTag tone={it.text_source === 'model' ? 'volt' : 'muted'}>{it.text_source === 'model' ? 'Text: model' : 'Text: data'}</SmallTag>
+          <SmallTag tone={it.text_source === 'model' ? 'volt' : 'muted'}>{it.text_source === 'model' ? 'Written by AI' : 'Written by code'}</SmallTag>
         </div>
       </div>
       {fig && (
@@ -170,11 +171,18 @@ function Card({ it, inputs, pageIds, who, own }: { it: PlanItem; inputs: InputsE
           {it.evidence.map((e) => (
             <li key={e.cell_id}>
               <code className="font-mono text-[11px] text-four-blue">{e.cell_id}</code>
+              {e.question ? (
+                <p className="text-muted">
+                  <span className="font-semibold text-ink">Asked:</span> {e.question}
+                  {e.answer ? <> · {e.answer}</> : null}
+                </p>
+              ) : (
               <p className="text-muted">
                 {Object.entries(e.numbers)
                   .map(([k, v]) => `${NUMBER_NAMES[k] ?? k} ${v}`)
                   .join(' · ')}
               </p>
+              )}
             </li>
           ))}
         </ul>
@@ -187,6 +195,7 @@ export default function PlanCards({ plan, inputs, pageIds }: { plan: Plan; input
   const who = names(inputs)
   const own = ownNames(inputs)
   const anyModel = plan.items.some((it) => it.text_source === 'model')
+  const byModel = plan.writer === 'model'
   return (
     <section className="mt-8" aria-labelledby="plan-title">
       <div className="bg-blue p-4 lg:p-6">
@@ -198,15 +207,23 @@ export default function PlanCards({ plan, inputs, pageIds }: { plan: Plan; input
         </h2>
         <p className="mt-2 max-w-[760px] text-[14px]">
           Every number on these cards comes from the data cells shown under Evidence.{' '}
-          {anyModel
-            ? 'Model text is checked against its own card: a number that is not in the card’s cells, an ID or a date is rejected, and the card keeps the data text.'
-            : 'The text on every card was written by code from those numbers, with no model.'}
+          {byModel
+            ? 'The AI chose the points and wrote this plan from the data. Code checked every card: a number that is not in the card’s cells, an ID or a date removes the card.'
+            : anyModel
+              ? 'Model text is checked against its own card: a number that is not in the card’s cells, an ID or a date is rejected, and the card keeps the data text.'
+              : 'Code chose the points by fixed rules and wrote every card from those numbers, with no model.'}
         </p>
         <p className="mt-2 text-[12px] text-white/80">
           SR = strike rate shrunk toward the batter’s own level (60-ball prior). Expected = the league rate for the same
           competition, season, bowler kind and phase. Data from {inputs.window.from} to the day before the match.
         </p>
       </div>
+      {plan.summary && (
+        <div className="mt-4 border-l-4 border-volt bg-surface p-4">
+          <p className="label text-[10px] text-muted">The plan in brief · Written by AI</p>
+          <p className="mt-2 text-[16px] leading-snug">{plan.summary.text}</p>
+        </div>
+      )}
       {SECTIONS.map((s) => {
         const items = ordered(plan, inputs, s.types)
         if (!items.length) return null

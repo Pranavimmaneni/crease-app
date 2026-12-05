@@ -177,7 +177,7 @@ def test_p_sell_is_low_for_lapsed_veterans_and_high_for_current_ipl_players(pool
     by = {p["name"]: p for p in pool["players"]}
     for name in ("Chris Lynn", "Sam Billings", "Steve Smith", "David Warner"):
         assert by[name]["p_sell"] < 0.2, (name, by[name]["p_sell"])
-    for name in ("Travis Head", "Shimron Hetmyer", "Matheesha Pathirana"):
+    for name in ("Shimron Hetmyer", "Matheesha Pathirana"):  # Travis Head left the pool on 5 Dec
         assert by[name]["p_sell"] > 0.8, (name, by[name]["p_sell"])
     assert 30 <= pool["model_card"]["expected_sold"] <= 90
 
@@ -193,3 +193,42 @@ def test_p_sell_goes_down_without_recent_ipl_matches(pool):
         fewer = x.copy()
         fewer[i] = 0.0
         assert model.predict(x[None, :])[0] > model.predict(fewer[None, :])[0], p["name"]
+
+
+def test_retained_overseas_flags_match_the_team_counts_and_head_is_not_in_the_pool():
+    from app.auction import pool as pool_mod
+
+    for t in pool_mod.team_state():
+        assert sum(p["overseas"] for p in t["retained"]) == t["overseas_held"], t["team"]
+    srh = next(t for t in pool_mod.team_state() if t["team"] == "SRH")
+    assert not any(p["overseas"] for p in srh["retained"] if p["name"] in ("Salil Arora", "Shivang Kumar", "Praful Hinge"))
+    pool = pool_mod.build_derived()
+    assert "Travis Head" not in {p["name"] for p in pool["players"]}
+    assert any(x["name"] == "Travis Head" for x in pool["model_card"]["left_out"])
+
+
+def test_squad_roles_agree_with_the_team_counts_and_retained_players_are_not_in_the_pool():
+    """Finding L2-6: the squad list holds every retained player, its roles add up to the counts, and the official
+    role wins over a missing warehouse role (Sakib Hussain bowls; he was labelled batter before)."""
+    from app.auction import pool as pool_mod
+    from app.data.warehouse import page_warehouse
+
+    src = {r["team"]: r for r in page_warehouse().query(
+        "SELECT team, batters, keepers, all_rounders, bowlers, role_unknown FROM mart_auction_team_2027").dicts()}
+    for t in pool_mod.team_state():
+        c, s = t["counts"], src[t["team"]]
+        assert len(t["retained"]) == t["squad_size"], t["team"]
+        for role in ("batter", "keeper", "allrounder", "bowler"):
+            assert c[role] == sum(p["role"] == role for p in t["retained"]), (t["team"], role)
+        assert sum(c[k] for k in ("batter", "keeper", "allrounder", "bowler")) == t["squad_size"], t["team"]
+        # the source counts, except a source "unknown" that the ball counts now place
+        assert abs(c["batter"] - s["batters"]) + abs(c["keeper"] - s["keepers"]) + abs(c["allrounder"] - s["all_rounders"]) \
+            + abs(c["bowler"] - s["bowlers"]) <= s["role_unknown"], t["team"]
+    srh = {p["name"]: p for p in next(t for t in pool_mod.team_state() if t["team"] == "SRH")["retained"]}
+    assert srh["Sakib Hussain"]["role"] == "bowler" and srh["Salil Arora"]["role"] == "keeper"
+    assert srh["Smaran Ravichandran"]["player_id"] == 4374 and srh["Krains Fuletra"]["player_id"] is None
+    kept = pool_mod.retained_ids()
+    pool = pool_mod.build_derived()
+    assert not [p["name"] for p in pool["players"] if p["id"] in kept]
+    assert {"Ramakrishna Ghosh", "Auqib Dar", "Smaran Ravichandran"} <= {
+        x["name"] for x in pool["model_card"]["left_out"] if x["why"].startswith("retained by")}

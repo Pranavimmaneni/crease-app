@@ -4,7 +4,7 @@ Rules that matter for these models:
 - Sonnet 5.5 / Opus 5.5: adaptive thinking, `output_config.effort` set explicitly, `strict: true` tools,
   `tool_choice` auto only (forced tool use is a 400), no temperature, and the server-side fallback beta
   (`fallbacks: "default"`) so a refusal is retried on another model inside the same call.
-- Haiku 4.5 (router): no effort parameter and no adaptive thinking; the router does not need thinking.
+- Haiku 4.5 (router, plan fallbacks): no effort parameter and no adaptive thinking.
 - Strict tool schemas do not accept min/max/length/item-count limits. They are removed from the schema
   sent to the API; app/tools/base.validate() still checks them before a tool runs.
 - Prompt caching: tools, then the system blocks; the last system block carries cache_control. The
@@ -24,8 +24,13 @@ DEFAULT_MODELS = {
     "router": ("claude-haiku-4-5-20251001", None, 1024),
     "stats": ("claude-sonnet-5-5", "medium", 16000),
     "rag": ("claude-sonnet-5-5", "low", 16000),
-    "gameplan": ("claude-opus-5-5", "high", 16000),
-    "gameplan_fallback": ("claude-sonnet-5-5", "high", 16000),
+    # Plans: Sonnet writes, Haiku is the fallback; no Opus (Pranav, 5 Dec 2026)
+    "gameplan": ("claude-sonnet-5-5", "high", 16000),
+    "gameplan_fallback": ("claude-haiku-4-5-20251001", None, 16000),
+    # analyst agents (collab/SPEC_agentic_analyst.md): the user's auction plan, and the AI franchises' plans
+    "auction_plan": ("claude-sonnet-5-5", "high", 16000),
+    "auction_plan_fallback": ("claude-haiku-4-5-20251001", None, 16000),
+    "auction_team": ("claude-sonnet-5-5", "medium", 16000),
 }
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 UNSUPPORTED_STRICT_KEYS = ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",

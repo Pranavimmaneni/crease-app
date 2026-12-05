@@ -1,0 +1,379 @@
+// Auction assistant (Pranav, 5 Dec 2026; collab/SPEC_agentic_analyst.md A3-A5). The user picks a team and may add a
+// brief ("we need an overseas opener"). The AI reads the squad and the pool, asks its own questions through Ask,
+// compares players, and plans the auction: needs in order, a first choice with a maximum bid and backups for each.
+// Code checks every player, bid and number (api/app/analyst/auction.py). The API streams NDJSON: inputs, the
+// questions and answers, then the plan. When the AI is off or fails, the plan is the data-only plan (rules).
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { useApi } from '../lib/api'
+import { useAuth } from '../lib/auth'
+import { Empty, Page, Tag } from '../components/ui'
+import Questions, { questionsFromEvents } from '../gameplan/Questions'
+import { readStream, type Question } from '../gameplan/types'
+
+interface TeamOption { team: string; name: string; purse_cr: number; slots: number; overseas_slots: number }
+interface Info { on: boolean; teams: TeamOption[]; deadline_s: number }
+interface Evidence { id: string; label: string; question?: string; answer?: string | null }
+interface Pick {
+  player_id: number
+  name: string
+  role: string
+  bowl?: string | null
+  overseas: boolean
+  age?: number | null
+  base_cr: number
+  price_band_cr: [number, number, number]
+  p_sell: number
+  max_bid_cr: number
+  reason: string
+  evidence: Evidence[]
+  bat2y?: { innings: number; opened_pct: number | null; sr: number | null; pp_sr: number | null; avg: number | null } | null
+  bowl2y?: { overs: number; wickets: number; econ: number | null; pp_econ: number | null; death_econ: number | null } | null
+}
+interface Need { need: string; priority: 'high' | 'medium' | 'low'; overseas: boolean | null; first_choice: Pick; backups: Pick[] }
+interface Budget {
+  purse_cr: number
+  open_slots: number
+  overseas_slots: number
+  first_choice_total_cr: number
+  reserve_other_slots_cr: number
+  left_after_cr: number
+  max_single_bid_cr: number
+}
+interface AgentPlan {
+  summary: { text: string; evidence: Evidence[] }
+  needs: Need[]
+  budget: Budget
+  risks: { text: string; evidence: Evidence[] }[]
+  dropped?: unknown[]
+}
+interface Target { player_id: number; name: string; tier: number; max_bid_cr: number; reason: string }
+interface TeamPlan { source: string; targets: Target[]; agent?: AgentPlan; gaps?: { role: string; priority: string; count: number }[] }
+interface InputsEv {
+  stage: 'inputs'
+  team: string
+  name: string
+  purse_cr: number
+  slots: number
+  overseas_slots: number
+  retained: string[]
+  pool_label: string
+  model: boolean
+  quota_left: number | null
+}
+interface PlanEv { stage: 'plan'; plan: TeamPlan; model_used: boolean; counted: boolean; message: string | null; questions: Question[]; ms: number }
+interface ErrorEv { stage: 'error'; message: string }
+type Ev = InputsEv | PlanEv | ErrorEv | { stage: string; [k: string]: unknown }
+
+const cr = (x: number) => `₹${x.toFixed(2)} cr`
+
+function EvidenceList({ items }: { items: Evidence[] }) {
+  if (!items.length) return null
+  return (
+    <ul className="mt-2 flex flex-wrap gap-1">
+      {items.map((e) => (
+        <li key={e.id} title={e.answer ?? undefined} className="border border-line px-2 py-0.5 text-[11px] text-muted">
+          <span className="mr-1 font-mono text-four-blue">{e.id}</span>
+          {e.question ? `Asked: ${e.question}` : e.label}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function Numbers({ p }: { p: Pick }) {
+  const parts: string[] = []
+  const b = p.bat2y
+  if (b && b.innings) {
+    parts.push(`${b.innings} inns`)
+    if (b.opened_pct) parts.push(`opened ${b.opened_pct}%`)
+    if (b.sr != null) parts.push(`SR ${b.sr}`)
+    if (b.pp_sr != null) parts.push(`powerplay SR ${b.pp_sr}`)
+  }
+  const w = p.bowl2y
+  if (w && w.overs >= 10) {
+    parts.push(`${w.overs} overs, ${w.wickets} wkts`)
+    if (w.econ != null) parts.push(`econ ${w.econ}`)
+    if (w.death_econ != null) parts.push(`death econ ${w.death_econ}`)
+  }
+  if (!parts.length) return null
+  return <p className="mt-1 text-[12px] text-muted">Last 2 years, all T20s: {parts.join(' · ')}</p>
+}
+
+function PickCard({ p, label, main }: { p: Pick; label: string; main?: boolean }) {
+  return (
+    <div className={`p-3 ${main ? 'bg-ink/40 border-l-4 border-volt' : 'border-t border-line'}`}>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-[15px] font-semibold">
+          <span className="label mr-2 text-[10px] text-muted">{label}</span>
+          {p.name}
+          <span className="ml-2 text-[12px] text-muted">
+            {p.role}
+            {p.bowl ? ` · ${p.bowl}` : ''}
+            {p.overseas ? ' · overseas' : ''}
+            {p.age ? ` · ${p.age} yrs` : ''}
+          </span>
+        </p>
+        <p className="display text-[22px] text-volt">up to {cr(p.max_bid_cr)}</p>
+      </div>
+      <p className="mt-1 text-[12px] text-muted">
+        Base {cr(p.base_cr)} · price band {p.price_band_cr[0]}–{p.price_band_cr[2]} cr (likely {p.price_band_cr[1]}) · chance sold{' '}
+        {Math.round(p.p_sell * 100)}%
+      </p>
+      <Numbers p={p} />
+      <p className="mt-2 text-[14px]">{p.reason}</p>
+      <EvidenceList items={p.evidence} />
+    </div>
+  )
+}
+
+function BudgetBox({ b }: { b: Budget }) {
+  const rows: [string, string][] = [
+    ['Purse', cr(b.purse_cr)],
+    ['Open slots', `${b.open_slots} (${b.overseas_slots} overseas)`],
+    ['First choices, at most', cr(b.first_choice_total_cr)],
+    ['Kept for the other slots', cr(b.reserve_other_slots_cr)],
+    ['Left over', cr(b.left_after_cr)],
+  ]
+  return (
+    <dl className="mt-4 grid grid-cols-2 gap-2 bg-surface p-4 sm:grid-cols-5">
+      {rows.map(([k, v]) => (
+        <div key={k}>
+          <dt className="label text-[10px] text-muted">{k}</dt>
+          <dd className="text-[15px] font-bold">{v}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+function AgentPlanView({ plan }: { plan: AgentPlan }) {
+  return (
+    <section className="mt-6" aria-labelledby="plan-title">
+      <h2 id="plan-title" className="display text-[32px] uppercase">The plan</h2>
+      <p className="label mt-1 text-[10px] text-volt">Written by AI · every player, bid and number checked by code</p>
+      <div className="mt-3 bg-surface p-4">
+        <p className="text-[15px]">{plan.summary.text}</p>
+        <EvidenceList items={plan.summary.evidence} />
+      </div>
+      <BudgetBox b={plan.budget} />
+      <ol className="mt-4 space-y-4">
+        {plan.needs.map((n, i) => (
+          <li key={n.first_choice.player_id} className="bg-surface p-4">
+            <p className="display text-[24px] uppercase">
+              {i + 1}. {n.need}
+            </p>
+            <div className="mt-1 flex flex-wrap gap-2">
+              <Tag tone={n.priority === 'high' ? 'volt' : 'green'}>{n.priority} priority</Tag>
+              {n.overseas !== null && <Tag tone="green">{n.overseas ? 'overseas' : 'Indian'}</Tag>}
+            </div>
+            <div className="mt-3">
+              <PickCard p={n.first_choice} label="First choice" main />
+              {n.backups.map((b, k) => (
+                <PickCard key={b.player_id} p={b} label={`Backup ${k + 1}`} />
+              ))}
+              {!n.backups.length && <p className="mt-2 text-[13px] text-muted">No backup in the pool for this need.</p>}
+            </div>
+          </li>
+        ))}
+      </ol>
+      {plan.risks.length > 0 && (
+        <div className="mt-4 bg-surface p-4">
+          <h3 className="label text-[12px]">Risks</h3>
+          <ul className="mt-2 space-y-2">
+            {plan.risks.map((r, i) => (
+              <li key={i} className="text-[14px]">
+                {r.text}
+                <EvidenceList items={r.evidence} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function RulesPlanView({ plan }: { plan: TeamPlan }) {
+  return (
+    <section className="mt-6 bg-surface p-4">
+      <h2 className="label text-[12px]">Data-only plan: the price model and the squad gaps</h2>
+      {plan.gaps && plan.gaps.length > 0 && (
+        <p className="mt-2 text-[13px] text-muted">Gaps: {plan.gaps.map((g) => `${g.role} (${g.count}, ${g.priority})`).join(', ')}</p>
+      )}
+      <table className="mt-3 w-full text-left text-[13px]">
+        <thead>
+          <tr className="label text-[10px] text-muted">
+            <th className="py-1">Player</th>
+            <th>Tier</th>
+            <th>Max bid</th>
+            <th>Why</th>
+          </tr>
+        </thead>
+        <tbody>
+          {plan.targets.map((t) => (
+            <tr key={t.player_id} className="border-t border-line">
+              <td className="py-1 font-semibold">{t.name}</td>
+              <td>{t.tier}</td>
+              <td>{cr(t.max_bid_cr)}</td>
+              <td className="text-muted">{t.reason}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  )
+}
+
+export default function AuctionPlan() {
+  const { user, ready, game_plans, refresh } = useAuth()
+  const info = useApi<Info>('/api/auction/assistant')
+  const [team, setTeam] = useState('')
+  const [brief, setBrief] = useState('')
+  const [events, setEvents] = useState<Ev[]>([])
+  const [busy, setBusy] = useState(false)
+  const [stop, setStop] = useState<string | null>(null)
+  const abort = useRef<AbortController | null>(null)
+  useEffect(() => () => abort.current?.abort(), [])
+
+  const submit = useCallback(async () => {
+    abort.current?.abort()
+    const ctl = new AbortController()
+    abort.current = ctl
+    setEvents([])
+    setStop(null)
+    setBusy(true)
+    try {
+      const response = await fetch('/api/auction/assistant', {
+        method: 'POST',
+        signal: ctl.signal,
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'crease' },
+        body: JSON.stringify({ team, brief: brief.trim() || null }),
+      })
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { detail?: unknown }
+        setStop(response.status === 429 ? 'You have used today’s plans. Try again tomorrow.' : typeof body.detail === 'string' ? body.detail : `Request failed (${response.status}).`)
+        return
+      }
+      let ended = false
+      for await (const ev of readStream(response) as AsyncGenerator<Ev>) {
+        if (ctl.signal.aborted) return
+        if (ev.stage === 'wait') continue
+        if (ev.stage === 'plan' || ev.stage === 'error') ended = true
+        setEvents((list) => [...list, ev])
+      }
+      if (!ended) setStop('The connection closed before the plan was ready. Try again.')
+      refresh()
+    } catch (err) {
+      if (!ctl.signal.aborted) setStop(`The plan stream broke (${(err as Error).message}). Try again.`)
+    } finally {
+      if (abort.current === ctl) setBusy(false)
+    }
+  }, [team, brief, refresh])
+
+  const inputs = events.find((e): e is InputsEv => e.stage === 'inputs')
+  const plan = events.find((e): e is PlanEv => e.stage === 'plan')
+  const failed = events.find((e): e is ErrorEv => e.stage === 'error')
+  const asked = plan?.questions?.length ? plan.questions : questionsFromEvents(events)
+  const picked = info.data?.teams.find((t) => t.team === team)
+
+  return (
+    <Page className="py-6">
+      <p className="label text-[11px] text-volt">Mock IPL 2027 auction</p>
+      <h1 className="display mt-2 text-[44px] uppercase lg:text-[80px]">Plan your auction</h1>
+      <p className="mt-2 max-w-[760px] text-muted">
+        Pick your franchise. The AI reads your retained squad, your purse and open slots, and the auction pool. It asks
+        its own questions about the players, compares them with your squad, and sets the most to pay for each target,
+        with backups when a first choice goes elsewhere. Code checks every player, bid and number.
+      </p>
+      <p className="mt-2">
+        <Link to="/auction" className="label text-[11px] text-muted underline underline-offset-4">← Back to the mock auction</Link>
+      </p>
+
+      {ready && !user ? (
+        <div className="mt-6 bg-surface p-5">
+          <p>Sign in to plan an auction.</p>
+          <Link to="/signin?next=/auction/plan" className="display mt-3 inline-flex h-12 items-center bg-volt px-5 text-[22px] text-ink uppercase">
+            Sign in
+          </Link>
+        </div>
+      ) : info.data && !info.data.on ? (
+        <div className="mt-6">
+          <Empty>The auction assistant is not on yet.</Empty>
+        </div>
+      ) : (
+        <form
+          className="mt-6 grid gap-4 bg-surface p-4 lg:grid-cols-[260px_1fr_auto]"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (team && !busy) void submit()
+          }}
+        >
+          <label className="block">
+            <span className="label text-[10px] text-muted">Your franchise</span>
+            <select value={team} onChange={(e) => setTeam(e.target.value)} className="mt-1 h-12 w-full bg-ink px-3" required>
+              <option value="">Pick a team</option>
+              {(info.data?.teams ?? []).map((t) => (
+                <option key={t.team} value={t.team}>
+                  {t.team} · {t.name}
+                </option>
+              ))}
+            </select>
+            {picked && (
+              <span className="mt-1 block text-[12px] text-muted">
+                Purse ₹{picked.purse_cr} cr · {picked.slots} slots · {picked.overseas_slots} overseas
+              </span>
+            )}
+          </label>
+          <label className="block">
+            <span className="label text-[10px] text-muted">What do you need? (optional)</span>
+            <textarea
+              value={brief}
+              onChange={(e) => setBrief(e.target.value.slice(0, 600))}
+              rows={3}
+              placeholder="For example: we lost our overseas opener and need an aggressive replacement."
+              className="mt-1 w-full bg-ink p-3 text-[14px]"
+            />
+          </label>
+          <div className="flex flex-col justify-end">
+            <button type="submit" disabled={!team || busy} className="display h-12 bg-volt px-5 text-[22px] text-ink uppercase disabled:opacity-50">
+              {busy ? 'Planning…' : 'Make plan'}
+            </button>
+            {game_plans?.left != null && <span className="mt-1 text-[12px] text-muted">{game_plans.left} plans left today</span>}
+          </div>
+        </form>
+      )}
+
+      {stop && (
+        <div role="alert" className="mt-4 border border-orange p-4 text-sm text-orange">
+          {stop}
+        </div>
+      )}
+      {busy && !plan && (
+        <p className="mt-4 text-[14px] text-muted" aria-live="polite">
+          {inputs
+            ? `The AI is planning for ${inputs.name}: ₹${inputs.purse_cr} cr, ${inputs.slots} slots. This takes 1–4 minutes.`
+            : 'Reading the squad and the pool…'}
+        </p>
+      )}
+      {inputs?.model && <Questions items={asked} live={busy && !plan} />}
+      {plan?.message && (
+        <div role="status" className="mt-4 border border-amber p-4 text-sm">
+          {plan.message}
+        </div>
+      )}
+      {failed && (
+        <div role="alert" className="mt-4 border border-orange p-4 text-sm text-orange">
+          {failed.message}
+        </div>
+      )}
+      {plan && (plan.plan.agent ? <AgentPlanView plan={plan.plan.agent} /> : <RulesPlanView plan={plan.plan} />)}
+      {!events.length && !busy && !stop && user && info.data?.on && (
+        <div className="mt-8">
+          <Empty>Pick your franchise, add what you need, then press Make plan.</Empty>
+        </div>
+      )}
+    </Page>
+  )
+}

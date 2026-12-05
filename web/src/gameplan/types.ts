@@ -76,8 +76,10 @@ export interface InputsEvent {
   venue: string
   date: string
   own_team: string | null
-  /** true when the model will try to rewrite the text (the plan then takes 20-45 s) */
+  /** true when the model will try to write the plan (it then takes 30-90 s) */
   model?: boolean
+  /** true when the model first asks its own questions through Ask (1.5-4 minutes) */
+  analyst?: boolean
   quota_left: number | null
   likely_xi: string[]
   window: { from: string; to_before: string }
@@ -87,14 +89,16 @@ export interface InputsEvent {
 
 export type ItemType = 'weakness' | 'threat' | 'phase' | 'toss' | 'conditions'
 
-// One plan item (api/app/gameplan/rules_plan.py). Every number in `text` is one of the item's evidence numbers.
+// One plan item (api/app/gameplan/agent.py or rules_plan.py). Every number in `text` is one of the item's evidence
+// numbers. text_source 'model': the model wrote the item; 'rules': code wrote it.
 export interface PlanItem {
   id: string
   type: ItemType
   player_id?: number
   text: string
   text_source: 'rules' | 'model'
-  evidence: { cell_id: string; numbers: Record<string, number> }[]
+  /** a cell, or an answer the AI got from Ask (cell_id A1, A2 ...; then question and answer are set) */
+  evidence: { cell_id: string; numbers: Record<string, number>; question?: string; answer?: string | null }[]
   low_sample: boolean
   // extra fields the rules add
   rule?: 'slow' | 'out' | 'both'
@@ -107,6 +111,11 @@ export interface PlanItem {
 export interface Plan {
   items: PlanItem[]
   source: 'rules' | 'model' | 'mixed'
+  /** the model's plan in brief (model plans only) */
+  summary?: { text: string; evidence: PlanItem['evidence'] } | null
+  /** 'model' when the model wrote the plan; absent on the rules plan */
+  writer?: 'model'
+  questions?: Question[]
   xi_label: string | null
   top_order?: number[]
 }
@@ -119,6 +128,36 @@ export interface PlanEvent {
   reason: string | null
   message: string | null
   ms: number
+  questions?: Question[]
+}
+
+/** A question the AI asked through Ask (analyst mode) and its answer. */
+export interface Question {
+  id?: string
+  question: string
+  status?: 'answered' | 'no_rows' | 'refused' | 'failed'
+  text?: string | null
+  coverage_note?: string | null
+  source?: string
+}
+
+export interface AskEvent {
+  stage: 'ask'
+  question: string
+}
+
+export interface AnswerEvent {
+  stage: 'answer'
+  id: string
+  question: string
+  status: Question['status']
+  text: string
+  source?: string
+}
+
+/** 'checking': code checks a submitted plan; 'wait': a heartbeat while the model thinks. */
+export interface ProgressEvent {
+  stage: 'checking' | 'wait'
 }
 
 export interface ErrorEvent {
@@ -128,7 +167,7 @@ export interface ErrorEvent {
   counted?: boolean
 }
 
-export type StreamEvent = InputsEvent | PlanEvent | ErrorEvent
+export type StreamEvent = InputsEvent | PlanEvent | ErrorEvent | AskEvent | AnswerEvent | ProgressEvent
 
 export interface Options {
   teams: { team_id: number; name: string }[]

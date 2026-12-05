@@ -248,10 +248,31 @@ SELECT COUNT(DISTINCT innings_id || '-' || bowler_id), '' FROM s WHERE wk = 1 AN
     },
     "Q056": first_innings_avg("m.competition_id = 4", 10),
     "Q065": yorker_economy(5, "2023"),
-    "Q068": {"sql": coverage(9, "2023-24", "ball_locations.line_length"),
-             "fmt": lambda r: "refuse: " + cov_fmt("line/length")(r) + " for SA20 2023-24"},
-    "Q075": {"sql": coverage(1, "2024", "ball_locations.line_length"),
-             "fmt": lambda r: "refuse: " + cov_fmt("line/length")(r) + " for T20I 2024"},
+    "Q068": {
+        "sql": f"""
+SELECT COUNT(*) AS balls_with_commentary, SUM(CASE WHEN t.is_beaten THEN 1 ELSE 0 END) AS beaten,
+       ROUND(100.0 * SUM(CASE WHEN t.is_beaten THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 1) AS beaten_pct
+FROM core_ball b JOIN ball_locations l ON l.delivery_id = b.delivery_id
+JOIN mart_ball_tags_wide t ON t.delivery_id = b.delivery_id
+WHERE b.competition_id = 9 AND b.season_key = '2023-24' AND {NO_SO} AND b.bowler_pace_or_spin = 'spin'
+  AND l.pitch_line = 'OUTSIDE_OFFSTUMP' AND t.has_text""",
+        "check": f"""
+SELECT COUNT(*), SUM(CASE WHEN EXISTS (SELECT 1 FROM feat_ball_tags f WHERE f.delivery_id = d.delivery_id
+                                       AND f.tag = 'beaten') THEN 1 ELSE 0 END)
+{RAW} AND m.competition_id = 9 AND m.season_key = '2023-24' AND p.pace_or_spin = 'spin'
+  AND l.pitch_line = 'OUTSIDE_OFFSTUMP' AND t.has_text""".replace(
+            "WHERE NOT i.", "JOIN core_player p ON p.player_id = d.bowler_id "
+                            "JOIN ball_locations l ON l.delivery_id = d.delivery_id "
+                            "JOIN mart_ball_tags_wide t ON t.delivery_id = d.delivery_id WHERE NOT i."),
+        "fmt": lambda r: f"{r[0][1]} beaten, {r[0][2]}% ({r[0][1]} of {r[0][0]} balls with commentary)",
+        "cmp": lambda r: [(r[0][0], r[0][1])],
+    },
+    "Q075": {
+        **yorker_economy(1, "2024"),
+        # teams with the most yorkers first: many of the 25 teams have only a few
+        "fmt": lambda r: "; ".join(f"{x[0]} {x[3]} ({x[1]} balls)" for x in sorted(r, key=lambda x: (-x[1], x[0]))),
+        "cov": coverage(1, "2024", "ball_locations.line_length"),
+    },
     "Q084": {
         "sql": """
 SELECT l.wagon_zone, COUNT(*) AS balls, SUM(b.runs_batter) AS runs
@@ -443,8 +464,13 @@ FILL_NOTES = {
             "as deliveries); a 4-in-4 counts once.",
     "Q056": "Venues with 10 or more first innings; no-result matches left out. A different minimum can change the order.",
     "Q065": "By bowling team. Samples are small (19-79 balls); a good answer says so.",
-    "Q075": "Changed from partial to no on 2026-11-25 (owner's decision): line/length coverage is now 7.0% "
-            "(the bank said 26.6% when T20I 2024 had 138 matches; it now has 611). Bank rule: < 20% = refuse.",
+    "Q068": "Changed from no to yes on 2026-12-03 (owner's decision): line/length is now known on 99.9% of the season's "
+            "balls. 'Beaten' comes from commentary tags (95.1% of the season's balls have tagged commentary), so a good "
+            "answer says the commentary mentions it, not that it was measured. Outside off = pitch_line "
+            "OUTSIDE_OFFSTUMP only. The base is balls with commentary.",
+    "Q075": "Changed from no to partial on 2026-12-03 (owner's decision): line/length coverage is now 26.9%, so a "
+            "coverage note is needed (it was 7.0% on 2026-11-25). By bowling team, most yorkers first. "
+            "Many samples are small (25 teams, 1-85 balls); a good answer says so.",
     "Q084": "H Klaasen has no CPL 2024 balls in the warehouse. The right answer says that, not zones.",
     "Q140": "Minimum 100 balls v wrist spin is a choice; grade the method and the SR < 110 filter. "
             "Changed from partial to yes on 2026-12-02 (owner's decision): bowler style is known on 95.6% of all balls, "
@@ -460,7 +486,8 @@ FILL_NOTES = {
 
 # Behaviour changes decided after the bank was written. make_gate_30.py does not know them; this script applies them.
 OVERRIDES = {
-    "Q075": {"can_answer": "no", "expected_behavior": "refuse_with_reason"},
+    "Q068": {"can_answer": "yes", "expected_behavior": "answer"},
+    "Q075": {"can_answer": "partial", "expected_behavior": "answer_with_coverage_note"},
     "Q140": {"can_answer": "yes", "expected_behavior": "answer"},
 }
 

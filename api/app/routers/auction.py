@@ -4,23 +4,33 @@ model call. The API serves the state once: pool, price bands, team state, review
 GET  /api/auction/state           anyone (guests too; it works after the daily spend cap)
 GET  /api/auction/runs            signed-in: my saved runs
 POST /api/auction/runs            signed-in: save a finished run
+POST /api/auction/assistant       signed-in, switch agent_auction_assistant: the AI plans one team's auction
+                                  (app/analyst/auction.py; streams NDJSON; uses a daily game plan when it works)
 Admin: pool versions, CSV upload, team plans (generate, review) under /api/admin/auction.
 """
 from __future__ import annotations
 
 import json
 import threading
+import time
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from app import appsettings
+from app import appsettings, llm
 from app.accounts import User, current_user, require_admin, require_csrf_header, require_user
+from app.analyst import auction as auction_agent
+from app.ask import pipeline
+from app.ask.agent_step import log_agent_run, set_mode
 from app.auction import plans as plans_mod
 from app.auction import pool as pool_mod
-from app.db import get_conn
+from app.db import connection, get_conn
+from app.llm import LazyProvider
+from app.routers import gameplan as gameplan_router
+from app.routers.ask import visitor_id
 
 router = APIRouter(prefix="/api/auction")
 admin = APIRouter(prefix="/api/admin/auction", dependencies=[Depends(require_admin)])
@@ -44,9 +54,11 @@ def state(conn: Connection = Depends(get_conn)) -> dict:
     pool = pool_mod.active_pool(conn)
     plans = _plans_for(conn, pool)
     require_review = bool(appsettings.get(conn, "auction_require_review"))
+    agents_on = bool(appsettings.get(conn, "agent_auction_teams")) if conn is not None else False
     teams = []
     for t in pool_mod.team_state():
         plan = plans.get(t["team"])
+        plan = plans_mod.live_targets(plan, agents_on) if plan else plan
         reviewed = bool(plan and plan.get("reviewed_by"))
         live = plan if plan and (reviewed or not require_review) else None
         if live:  # this page is public: no admin email
@@ -182,3 +194,143 @@ def activate_pool(version: int, conn: Connection = Depends(get_conn)) -> dict:
         conn.execute("UPDATE auction_pools SET is_active = false WHERE is_active")
         conn.execute("UPDATE auction_pools SET is_active = true WHERE pool_version = %(v)s", {"v": version})
     return {"active": version}
+
+
+# ---------------------------------------------------------------- auction assistant (Pranav, 5 Dec 2026)
+
+class AssistantBody(BaseModel):
+    team: str = Field(min_length=2, max_length=5)
+    brief: str | None = Field(default=None, max_length=600)
+
+
+ASSISTANT_OFF = {
+    "no_model": "The AI is not on now, so this is the data-only plan: code made it from the price model and the "
+                "squad gaps. It did not use your daily plans.",
+    "spend_cap": "The AI has reached today's spend limit for the app, so this is the data-only plan: code made it "
+                 "from the price model and the squad gaps. It did not use your daily plans.",
+}
+ASSISTANT_FAIL = {
+    "timeout": f"The AI did not finish within {auction_agent.DEADLINE_S} s, so the run was stopped.",
+    "rejected": "The AI's plan did not pass the budget and number checks, so it is not used. It is saved for an "
+                "admin.",
+    "no_submit": "The AI stopped before it sent its plan. The run is saved for an admin.",
+}
+ASSISTANT_DATA_NOTE = (" Below is the data-only plan: code made it from the price model and the squad gaps. This run "
+                       "was not counted against your daily plans.")
+
+
+def _assistant_record(r: auction_agent.AuctionResult | None, brief: str | None, error: str | None = None) -> list:
+    head = {"record": "auction_plan_run", "status": r.status if r else "error", "team": r.team if r else None,
+            "brief": brief, "error": error or (r.error if r else None), "error_kind": r.error_kind if r else None,
+            "problems": r.problems if r else [], "dropped": r.dropped if r else [],
+            "agent": (r.plan or {}).get("agent") if r and r.status == "ok" else None,
+            "questions": r.questions if r else [], "turns": r.turns if r else 0, "submits": r.submits if r else 0}
+    calls = list(r.tool_calls) if r else []
+    if len(json.dumps([head] + calls, default=str)) > gameplan_router.RUN_LOG_MAX_CHARS:
+        head["agent"] = {"dropped": "too large for the run log"}
+    while calls and len(json.dumps([head] + calls, default=str)) > gameplan_router.RUN_LOG_MAX_CHARS:
+        calls.pop()
+    return [head] + calls
+
+
+def _assistant_finish(query_id: int | None, status: str, error: str | None, started: float,
+                      r: auction_agent.AuctionResult | None, record: list) -> None:
+    if query_id is None:
+        return
+    ms = int((time.monotonic() - started) * 1000)
+    with connection() as conn:
+        pipeline._finish(conn, query_id, status, None, error, None, ms)
+        stop = r.status if r else "error"
+        if r and r.status == "model_error":
+            stop = f"model_error:{r.error_kind}"
+        log_agent_run(conn, query_id, "auction_plan", (", ".join(r.models) if r else "") or "none",
+                      r.usage if r else None, r.cost_usd if r else 0.0, record, stop, ms)
+
+
+@router.get("/assistant")
+def assistant_info(conn: Connection = Depends(get_conn)) -> dict:
+    """For the page: is the assistant on, and the 10 teams with purse and slots."""
+    on = bool(appsettings.get(conn, "agent_auction_assistant"))
+    teams = [{k: t[k] for k in ("team", "name", "purse_cr", "slots", "overseas_slots")}
+             for t in pool_mod.team_state()] if on else []
+    return {"on": on, "teams": teams, "deadline_s": auction_agent.DEADLINE_S}
+
+
+@router.post("/assistant", dependencies=[Depends(require_csrf_header)])
+def assistant(body: AssistantBody, visitor: str = Depends(visitor_id), user: User = Depends(require_user),
+              conn: Connection = Depends(get_conn)):
+    """The AI plans the user's team's auction (switch agent_auction_assistant). Streams NDJSON: inputs, then the
+    agent's questions and answers, then {"stage": "plan"}. It uses one of the user's daily game plans, and only
+    when the AI's plan passes the checks."""
+    if not appsettings.get(conn, "agent_auction_assistant"):
+        raise HTTPException(status_code=404, detail="The auction assistant is not on.")
+    pool = pool_mod.active_pool(conn)
+    teams = pool_mod.team_state()
+    team = body.team.upper()
+    t = next((x for x in teams if x["team"] == team), None)
+    if t is None:
+        raise HTTPException(status_code=400, detail=f"Unknown team: {body.team}")
+    brief = (body.brief or "").strip() or None
+    if not llm.configured():
+        model_ready, off_reason = False, "no_model"
+    elif appsettings.cap_reached(conn, pipeline.quota_timezone()):
+        model_ready, off_reason = False, "spend_cap"
+    else:
+        model_ready, off_reason = True, None
+    question = f"Auction plan for {team}" + (f": {brief}" if brief else "")
+    query_id, left = None, None
+    if model_ready:
+        qt_id = pipeline._question_text_id(conn, question)
+        query_id, left = pipeline.reserve(conn, user.user_id, qt_id, pipeline.visitor_hash(visitor), role=user.role,
+                                          kind="game_plan")
+        if query_id is None:
+            raise HTTPException(status_code=429, detail="You have used today's game plans.")
+        set_mode(conn, query_id, "game_plan")
+
+    def stream():
+        started = time.monotonic()
+        yield json.dumps({"stage": "inputs", "query_id": query_id, "quota_left": left, "team": team,
+                          "name": t["name"], "purse_cr": t["purse_cr"], "slots": t["slots"],
+                          "overseas_slots": t["overseas_slots"], "retained": [r["name"] for r in t["retained"]],
+                          "pool_version": pool["pool_version"], "pool_label": pool["label"], "model": model_ready,
+                          "brief": brief}) + "\n"
+        if not model_ready:
+            r = auction_agent.make_auction_plan(team, pool, None, teams=teams)
+            yield _assistant_event(r, started, off_reason, ASSISTANT_OFF[off_reason])
+            return
+        held: dict = {}
+        try:
+            yield from gameplan_router.stream_events(lambda emit: held.__setitem__("r", auction_agent.make_auction_plan(
+                team, pool, LazyProvider(), brief=brief, teams=teams, emit=emit)))
+            r = held["r"]
+        except Exception as error:  # noqa: BLE001 - a fault in our code: the rules plan, not counted
+            r = auction_agent.AuctionResult("model_error", team, error_kind="error",
+                                            error=f"{type(error).__name__}: {error}"[:500])
+            try:
+                r.plan = auction_agent.make_auction_plan(team, pool, None, teams=teams).plan
+            except Exception:  # noqa: BLE001
+                r.plan = None
+        if r.status == "ok":
+            _assistant_finish(query_id, "ok", None, started, r, _assistant_record(r, brief))
+            yield _assistant_event(r, started)
+            return
+        reason = r.error_kind if r.status == "model_error" else r.status
+        detail = r.error if r.status == "model_error" else "; ".join(r.problems[:10])
+        _assistant_finish(query_id, "time_limit" if reason == "timeout" else "failed",
+                          f"{pipeline.NOT_COUNTED}{reason}: {detail}"[:500], started, r, _assistant_record(r, brief))
+        if r.plan is None:
+            yield json.dumps({"stage": "error", "reason": reason, "counted": False,
+                              "message": "Could not make the plan." + gameplan_router.NOT_COUNTED_NOTE}) + "\n"
+            return
+        msg = ASSISTANT_FAIL.get(reason) or gameplan_router.failure_message(reason)
+        yield _assistant_event(r, started, reason, msg + ASSISTANT_DATA_NOTE)
+
+    return StreamingResponse(stream(), media_type="application/x-ndjson")
+
+
+def _assistant_event(r: auction_agent.AuctionResult, started: float, reason: str | None = None,
+                     message: str | None = None) -> str:
+    return json.dumps({"stage": "plan", "plan": r.plan, "model_used": r.status == "ok", "counted": r.status == "ok",
+                       "reason": reason, "message": message, "questions": r.questions,
+                       "dropped": len(r.dropped), "models": r.models,
+                       "ms": int((time.monotonic() - started) * 1000)}, default=str) + "\n"

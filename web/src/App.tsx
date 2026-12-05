@@ -6,6 +6,7 @@ import { AuthProvider } from './lib/auth'
 import About from './pages/About'
 import Account from './pages/Account'
 import Auction from './pages/Auction'
+import AuctionPlan from './pages/AuctionPlan'
 import AuctionProof from './pages/AuctionProof'
 import Fixtures from './pages/Fixtures'
 import GamePlan from './pages/GamePlan'
@@ -59,6 +60,7 @@ export default function App() {
           <Route path="account" element={<Account />} />
           <Route path="auction" element={<Auction />} />
           <Route path="auction/proof" element={<AuctionProof />} />
+          <Route path="auction/plan" element={<AuctionPlan />} />
           <Route path="gameplan" element={<GamePlan />} />
           <Route path="fixtures" element={<Fixtures />} />
           <Route path="about" element={<About />} />

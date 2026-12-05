@@ -456,6 +456,37 @@ function ReviewForm({ value, editable, busy, onSave }: { value: boolean; editabl
   )
 }
 
+const AGENTS: { key: 'agent_gameplan_analyst' | 'agent_auction_assistant' | 'agent_auction_teams'; label: string; note: string }[] = [
+  { key: 'agent_gameplan_analyst', label: 'Game plan analyst', note: 'The game plan AI asks its own questions through Ask before it writes the plan (about 1.5-4 minutes, $0.40-0.80 a plan).' },
+  { key: 'agent_auction_assistant', label: 'Auction assistant', note: 'Signed-in users can ask the AI to plan their team’s auction: targets, maximum bids and backups.' },
+  { key: 'agent_auction_teams', label: 'AI franchise plans', note: 'The 9 AI teams bid from plans that the AI wrote once for this pool. Off: rule plans.' },
+]
+
+function AgentForm({ values, editable, busy, onSave }: { values: SettingValues; editable: boolean; busy: boolean; onSave: Save }) {
+  return (
+    <div className="border-2 border-ink p-4">
+      <h3 className="label text-[12px]">AI agents</h3>
+      {AGENTS.map((a) => (
+        <div key={a.key} className="mt-3">
+          <label className="flex min-h-11 cursor-pointer items-center gap-3">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={values[a.key]}
+              disabled={!editable || busy}
+              onChange={(e) => onSave(a.key, e.target.checked)}
+              className="h-6 w-6 accent-ink"
+            />
+            <span className="text-sm font-semibold">{a.label}</span>
+          </label>
+          <p className={`mt-1 text-xs ${MUTED}`}>{a.note}</p>
+        </div>
+      ))}
+      <p className={`mt-3 text-xs ${MUTED}`}>Each switch saves at once. Turn one off and users get the earlier version.</p>
+    </div>
+  )
+}
+
 function SpendTables() {
   const { data, error } = useFresh<AdminSpendResponse>('/api/admin/spend')
   if (!data) return <LoadState error={error} what="Model spend" />
@@ -569,6 +600,7 @@ export function AdminSettings() {
               busy={action.busy}
               onSave={save}
             />
+            <AgentForm values={data.values} editable={data.editable} busy={action.busy} onSave={save} />
           </div>
         </>
       )}

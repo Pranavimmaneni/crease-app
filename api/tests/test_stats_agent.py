@@ -296,8 +296,13 @@ def test_gate_runner_scores_answers():
     good = A("answered", "MW Short made 541 runs off 353 balls in BBL 2023-24.")
     assert rg.score(rows["Q007"], good)["pass"]
     assert not rg.score(rows["Q007"], A("answered", "MW Short made 540 runs."))["pass"]
-    assert rg.score(rows["Q068"], A("refused", "", reason="0% line and length"))["pass"]
-    assert not rg.score(rows["Q068"], A("answered", "Often."))["pass"]
+    assert rg.score(rows["Q198"], A("refused", "", reason="Bowling speed is not in the data"))["pass"]
+    assert not rg.score(rows["Q198"], A("answered", "Often."))["pass"]
+    assert rg.score(rows["Q068"], A("answered", "Commentary mentions 29 beaten of 1,010 balls, 2.9%."))["pass"]
+    assert not rg.score(rows["Q068"], A("refused", "", reason="no line and length"))["pass"]
+    q075 = "Pakistan 4.16 (85 balls), Australia 5.19 (81 balls)."
+    assert not rg.score(rows["Q075"], A("answered", q075))["pass"]
+    assert rg.score(rows["Q075"], A("answered", q075, coverage_note="Line/length known for 26.9% of balls"))["pass"]
     assert rg.score(rows["Q084"], A("no_rows", "Klaasen did not bat in CPL 2024."))["pass"]
     assert rg.score(rows["Q092"], A("answered", "Left-arm pace went at 9.0 an over (1602 balls)."))["pass"]
     assert rg.score(rows["Q092"], A("answered", "Economy 9.00."))["pass"]
@@ -622,3 +627,9 @@ def test_the_cost_before_a_model_error_is_kept():
     with pytest.raises(ModelError) as e:
         run_tool_loop(Chat(), [], None)
     assert e.value.spent.cost_usd == 0.02 and e.value.spent.models == ["m"]
+
+
+@pytest.mark.parametrize("table", ["feat_ball_tags", "mart_ball_tags_wide"])
+def test_both_commentary_tables_need_a_coverage_check(table):
+    layers = {layer for rx, layer in ac.LAYER_TRIGGERS if rx.search(f"SELECT COUNT(*) FROM {table}")}
+    assert layers == {"commentary"}
