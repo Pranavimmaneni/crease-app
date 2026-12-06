@@ -317,9 +317,11 @@ def run_sql(ctx: ToolContext, sql: str, purpose: str) -> dict:
         return {"error": f"SQL error: {error}"}
     qid = ctx.new_query_id()
     ctx.queries[qid] = {"sql": ran, "purpose": purpose, "columns": result.columns, "rows": result.rows,
-                        "tables": verdict.tables}
+                        "tables": verdict.tables, "elapsed_ms": result.elapsed_ms}  # the time is logged here only
+    # W-39 replay drift: no time in what the model sees, so the same query gives the same tool result (and the same
+    # replay hash and prompt-cache prefix) on every run.
     out = {"query_id": qid, "columns": result.columns, "rows": result.rows, "row_count": result.row_count,
-           "truncated": result.truncated, "elapsed_ms": result.elapsed_ms,
+           "truncated": result.truncated,
            "sample": _sample_from_result(result.columns, result.rows), "source": ", ".join(verdict.tables),
            "coverage_note": None}
     from app.agents.answer_check import rule_problems  # local import: answer_check imports tools.base
