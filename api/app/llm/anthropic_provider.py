@@ -60,10 +60,19 @@ def supports_server_fallback(model: str) -> bool:
     return model.startswith(("claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5"))
 
 
+def _is_object(t) -> bool:
+    return t == "object" or (isinstance(t, list) and "object" in t)
+
+
 def strict_schema(schema):
-    """A copy of a JSON Schema without the keywords that strict tool use rejects."""
+    """A copy of a JSON Schema for strict tool use: without the keywords that it rejects, and with
+    `additionalProperties: false` on every object that does not set it (strict use gives HTTP 400 without it,
+    so a tool of any session that leaves it out cannot break a live call). An object that sets it keeps its value."""
     if isinstance(schema, dict):
-        return {k: strict_schema(v) for k, v in schema.items() if k not in UNSUPPORTED_STRICT_KEYS}
+        out = {k: strict_schema(v) for k, v in schema.items() if k not in UNSUPPORTED_STRICT_KEYS}
+        if _is_object(schema.get("type")) and "additionalProperties" not in out:
+            out["additionalProperties"] = False
+        return out
     if isinstance(schema, list):
         return [strict_schema(x) for x in schema]
     return schema

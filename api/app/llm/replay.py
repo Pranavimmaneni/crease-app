@@ -7,6 +7,9 @@ LLM_REPLAY = off (default) | record | replay.
 REPLAY_DELAY_S (seconds, default 0) is a wait before each replayed turn. Use it for load tests (W-24, W-37).
 
 Key of a chat = sha256 of (role, system blocks, tool specs, user text). The file keeps the turns in order.
+In the key only, "Today is YYYY-MM-DD." in the user text becomes "Today is <date>." (stats and text agents put
+today's date there), so a recording made on one day replays on another day (W-39 demo). The model still gets the
+real date when it records.
 Turn N of a replayed chat is turn N of the recorded chat. Each turn also keeps a hash of the tool results
 that came before it. When the hash differs in replay (other data), the app logs a warning and still replays;
 the code checks every number, so a wrong number is not shown.
@@ -22,6 +25,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -61,12 +65,20 @@ def _hash(obj) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str, separators=(",", ":")).encode()).hexdigest()
 
 
+_TODAY = re.compile(r"Today is \d{4}-\d{2}-\d{2}\.")
+
+
+def key_text(user: str) -> str:
+    """The user text as the key sees it: today's date is replaced, all else stays."""
+    return _TODAY.sub("Today is <date>.", user)
+
+
 def chat_key(role: str, system: list[str], tools: list[dict], user: str) -> str:
-    return "chat-" + _hash(["chat", role, list(system), list(tools), user])[:32]
+    return "chat-" + _hash(["chat", role, list(system), list(tools), key_text(user)])[:32]
 
 
 def structured_key(role: str, system: list[str], user: str, schema: dict) -> str:
-    return "structured-" + _hash(["structured", role, list(system), user, schema])[:32]
+    return "structured-" + _hash(["structured", role, list(system), key_text(user), schema])[:32]
 
 
 def results_hash(results: list[ToolResult]) -> str:
