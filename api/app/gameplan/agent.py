@@ -547,7 +547,7 @@ def call_log(ctx: ToolContext) -> list[dict]:
 def make_plan(opponent_team_id: int, venue_id: int, match_date: str, provider: Provider | None, *,
               own_team_id: int | None = None, inputs: dict | None = None, ctx: ToolContext | None = None,
               deadline_s: float | None = MODEL_DEADLINE_S, labels: dict | None = None, analyst_mode: bool = False,
-              emit=None, budget: analyst.Budget | None = None) -> PlanResult:
+              emit=None, budget: analyst.Budget | None = None, slot=None) -> PlanResult:
     started = time.monotonic()
     inputs = inputs or get_gameplan_inputs(opponent_team_id, venue_id, match_date, own_team_id=own_team_id)
     rules = build_rules_plan(inputs)
@@ -563,7 +563,7 @@ def make_plan(opponent_team_id: int, venue_id: int, match_date: str, provider: P
     state: dict = {}
     cancel = threading.Event()
     sources = analyst.Sources() if analyst_mode else None
-    budget = budget or analyst.Budget()
+    budget = budget or analyst.Budget(slot=slot)
     tools = [submit_tool(inputs, rules, state, sources, emit)]
     competition = (labels or {}).get("competition") or (inputs.get("frame") or {}).get("competition") or "IPL"
     system = [rules_text(competition, (labels or {}).get("own_team"))]

@@ -565,21 +565,35 @@ def test_quota_skips_game_plans_that_failed_on_our_side():
 
 
 @pytest.fixture
-def fake_plan_api(monkeypatch):
-    """POST /api/gameplan with no database and no model: query_log in DuckDB, a fake signed-in user, runs captured."""
+def fake_plan_api(monkeypatch, tmp_path):
+    """POST /api/gameplan with no database and no model: query_log in DuckDB, a fake signed-in user, runs captured.
+    Spend slots come from a private ledger (client.slots); the run cache is empty and in tmp_path."""
     import contextlib
 
     from fastapi.testclient import TestClient
 
-    from app import accounts
+    from app import accounts, runcache
     from app.ask import pipeline
+    from app.config import settings
     from app.db import get_conn
+    from app.llm import spend
     from app.main import app
     from app.routers import gameplan as route
 
-    conn, runs = DuckConn(), []
+    conn, runs, slots, late = DuckConn(), [], [], []
+    ledger = spend.Ledger()
+
+    def start_run(c, kind, tz, *, user_id=None, writer=None):
+        slot = spend.RunSlot(ledger, kind, spend.RESERVE_USD[kind], lambda *a: late.append(a), user_id)
+        ledger._slots.add(slot)
+        slots.append(slot)
+        return slot
+
+    monkeypatch.setitem(settings(), "RUNCACHE_DIR", str(tmp_path))
+    monkeypatch.delitem(settings(), "RUNCACHE", raising=False)
+    runcache.clear_memory()
     monkeypatch.setattr(route.llm, "configured", lambda: True)
-    monkeypatch.setattr(route.appsettings, "cap_reached", lambda *a, **k: False)
+    monkeypatch.setattr(route.spend, "start_run", start_run)
     monkeypatch.setattr(route.pipeline, "_question_text_id", lambda *a, **k: 1)
     monkeypatch.setattr(route, "set_mode", lambda *a, **k: None)
     monkeypatch.setattr(route.pipeline, "reserve",
@@ -593,11 +607,13 @@ def fake_plan_api(monkeypatch):
     app.dependency_overrides[accounts.require_user] = lambda: accounts.User(7, "planner@crease.test", "user")
     client = TestClient(app)
     client.conn, client.runs, client.route, client.pipeline = conn, runs, route, pipeline
+    client.slots, client.ledger, client.late = slots, ledger, late
     try:
         yield client
     finally:
         app.dependency_overrides.pop(get_conn, None)
         app.dependency_overrides.pop(accounts.require_user, None)
+        runcache.clear_memory()
 
 
 def _post(api):
