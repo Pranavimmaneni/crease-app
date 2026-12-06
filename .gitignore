@@ -18,3 +18,6 @@ __pycache__/
 # Node
 node_modules/
 dist/
+
+# Eval run results (private pool and price data; never commit)
+eval/results/
