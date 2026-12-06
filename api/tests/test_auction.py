@@ -232,3 +232,125 @@ def test_squad_roles_agree_with_the_team_counts_and_retained_players_are_not_in_
     assert not [p["name"] for p in pool["players"] if p["id"] in kept]
     assert {"Ramakrishna Ghosh", "Auqib Dar", "Smaran Ravichandran"} <= {
         x["name"] for x in pool["model_card"]["left_out"] if x["why"].startswith("retained by")}
+
+
+# ---------------------------------------------------------------- W-10: guests get no salaries; no derived pool
+# when an official pool exists
+
+def _keys(obj) -> set[str]:
+    """Every dict key anywhere in a JSON value."""
+    if isinstance(obj, dict):
+        return set(obj) | {k for v in obj.values() for k in _keys(v)}
+    if isinstance(obj, list):
+        return {k for v in obj for k in _keys(v)}
+    return set()
+
+
+def test_guest_state_has_no_salary_keys(client):
+    from app.routers.auction import GUEST_HIDDEN
+
+    client.cookies.clear()
+    j = client.get("/api/auction/state").json()
+    assert j["players"] and all(t["retained"] for t in j["teams"])
+    assert not _keys(j) & set(GUEST_HIDDEN)
+    # the engine still has what it needs
+    assert {"id", "name", "role", "overseas", "base_cr", "p10", "p50", "p90", "p_sell"} <= set(j["players"][0])
+
+
+def test_signed_in_state_keeps_the_salaries(client):
+    from app import accounts
+    from app.main import app
+
+    app.dependency_overrides[accounts.current_user] = lambda: accounts.User(7, "planner@crease.test", "user")
+    try:
+        j = client.get("/api/auction/state").json()
+    finally:
+        app.dependency_overrides.pop(accounts.current_user, None)
+    assert all("salary_cr" in r for t in j["teams"] for r in t["retained"])
+    assert all("last_price_cr" in p for p in j["players"])
+
+
+class _Rows:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+
+class _PoolsConn:
+    """A fake connection with an auction_pools table in memory (no database)."""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def transaction(self):
+        import contextlib
+        return contextlib.nullcontext()
+
+    def execute(self, sql, params=None):
+        if "to_regclass" in sql:
+            return _Rows([{"ok": True}])
+        if sql.startswith("UPDATE"):
+            for r in self.rows:
+                if "is_active = false" in sql:
+                    r["is_active"] = False
+                elif r["pool_version"] == params["v"]:
+                    r["is_active"] = True
+            return _Rows([])
+        if "WHERE pool_version" in sql:
+            return _Rows([r for r in self.rows if r["pool_version"] == params["v"]])
+        if "WHERE is_active" in sql:
+            return _Rows([r for r in self.rows if r["is_active"]])
+        if "source <> 'derived'" in sql:
+            return _Rows(sorted((r for r in self.rows if r["source"] != "derived"), key=lambda r: -r["pool_version"]))
+        raise AssertionError(sql)
+
+
+def _pool_row(version, source, active):
+    return {"pool_version": version, "label": f"v{version}", "source": source, "players": [{"id": version}],
+            "model_card": None, "is_active": active}
+
+
+def test_derived_pool_is_never_served_when_an_official_pool_exists(monkeypatch):
+    monkeypatch.setattr(pool_mod, "derived_pool", lambda: (_ for _ in ()).throw(AssertionError("derived served")))
+    # the derived row is active (an old activation): the newest official pool is served
+    conn = _PoolsConn([_pool_row(1, "derived", True), _pool_row(2, "upload", False), _pool_row(3, "upload", False)])
+    assert pool_mod.active_pool(conn)["pool_version"] == 3
+    # no row is active
+    conn = _PoolsConn([_pool_row(1, "derived", False), _pool_row(2, "upload", False)])
+    assert pool_mod.active_pool(conn)["pool_version"] == 2
+    # an older official pool is active: it stays
+    conn = _PoolsConn([_pool_row(1, "derived", False), _pool_row(2, "upload", True), _pool_row(3, "upload", False)])
+    assert pool_mod.active_pool(conn)["pool_version"] == 2
+    assert pool_mod.official_exists(conn)
+
+
+def test_derived_pool_is_served_only_when_no_official_pool_exists(monkeypatch):
+    monkeypatch.setattr(pool_mod, "derived_pool", lambda: {"pool_version": 1, "source": "derived", "memory": True})
+    assert pool_mod.active_pool(_PoolsConn([_pool_row(1, "derived", True)]))["source"] == "derived"
+    assert pool_mod.active_pool(_PoolsConn([]))["memory"]
+    assert not pool_mod.official_exists(_PoolsConn([_pool_row(1, "derived", True)]))
+
+
+def test_admin_cannot_activate_the_derived_pool_after_an_official_upload():
+    from fastapi.testclient import TestClient
+
+    from app import accounts
+    from app.db import get_conn
+    from app.main import app
+
+    conn = _PoolsConn([_pool_row(1, "derived", False), _pool_row(2, "upload", True)])
+    app.dependency_overrides[get_conn] = lambda: conn
+    app.dependency_overrides[accounts.current_user] = lambda: accounts.User(1, "admin@crease.test", "admin")
+    try:
+        api = TestClient(app)
+        h = {"X-Requested-With": "crease"}
+        r = api.post("/api/admin/auction/pool/1/activate", headers=h)
+        assert r.status_code == 409 and conn.rows[1]["is_active"] and not conn.rows[0]["is_active"]
+        conn.rows.append(_pool_row(3, "upload", False))
+        assert api.post("/api/admin/auction/pool/3/activate", headers=h).status_code == 200
+        assert [r["is_active"] for r in conn.rows] == [False, False, True]
+    finally:
+        app.dependency_overrides.pop(get_conn, None)
+        app.dependency_overrides.pop(accounts.current_user, None)
