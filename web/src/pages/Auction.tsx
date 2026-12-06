@@ -22,7 +22,7 @@ import {
   type Rules,
   type TeamInit,
 } from '../auction/engine'
-import { buyText, priceVsBand, unsoldText } from '../auction/reasons'
+import { buyText, priceVsBand, salaryText, unsoldText } from '../auction/reasons'
 import { ReportCard } from '../auction/report'
 import { Feed, PlayerCard, Rivals, SoldBanner, WarRoom } from '../auction/ui'
 import { getFresh, postJson, useApi } from '../lib/api'
@@ -52,7 +52,7 @@ interface AuctionData {
   }
   players: Player[]
   teams: StateTeam[]
-  rules: Rules & { increments_note: string; rtm_note: string; lot_seconds: number[] }
+  rules: Rules & { increments_note: string; rtm_note: string; overseas_salary_note?: string; lot_seconds: number[] }
   plans_live: number
   require_review: boolean
 }
@@ -175,6 +175,7 @@ function Setup({ data, onStart }: { data: AuctionData; onStart: (team: string | 
             <li>You must keep enough purse to reach {data.rules.squad_min} players at ₹0.30 cr each.</li>
             <li>{data.rules.increments_note}</li>
             <li>{data.rules.rtm_note}</li>
+            {data.rules.overseas_salary_note && <li>{data.rules.overseas_salary_note}</li>}
             <li>
               {setOrderSource(data.players) === 'official'
                 ? `Lots come in the official IPL set order (${new Set(data.players.map((p) => p.set_no).filter((n) => n != null)).size} sets). Inside a set, the order is drawn at random.`
@@ -541,6 +542,7 @@ function Live({ data, team, seconds, seed, onDone }: {
                   {me.bought.map((b) => (
                     <li key={b.player_id}>
                       {b.name} · {cr(b.price)}
+                      {salaryText(b.price, b.salary)}
                     </li>
                   ))}
                 </ul>
@@ -646,6 +648,7 @@ function Results({ a, poolVersion, onAgain }: { a: AuctionState; poolVersion: nu
                 <li key={b.player_id}>
                   <b>{b.name}</b> · {ROLE[b.role]}
                   {b.overseas ? ' · overseas' : ''} · {cr(b.price)}
+                  {salaryText(b.price, b.salary)}
                   {b.auto ? ' (auto-filled at base price)' : ''}
                 </li>
               ))}

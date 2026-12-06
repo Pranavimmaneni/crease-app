@@ -459,8 +459,14 @@ def team_state() -> list[dict]:
     return out
 
 
+OVERSEAS_SALARY_CAP_CR = 18.0  # W-62 (plan v3): the mini-auction cap on an overseas player's salary
+
+
 def rules() -> dict:
     return {"squad_min": SQUAD_MIN, "squad_max": SQUAD_MAX, "overseas_max": OVERSEAS_MAX, "increments": INCREMENTS,
             "increments_note": "2024-25 values. The 2027 increments are not confirmed.",
             "rtm": False, "rtm_note": "No right-to-match card in this mini auction (reported).",
+            "overseas_salary_cap_cr": OVERSEAS_SALARY_CAP_CR,
+            "overseas_salary_note": f"An overseas player's salary is at most {OVERSEAS_SALARY_CAP_CR:g} cr. The team "
+                                    "still pays the full bid from its purse.",
             "lot_seconds": [5, 10, 25]}

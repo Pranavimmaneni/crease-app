@@ -11,7 +11,7 @@ import {
   type Player,
   type TeamState,
 } from './engine'
-import { buyText, cr, eventText, gapName, marketText, needText, unsoldText } from './reasons'
+import { buyText, cr, eventText, gapName, marketText, needText, salaryText, unsoldText } from './reasons'
 
 const ROLE: Record<string, string> = { batter: 'Batter', keeper: 'Wicketkeeper', allrounder: 'All-rounder', bowler: 'Bowler' }
 
@@ -191,6 +191,11 @@ export function SoldBanner({ res, p }: { res: LotResult; p: Player }) {
       <p className="label text-[12px] text-muted">{res.name}</p>
       <p className="display mt-2 text-[48px] leading-none uppercase lg:text-[64px]">{res.sold ? `Sold to ${res.team}` : 'Unsold'}</p>
       {res.sold && <p className="display mt-1 text-[40px] text-volt">{cr(res.price)}</p>}
+      {res.sold && salaryText(res.price, res.salary) && (
+        <p className="mt-1 text-[13px] text-muted">
+          Salary {cr(res.salary)} (capped). The team pays the full {cr(res.price)} from its purse.
+        </p>
+      )}
       <ul className="mt-4 space-y-1 text-[14px]">
         {res.sold ? buyText(res, p).map((line) => <li key={line}>{line}</li>) : <li className="text-muted">No team bid for him in this round.</li>}
       </ul>

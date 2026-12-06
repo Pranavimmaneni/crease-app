@@ -82,6 +82,7 @@ def test_state_endpoint_hides_unreviewed_plans(client):
     assert j["require_review"] is True and j["plans_live"] == 0
     assert all(t["plan"] is None and t["plan_status"] == "draft" for t in j["teams"])
     assert j["rules"]["squad_min"] == 18 and j["rules"]["overseas_max"] == 8
+    assert j["rules"]["overseas_salary_cap_cr"] == 18.0 and "full bid" in j["rules"]["overseas_salary_note"]  # W-62
 
 
 def _w(i: int) -> str:

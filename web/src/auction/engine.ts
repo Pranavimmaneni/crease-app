@@ -85,6 +85,7 @@ export interface Rules {
   squad_max: number
   overseas_max: number
   increments: { from_cr: number; step_cr: number }[]
+  overseas_salary_cap_cr?: number | null // W-62: an overseas player's salary is at most this; the purse pays the full bid
 }
 
 export interface Buy {
@@ -93,7 +94,8 @@ export interface Buy {
   role: Role
   bowl: 'pace' | 'spin' | null
   overseas: boolean
-  price: number
+  price: number // the hammer price: the purse pays all of it
+  salary: number // what the player gets: the price, or the overseas salary cap when the price is above it (W-62)
   lot: number
   auto?: boolean
 }
@@ -149,6 +151,7 @@ export interface LotResult {
   sold: boolean
   team: string | null
   price: number | null
+  salary: number | null // W-62: the price, or the overseas salary cap
   bids: number
   live: boolean
   round: 'main' | 'accelerated'
@@ -716,8 +719,14 @@ export function userBid(a: Auction, live: LiveLot): string | null {
   return null
 }
 
-function applyBuy(t: TeamState, p: Player, price: number, lotNo: number, auto = false) {
-  t.purse = round2(t.purse - price)
+/** W-62: the salary of a buy. Overseas players above the cap get the cap; the team still pays the full price. */
+export function salaryOf(price: number, overseas: boolean, rules: Rules): { salary: number; capped: boolean } {
+  const cap = rules.overseas_salary_cap_cr
+  return overseas && cap != null && price > cap + 1e-9 ? { salary: cap, capped: true } : { salary: price, capped: false }
+}
+
+function applyBuy(t: TeamState, p: Player, price: number, lotNo: number, rules: Rules, auto = false) {
+  t.purse = round2(t.purse - price) // the full bid, also above the overseas salary cap
   t.squad += 1
   if (p.overseas) t.overseas += 1
   t.counts[p.role] = (t.counts[p.role] ?? 0) + 1
@@ -734,7 +743,8 @@ function applyBuy(t: TeamState, p: Player, price: number, lotNo: number, auto = 
   }
   if (WRIST.has(p.bowl_kind ?? '') && (p.role === 'bowler' || p.role === 'allrounder')) t.sub.wrist_spin += 1
   if (p.bat_hand === 'L' && p.role !== 'bowler') t.sub.left_bat += 1
-  t.bought.push({ player_id: p.id, name: p.name, role: p.role, bowl: p.bowl, overseas: p.overseas, price, lot: lotNo, auto })
+  const salary = salaryOf(price, p.overseas, rules).salary
+  t.bought.push({ player_id: p.id, name: p.name, role: p.role, bowl: p.bowl, overseas: p.overseas, price, salary, lot: lotNo, auto })
 }
 
 /** Close the lot: sold to the holder, or unsold (it may come back in the accelerated round). */
@@ -742,7 +752,7 @@ export function closeLot(a: Auction, live: LiveLot, isLive = false): LotResult {
   const p = live.lot.player
   const sold = live.holder !== null && live.price !== null
   const under = sold ? live.history.slice().reverse().find((h) => h.team !== live.holder) ?? null : null
-  if (sold) applyBuy(a.teams[live.holder!], p, live.price!, live.lot.no)
+  if (sold) applyBuy(a.teams[live.holder!], p, live.price!, live.lot.no, a.rules)
   const result: LotResult = {
     no: live.lot.no,
     set: live.lot.set,
@@ -751,6 +761,7 @@ export function closeLot(a: Auction, live: LiveLot, isLive = false): LotResult {
     sold,
     team: sold ? live.holder : null,
     price: sold ? live.price : null,
+    salary: sold ? salaryOf(live.price!, p.overseas, a.rules).salary : null,
     bids: live.bids,
     live: isLive,
     round: a.round === 'accelerated' ? 'accelerated' : 'main',
@@ -800,7 +811,7 @@ function fillToMinimum(a: Auction) {
       if (t.squad >= a.rules.squad_min) break
       if (taken.has(p.id) || !canAfford(t, p, p.base_cr, a.rules)) continue
       taken.add(p.id)
-      applyBuy(t, p, p.base_cr, 0, true)
+      applyBuy(t, p, p.base_cr, 0, a.rules, true)
     }
   }
 }

@@ -17,6 +17,7 @@ import {
   increment,
   lotOrder,
   rngFrom,
+  salaryOf,
   setOrderSource,
   simulateAll,
   startLot,
@@ -148,6 +149,34 @@ test('set order: a player with no set_no comes after the official sets; no set_n
   assert.ok(p50.slice(0, 12).every((l) => l.set === 'Marquee'))
   const top = plain.players.slice().sort((x, y) => y.p50 - x.p50 || x.name.localeCompare(y.name)).slice(0, 12)
   assert.deepEqual(new Set(p50.slice(0, 12).map((l) => l.player.id)), new Set(top.map((p) => p.id)))
+})
+
+test('W-62 overseas salary cap: the purse pays the full bid, the salary stops at the cap', () => {
+  const rules = { ...RULES, overseas_salary_cap_cr: 5 }
+  assert.deepEqual(salaryOf(7.5, true, rules), { salary: 5, capped: true })
+  assert.deepEqual(salaryOf(7.5, false, rules), { salary: 7.5, capped: false })
+  assert.deepEqual(salaryOf(4, true, rules), { salary: 4, capped: false })
+  assert.deepEqual(salaryOf(30, true, RULES), { salary: 30, capped: false }) // no cap in the rules: no change
+  let capped = 0
+  for (let seed = 1; seed <= 20; seed++) {
+    const init = { ...synthetic(seed), rules }
+    const a = simulateAll(createAuction(init, { seed }))
+    assert.deepEqual(violations(a), [], `seed ${seed}`)
+    for (const t of init.teams) {
+      const s = a.teams[t.team]
+      const paid = s.bought.reduce((x, b) => x + b.price, 0)
+      assert.ok(Math.abs(t.purse_cr - s.purse - paid) < 0.011, `${t.team}: the purse pays the full price`)
+      for (const b of s.bought) {
+        assert.equal(b.salary, b.overseas ? Math.min(b.price, 5) : b.price)
+        if (b.salary < b.price) capped++
+      }
+    }
+    for (const r of a.results.filter((x) => x.sold)) {
+      const p = init.players.find((x) => x.id === r.player_id)!
+      assert.equal(r.salary, salaryOf(r.price!, p.overseas, rules).salary)
+    }
+  }
+  assert.ok(capped > 0, 'some overseas buys go above the cap')
 })
 
 test('a user who never bids still ends with the minimum squad (auto-fill at base price)', () => {
