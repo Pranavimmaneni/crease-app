@@ -2,7 +2,8 @@
 runs the app in another task, so context and disconnects break).
 
 1. Runs at once: at most MAX_AT_ONCE["plan"] = 3 plan runs (game plan, player plan, auction assistant) and
-   MAX_AT_ONCE["ask"] = 6 Ask requests. Above that: 429 at once, before the app runs.
+   MAX_AT_ONCE["ask"] = 6 Ask-size runs (Ask, and the one-question box on the auction plan,
+   /api/auction/question, W-20). Above that: 429 at once, before the app runs.
    A request takes a ticket. When the route starts a model run (app/llm/spend.start_run), the run slot takes the
    ticket over and keeps it until the model thread ends (also after the response, at a deadline or a disconnect).
    Otherwise the ticket ends with the response. One uvicorn worker holds all tickets (one process).
@@ -26,7 +27,7 @@ from app.accounts import SESSION_COOKIE, RateLimit
 
 MAX_AT_ONCE = {"plan": 3, "ask": 6}
 PLAN_PATHS = ("/api/gameplan", "/api/gameplan/player", "/api/auction/assistant")
-ASK_PATHS = ("/api/ask",)
+ASK_PATHS = ("/api/ask", "/api/auction/question")
 USER_POSTS_PER_MINUTE = 30
 USER_POST_LIMIT = RateLimit(USER_POSTS_PER_MINUTE, 60)
 BUSY_MESSAGE = {"plan": "Too many plans are running now. Please try again in a minute.",
