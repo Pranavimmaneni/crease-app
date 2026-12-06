@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { Player, Rules, TeamInit } from '../auction/engine'
-import { lapsedVeteran, runProofAsync, type ProofResult } from '../auction/proof'
+import { CALIBRATION, calibrationValues, lapsedVeteran, runProofAsync, type ProofResult } from '../auction/proof'
 import { useApi } from '../lib/api'
 import { ErrorBox, Loading, Page, Tag } from '../components/ui'
 
@@ -73,6 +73,12 @@ function atMost(x: number, max: number): Status {
   return x <= max + 1e-9 ? 'pass' : x <= max * 1.25 ? 'near' : 'miss'
 }
 
+/** Pass inside [lo, hi]; near when outside by a quarter of the range or less. */
+function inRange(x: number, lo: number, hi: number): Status {
+  const d = x < lo ? lo - x : x > hi ? x - hi : 0
+  return d === 0 ? 'pass' : d <= (hi - lo) / 4 ? 'near' : 'miss'
+}
+
 interface Row {
   check: string
   how: string
@@ -132,16 +138,16 @@ function rows(r: ProofResult, card: Card | null): Row[] {
       how: 'No IPL match before the auction. Real mini auctions pay a lot for new uncapped players.',
       ai: pct(r.new_spend_share),
       real: realOf((s) => s.new_spend_share, pct),
-      target: 'No target',
-      status: 'info',
+      target: '20% to 35%',
+      status: inRange(r.new_spend_share, 0.2, 0.35),
     },
     {
       check: 'Sales above P90',
       how: 'The price is above the top of the player’s band. Real bands: the model trained on 2018-2024 only.',
       ai: pct(r.above_p90_share),
       real: realOf((s) => s.above_p90_share, pct),
-      target: '8% or less',
-      status: atMost(r.above_p90_share, 0.08),
+      target: '8% to 13%',
+      status: inRange(r.above_p90_share, 0.08, 0.13),
     },
     {
       check: 'Median price / P50',
@@ -156,8 +162,8 @@ function rows(r: ProofResult, card: Card | null): Row[] {
       how: 'The same, for the 10 highest prices of each auction.',
       ai: n2(r.top10_median_over_p50),
       real: realOf((s) => s.top10_median_price_over_p50, n2),
-      target: 'No target',
-      status: 'info',
+      target: '2.30 to 3.00',
+      status: inRange(r.top10_median_over_p50, 2.3, 3.0),
     },
     {
       check: 'One buy of half the purse or more',
@@ -201,6 +207,65 @@ function rows(r: ProofResult, card: Card | null): Row[] {
       status: 'info',
     },
   ]
+}
+
+/** W-48: the calibration ranges, the real 2025 and 2026 auctions, and these mock 2027 auctions. */
+function Calibration({ r, card, purseTotal }: { r: ProofResult; card: Card | null; purseTotal: number }) {
+  const real = card?.real_auctions?.seasons ?? {}
+  const v = calibrationValues(r, purseTotal)
+  const show = (x: number | undefined, fmt: 'x' | 'pct') => (x === undefined ? '–' : fmt === 'pct' ? pct(x) : `${n2(x)}×`)
+  const realOf = (y: string, key: string): number | undefined => {
+    const s = real[y]
+    if (!s) return undefined
+    return key === 'top10_median_over_p50' ? s.top10_median_price_over_p50
+      : key === 'median_over_p50' ? s.median_price_over_p50
+      : key === 'new_spend_share' ? s.new_spend_share
+      : key === 'above_p90_share' ? s.above_p90_share
+      : undefined // purse spent: the data has the sales, not the purses
+  }
+  return (
+    <section className="mt-6">
+      <h2 className="display text-[28px] uppercase">Calibration</h2>
+      <p className="max-w-[780px] text-[12px] text-muted">
+        The ranges come from the plan. Real 2025 (a mega auction) and real 2026 (a mini auction) are measured with the
+        same rules from the real sales. The data has the sales of 2025 and 2026, but not the full player list, the
+        unsold players or the purses, so the engine cannot replay those auctions: it is tuned on the 2027 list. Real
+        purse spent is not in the data.
+      </p>
+      <div className="scroll-x mt-3">
+        <table className="w-full min-w-[620px] text-left text-[13px]">
+          <thead className="label text-[10px] text-muted">
+            <tr>
+              <th className="py-2 pr-3">Number</th>
+              <th className="py-2 pr-3">Range</th>
+              <th className="py-2 pr-3">Real 2025</th>
+              <th className="py-2 pr-3">Real 2026</th>
+              <th className="py-2 pr-3">Mock 2027</th>
+              <th className="py-2 pr-3">Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            {CALIBRATION.map((c) => {
+              const st = inRange(v[c.key], c.lo, c.hi)
+              const range = c.fmt === 'pct' ? `${pct(c.lo)} to ${pct(c.hi)}` : `${n2(c.lo)}× to ${n2(c.hi)}×`
+              return (
+                <tr key={c.key} className="border-t border-line">
+                  <td className="py-2 pr-3 font-bold">{c.label}</td>
+                  <td className="py-2 pr-3">{range}</td>
+                  <td className="py-2 pr-3">{show(realOf('2025', c.key), c.fmt)}</td>
+                  <td className="py-2 pr-3">{show(realOf('2026', c.key), c.fmt)}</td>
+                  <td className="py-2 pr-3 font-bold">{show(v[c.key], c.fmt)}</td>
+                  <td className="py-2 pr-3">
+                    <span className={`label inline-flex h-6 items-center px-2 text-[10px] ${STATUS[st].cls}`}>{STATUS[st].text}</span>
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
 }
 
 function Checks({ r, card }: { r: ProofResult; card: Card | null }) {
@@ -381,9 +446,9 @@ function Limits({ r, card, derived }: { r: ProofResult; card: Card | null; deriv
   const real = card?.real_auctions?.seasons ?? {}
   const r26 = real['2026']
   const items = [
-    r26?.top10_median_price_over_p50 !== undefined &&
+    r26?.top10_median_price_over_p50 !== undefined && r.top10_median_over_p50 < r26.top10_median_price_over_p50 &&
       `AI teams pay less for the stars than real teams do: the top 10 sales go at ${n2(r.top10_median_over_p50)}× P50, real 2026 at ${n2(r26.top10_median_price_over_p50)}×.`,
-    r26 &&
+    r26 && r.new_spend_share < r26.new_spend_share &&
       `AI teams spend less on players new to the IPL: ${pct(r.new_spend_share)} of spend, real 2026 ${pct(r26.new_spend_share)}. The data has little recent form for uncapped Indian players (SMAT data ends in December 2024).`,
     r.lapsed_veterans_per_run > 2 &&
       `Lapsed veterans: ${n2(r.lapsed_veterans_per_run)} per auction against 1-2 in the real auctions. The 2027 pool has many of them, and the sell model gives each a small chance.`,
@@ -467,6 +532,7 @@ export default function AuctionProof() {
             {result.runs} auctions in {(result.ms / 1000).toFixed(1)} s · {result.sold_per_run.toFixed(1)} players and ₹
             {result.spend_per_run.toFixed(0)} cr per auction
           </p>
+          <Calibration r={result} card={card} purseTotal={state.data.teams.reduce((s, t) => s + t.purse_cr, 0)} />
           <Checks r={result} card={card} />
           <WhoSells r={result} players={state.data.players} />
           {card && <Models card={card} />}

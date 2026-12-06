@@ -13,6 +13,27 @@ import {
   type TeamInit,
 } from './engine.ts'
 
+/** W-48 calibration ranges (plan v3). The proof tab table and web/tests/engine.test.ts use these. */
+export const CALIBRATION = [
+  { key: 'top10_median_over_p50', label: 'Top 10 sales: median price / P50', lo: 2.3, hi: 3.0, fmt: 'x' },
+  { key: 'new_spend_share', label: 'Spend on players new to the IPL', lo: 0.2, hi: 0.35, fmt: 'pct' },
+  { key: 'purse_spent_share', label: 'Purse spent', lo: 0.85, hi: 0.95, fmt: 'pct' },
+  { key: 'above_p90_share', label: 'Sales above P90', lo: 0.08, hi: 0.13, fmt: 'pct' },
+  { key: 'median_over_p50', label: 'Median price / P50', lo: 0.9, hi: 1.25, fmt: 'x' },
+] as const
+export type CalibrationKey = (typeof CALIBRATION)[number]['key']
+
+/** The calibration numbers of a proof result. Purse spent = spend per auction / the teams' starting purses. */
+export function calibrationValues(r: ProofResult, purseTotal: number): Record<CalibrationKey, number> {
+  return {
+    top10_median_over_p50: r.top10_median_over_p50,
+    new_spend_share: r.new_spend_share,
+    purse_spent_share: purseTotal ? Math.round((r.spend_per_run / purseTotal) * 1000) / 1000 : 0,
+    above_p90_share: r.above_p90_share,
+    median_over_p50: r.median_over_p50,
+  }
+}
+
 export const AUCTION_SEASON = 2027
 export const VETERAN_AGE = 34
 // "Lapsed": played IPL before, but no IPL match in the 2 seasons before the auction (2025, 2026).

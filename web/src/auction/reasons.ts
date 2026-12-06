@@ -4,6 +4,9 @@ import type { AuctionReason, LiveLot, LotEvent, LotResult, Player } from './engi
 
 export const cr = (x: number | null | undefined) => (x === null || x === undefined ? '–' : `₹${x.toFixed(2)} cr`)
 const n2 = (x: number) => x.toFixed(2)
+/** W-62: ' · salary ₹18.00 cr (capped)' when an overseas price is above the salary cap; else ''. */
+export const salaryText = (price: number | null | undefined, salary: number | null | undefined) =>
+  price != null && salary != null && salary < price - 1e-9 ? ` · salary ${cr(salary)} (capped)` : ''
 
 const GAP: Record<string, string> = {
   keeper: 'wicketkeeper',

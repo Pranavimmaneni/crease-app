@@ -49,7 +49,13 @@ interface AgentPlan {
   dropped?: unknown[]
 }
 interface Target { player_id: number; name: string; tier: number; max_bid_cr: number; reason: string }
-interface TeamPlan { source: string; targets: Target[]; agent?: AgentPlan; gaps?: { role: string; priority: string; count: number }[] }
+interface TeamPlan {
+  source: string
+  targets: Target[]
+  agent?: AgentPlan
+  gaps?: { role: string; priority: string; count: number }[]
+  data_limits?: string[] // written by code, not by the AI (W-32)
+}
 interface InputsEv {
   stage: 'inputs'
   team: string
@@ -372,6 +378,16 @@ export default function AuctionPlan() {
         </div>
       )}
       {plan && (plan.plan.agent ? <AgentPlanView plan={plan.plan.agent} /> : <RulesPlanView plan={plan.plan} />)}
+      {plan && !!plan.plan.data_limits?.length && (
+        <div className="mt-4 border border-amber p-4 text-[13px]">
+          <h3 className="label text-[11px] text-amber">What the data cannot say yet</h3>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            {plan.plan.data_limits.map((t) => (
+              <li key={t}>{t}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       {!events.length && !busy && !stop && user && info.data?.on && (
         <div className="mt-8">
           <Empty>Pick your franchise, add what you need, then press Make plan.</Empty>

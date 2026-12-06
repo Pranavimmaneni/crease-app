@@ -85,6 +85,7 @@ export interface Rules {
   squad_max: number
   overseas_max: number
   increments: { from_cr: number; step_cr: number }[]
+  overseas_salary_cap_cr?: number | null // W-62: an overseas player's salary is at most this; the purse pays the full bid
 }
 
 export interface Buy {
@@ -93,7 +94,8 @@ export interface Buy {
   role: Role
   bowl: 'pace' | 'spin' | null
   overseas: boolean
-  price: number
+  price: number // the hammer price: the purse pays all of it
+  salary: number // what the player gets: the price, or the overseas salary cap when the price is above it (W-62)
   lot: number
   auto?: boolean
 }
@@ -149,6 +151,7 @@ export interface LotResult {
   sold: boolean
   team: string | null
   price: number | null
+  salary: number | null // W-62: the price, or the overseas salary cap
   bids: number
   live: boolean
   round: 'main' | 'accelerated'
@@ -190,26 +193,42 @@ const MIN_PRICE = 0.3
 // Calibration (1 Dec): 200 AI-only runs on the real pool; gates in web/tests/engine.test.ts.
 // The 29 Nov values (MARKET 1.3, noise sd 0.4, a 'rich' purse-per-slot factor up to 2.2) gave 8x price spreads
 // and bought lapsed veterans in every run; the sell-model gate and the budget cap replace them.
-const NOISE_SD = 0.12 // spread of team-to-team valuations (log scale)
-const NEED_FLOOR = 0.4 // weight for a player who fills no gap (depth still has a value)
-const NEED_HIGH = 0.92 // value premium for a player who fills a high-priority gap
-const NEED_MEDIUM = 0.82
-const CAP_SHARE = { high: 0.45, medium: 0.3, none: 0.15 } // largest share of spendable purse for one player
-const P90_CAP = 1.35 // a limit is at most 1.35 x P90 (target max bid when the team plan has one)
-// Purse pressure: in a mini auction a team with a lot of purse for each open slot pays more for a player it
-// needs (real 2026: teams spent 91% of their purse). Pressure = purse per open slot / PRESSURE_REF, in
-// [PRESSURE_MIN, PRESSURE_MAX]; only for a player who fills a gap. The caps above still apply.
-const PRESSURE_REF = 2.5
-const PRESSURE_MIN = 0.85
-const PRESSURE_MAX = 2.4
-const STAR_FROM = 1.5 // pressure starts at P50 1.5 cr ...
-const STAR_SPAN = 4 // ... and is full at P50 5.5 cr
-const ENFORCE_P = 0.5 // chance a team with spare purse pushes a good player's price up
+// All the numbers that W-48 calibrates, in one object, so web/tests/engine.test.ts and the calibration script can
+// read them.
+// W-48 (6 Dec): tuned on the 2027 official list, 200 AI-only runs, no team plans (as live). The data has the 2025 and
+// 2026 sales but not their full lists, unsold players or purses, so those auctions cannot be replayed. Ranges (plan
+// v3) and result, old -> new: top-10 sales / P50 2.3-3.0: 1.75 -> 2.27 (near); new-to-IPL spend 20-35%: 5.8% -> 11%;
+// purse spent 85-95%: 50% -> 63%; above P90 8-13%: 2.8% -> 8.5%; median / P50 0.9-1.25: 1.18 -> 1.25. All gates
+// pass (one buy of half the purse: 3.8% of team-auctions). Purse spent and new-to-IPL spend cannot both reach their
+// ranges with the other three: the open lots hold about 112 cr of P50 a run (new-to-IPL players 14 cr of it) for a
+// purse of 298 cr. Changed: NOISE_SD, NEED_MEDIUM, CAP_SHARE.high, P90_CAP, PRESSURE_REF, PRESSURE_MAX, STAR_FROM,
+// STAR_SPAN, NEW_TALENT, NEW_P90_CAP, DEPTH_AT_BASE.
+export const TUNE = {
+  NOISE_SD: 0.2, // spread of team-to-team valuations (log scale)
+  NEED_FLOOR: 0.4, // weight for a player who fills no gap (depth still has a value)
+  NEED_HIGH: 0.92, // value premium for a player who fills a high-priority gap
+  NEED_MEDIUM: 0.72,
+  CAP_SHARE: { high: 0.49, medium: 0.3, none: 0.15 }, // largest share of spendable purse for one player
+  P90_CAP: 1.7, // a limit is at most P90_CAP x P90 (target max bid when the team plan has one)
+  // Purse pressure: in a mini auction a team with a lot of purse for each open slot pays more for a player it
+  // needs. Pressure = purse per open slot / PRESSURE_REF, in
+  // [PRESSURE_MIN, PRESSURE_MAX]; only for a player who fills a gap. The caps above still apply.
+  PRESSURE_REF: 0.6,
+  PRESSURE_MIN: 0.85,
+  PRESSURE_MAX: 5,
+  STAR_FROM: 2.5, // pressure starts at P50 STAR_FROM cr ...
+  STAR_SPAN: 2, // ... and is full at P50 STAR_FROM + STAR_SPAN cr
+  ENFORCE_P: 0.5, // chance a team with spare purse pushes a good player's price up
+  RIVAL_STEP: 0.06, // +6% for each rival that needs the role, up to 3
+  NO_RIVAL: 0.9, // nobody else needs him: no need to pay up
+  SCARCE: 1.15, // fewer good players left for this gap than twice its count
+  // W-48 additions: new-to-IPL talent with match data that fills a gap (x3); its P90 cap (x1.6); depth at base price
+  NEW_TALENT: 3,
+  NEW_P90_CAP: 1.6,
+  DEPTH_AT_BASE: 0.35, // chance a team with spare slots buys an open-market depth player at the base price
+}
 const TIER_PREMIUM: Record<number, number> = { 1: 1.15, 2: 1.05 } // shortlist tier
 const SUB_PREMIUM = 1.1 // fills a sub-need (wrist spin, left-hand batter)
-const RIVAL_STEP = 0.06 // +6% for each rival that needs the role, up to 3
-const NO_RIVAL = 0.9 // nobody else needs him: no need to pay up
-const SCARCE = 1.15 // fewer good players left for this gap than twice its count
 const GOOD_P_SELL = 0.5
 const LEFT_BAT_FEW = 3 // 3 or fewer left-hand batters: a left-hander is a sub-need
 // The same balanced-squad targets as the API's team plans (api/app/auction/plans.py).
@@ -475,7 +494,7 @@ export function canAfford(t: TeamState, p: Player, price: number, rules: Rules):
 }
 
 export function needWeight(t: TeamState, p: Player): number {
-  let w = NEED_FLOOR
+  let w = TUNE.NEED_FLOOR
   for (const g of t.needs) {
     if (g.count <= 0) continue
     const fits =
@@ -494,7 +513,7 @@ export function spendable(t: TeamState, rules: Rules): number {
 /** Largest price the team will pay for one player, from its purse and how much it needs him. */
 export function budgetCap(t: TeamState, p: Player, rules: Rules): number {
   const need = needWeight(t, p)
-  const share = need >= 1 ? CAP_SHARE.high : need >= 0.6 ? CAP_SHARE.medium : CAP_SHARE.none
+  const share = need >= 1 ? TUNE.CAP_SHARE.high : need >= 0.6 ? TUNE.CAP_SHARE.medium : TUNE.CAP_SHARE.none
   return round2(spendable(t, rules) * share)
 }
 
@@ -547,33 +566,36 @@ export function decide(a: Auction, t: TeamState, p: Player, rng: () => number): 
     cap: { by: null, value_cr: 0 },
   }
   // The noise draw happens first and always, so the random stream does not depend on the branches below.
-  const noise = Math.exp(NOISE_SD * normal(rng))
+  const noise = Math.exp(TUNE.NOISE_SD * normal(rng))
   if (t.squad >= rules.squad_max) return { ...r, pass: 'squad_full' }
   if (p.overseas && t.overseas >= rules.overseas_max) return { ...r, pass: 'overseas_full' }
   if (!canAfford(t, p, p.base_cr, rules)) return { ...r, pass: 'reserve' }
   // A full-enough squad with no gap for this role rarely buys depth.
-  if (need <= NEED_FLOOR && t.squad >= rules.squad_min && open <= 2 && !target && !sub) return { ...r, pass: 'no_need' }
+  if (need <= TUNE.NEED_FLOOR && t.squad >= rules.squad_min && open <= 2 && !target && !sub) return { ...r, pass: 'no_need' }
   r.rivals = rivalsFor(a, t, p)
   const f = (label: string, factor: number) => {
     if (Math.abs(factor - 1) > 1e-9) r.factors.push({ label, factor: round2(factor) })
     return factor
   }
   let w = p.p50
-  w *= f(need >= 1 ? 'fills a high-priority gap' : need >= 0.6 ? 'fills a gap' : 'depth only', need >= 1 ? NEED_HIGH : need >= 0.6 ? NEED_MEDIUM : NEED_FLOOR)
+  w *= f(need >= 1 ? 'fills a high-priority gap' : need >= 0.6 ? 'fills a gap' : 'depth only', need >= 1 ? TUNE.NEED_HIGH : need >= 0.6 ? TUNE.NEED_MEDIUM : TUNE.NEED_FLOOR)
   w *= f('team aggression', m.aggression)
   if (!p.overseas && p.capped) w *= f('Indian capped premium', m.indian_capped_premium)
   if (!p.capped) w *= f('uncapped premium', m.uncapped_smat_premium)
   if (p.age !== null && p.age > 30 + m.age_horizon_yrs) w *= f(`age ${Math.floor(p.age)}`, 0.85)
   if (sub) w *= f(`sub-need: ${sub}`, SUB_PREMIUM)
+  // W-48: a player new to the IPL, with match data in Crease, who fills a gap (real mini auctions pay for new talent)
+  const newTalent = !p.ipl_last_season && p.player_id != null && need >= 0.6
+  if (newTalent) w *= f('new to the IPL, with match data', TUNE.NEW_TALENT)
   if (tier) w *= f(`shortlist tier ${tier}`, target ? (tier === 1 ? 1.25 : tier === 2 ? 1.1 : 1) : (TIER_PREMIUM[tier] ?? 1))
   if (need >= 0.6) {
     w *= f(r.rivals.length ? `${r.rivals.length} rival${r.rivals.length > 1 ? 's' : ''} need${r.rivals.length > 1 ? '' : 's'} this role` : 'no rival needs this role',
-      r.rivals.length ? 1 + RIVAL_STEP * Math.min(3, r.rivals.length) : NO_RIVAL)
+      r.rivals.length ? 1 + TUNE.RIVAL_STEP * Math.min(3, r.rivals.length) : TUNE.NO_RIVAL)
     if (need >= 1 && gap && r.alternatives !== null && r.alternatives < 2 * gap.count)
-      w *= f(`scarce: ${r.alternatives} good ${gap.role} option${r.alternatives === 1 ? '' : 's'} left`, SCARCE)
+      w *= f(`scarce: ${r.alternatives} good ${gap.role} option${r.alternatives === 1 ? '' : 's'} left`, TUNE.SCARCE)
     // Teams put spare purse into the best players, not into every player: the pressure grows with P50.
-    const star = Math.min(1, Math.max(0, (p.p50 - STAR_FROM) / STAR_SPAN))
-    const raw = Math.min(PRESSURE_MAX, Math.max(PRESSURE_MIN, perSlot / PRESSURE_REF))
+    const star = Math.min(1, Math.max(0, (p.p50 - TUNE.STAR_FROM) / TUNE.STAR_SPAN))
+    const raw = Math.min(TUNE.PRESSURE_MAX, Math.max(TUNE.PRESSURE_MIN, perSlot / TUNE.PRESSURE_REF))
     // Full pressure only for a high-priority gap; half for a medium gap.
     w *= f(`purse ${round2(perSlot)} cr per open slot`, 1 + (raw - 1) * (raw > 1 ? star * (need >= 1 ? 1 : 0.5) : 1))
   }
@@ -582,11 +604,11 @@ export function decide(a: Auction, t: TeamState, p: Player, rng: () => number): 
   if (short > 0 && t.purse / short < 1.0) w *= f('short of players and money', 0.6)
   w *= f("team's own view", noise)
   const caps: [AuctionReason['cap']['by'], number][] = [
-    [target ? 'target' : 'p90', target ? target.max : p.p90 * m.aggression * P90_CAP],
+    [target ? 'target' : 'p90', target ? target.max : p.p90 * m.aggression * TUNE.P90_CAP * (newTalent ? TUNE.NEW_P90_CAP : 1)],
     ['budget', budgetCap(t, p, rules)],
     ['purse', spendable(t, rules)],
   ]
-  if (need >= 0.6 && !r.rivals.length && !(tier === 1)) caps.push(['no_rival', p.p50 * NEED_HIGH])
+  if (need >= 0.6 && !r.rivals.length && !(tier === 1)) caps.push(['no_rival', p.p50 * TUNE.NEED_HIGH])
   for (const [by, value] of caps)
     if (w > value) {
       w = value
@@ -594,6 +616,13 @@ export function decide(a: Auction, t: TeamState, p: Player, rng: () => number): 
     }
   // A team short of the minimum squad must buy: it bids at least the base price.
   if (a.round === 'accelerated' && short > 0) w = Math.max(w, p.base_cr)
+  // W-48: a team with more open slots than open gaps sometimes buys depth at the base price (its own seeded draw,
+  // so the other draws do not move). The market gate in startLot still applies.
+  if (w < p.base_cr && TUNE.DEPTH_AT_BASE > 0 && open > t.needs.reduce((s, g) => s + g.count, 0) &&
+      rngFrom(mix(a.seed, p.id, 17 + a.order.indexOf(t.code)))() < TUNE.DEPTH_AT_BASE) {
+    w = p.base_cr
+    r.factors.push({ label: 'depth at the base price', factor: 1 })
+  }
   if (w < p.base_cr) return { ...r, pass: 'below_base', limit_cr: 0 }
   return { ...r, kind: 'interest', limit_cr: round2(w) }
 }
@@ -638,7 +667,7 @@ export function startLot(a: Auction): LiveLot | null {
     const m = t.plan?.modifiers ?? DEFAULT_MODS
     const push = round2(Math.min(p.p10 * (0.8 + 0.4 * rng()), p.p50 * 0.6))
     const need = needWeight(t, p)
-    if (need >= 0.6 && limits[code] < p.p10 && t.purse > 8 && rng() < ENFORCE_P * m.aggression && push <= p.p50 * need &&
+    if (need >= 0.6 && limits[code] < p.p10 && t.purse > 8 && rng() < TUNE.ENFORCE_P * m.aggression && push <= p.p50 * need &&
         canAfford(t, p, push, a.rules))
       enforcer[code] = push
   }
@@ -716,8 +745,14 @@ export function userBid(a: Auction, live: LiveLot): string | null {
   return null
 }
 
-function applyBuy(t: TeamState, p: Player, price: number, lotNo: number, auto = false) {
-  t.purse = round2(t.purse - price)
+/** W-62: the salary of a buy. Overseas players above the cap get the cap; the team still pays the full price. */
+export function salaryOf(price: number, overseas: boolean, rules: Rules): { salary: number; capped: boolean } {
+  const cap = rules.overseas_salary_cap_cr
+  return overseas && cap != null && price > cap + 1e-9 ? { salary: cap, capped: true } : { salary: price, capped: false }
+}
+
+function applyBuy(t: TeamState, p: Player, price: number, lotNo: number, rules: Rules, auto = false) {
+  t.purse = round2(t.purse - price) // the full bid, also above the overseas salary cap
   t.squad += 1
   if (p.overseas) t.overseas += 1
   t.counts[p.role] = (t.counts[p.role] ?? 0) + 1
@@ -734,7 +769,8 @@ function applyBuy(t: TeamState, p: Player, price: number, lotNo: number, auto = 
   }
   if (WRIST.has(p.bowl_kind ?? '') && (p.role === 'bowler' || p.role === 'allrounder')) t.sub.wrist_spin += 1
   if (p.bat_hand === 'L' && p.role !== 'bowler') t.sub.left_bat += 1
-  t.bought.push({ player_id: p.id, name: p.name, role: p.role, bowl: p.bowl, overseas: p.overseas, price, lot: lotNo, auto })
+  const salary = salaryOf(price, p.overseas, rules).salary
+  t.bought.push({ player_id: p.id, name: p.name, role: p.role, bowl: p.bowl, overseas: p.overseas, price, salary, lot: lotNo, auto })
 }
 
 /** Close the lot: sold to the holder, or unsold (it may come back in the accelerated round). */
@@ -742,7 +778,7 @@ export function closeLot(a: Auction, live: LiveLot, isLive = false): LotResult {
   const p = live.lot.player
   const sold = live.holder !== null && live.price !== null
   const under = sold ? live.history.slice().reverse().find((h) => h.team !== live.holder) ?? null : null
-  if (sold) applyBuy(a.teams[live.holder!], p, live.price!, live.lot.no)
+  if (sold) applyBuy(a.teams[live.holder!], p, live.price!, live.lot.no, a.rules)
   const result: LotResult = {
     no: live.lot.no,
     set: live.lot.set,
@@ -751,6 +787,7 @@ export function closeLot(a: Auction, live: LiveLot, isLive = false): LotResult {
     sold,
     team: sold ? live.holder : null,
     price: sold ? live.price : null,
+    salary: sold ? salaryOf(live.price!, p.overseas, a.rules).salary : null,
     bids: live.bids,
     live: isLive,
     round: a.round === 'accelerated' ? 'accelerated' : 'main',
@@ -800,7 +837,7 @@ function fillToMinimum(a: Auction) {
       if (t.squad >= a.rules.squad_min) break
       if (taken.has(p.id) || !canAfford(t, p, p.base_cr, a.rules)) continue
       taken.add(p.id)
-      applyBuy(t, p, p.base_cr, 0, true)
+      applyBuy(t, p, p.base_cr, 0, a.rules, true)
     }
   }
 }

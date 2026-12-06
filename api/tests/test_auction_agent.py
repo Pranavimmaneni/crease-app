@@ -296,6 +296,7 @@ def test_assistant_endpoint_streams_the_work_and_counts_a_good_plan(assistant_ap
     assert events[0]["team"] == "SRH" and events[0]["purse_cr"] == 40.15 and events[0]["model"] is True
     plan = events[-1]
     assert plan["model_used"] and plan["counted"] and plan["plan"]["agent"]["needs"]
+    assert plan["plan"]["data_limits"][0].startswith("Venue fit is not in the data yet")  # code, not the model
     # W-32 (P's W-23 lines): the assistant has its own daily quota, not the game plans
     assert api.reserved == ["auction_assistant"]
     assert api.pipeline.quota_used(api.conn, 7, kind="auction_assistant") == 1
@@ -332,6 +333,7 @@ def test_assistant_endpoint_off_and_failed_runs_are_not_counted(assistant_api, m
     plan = events[-1]
     assert plan["stage"] == "plan" and not plan["counted"] and plan["reason"] == "no_submit"
     assert plan["plan"]["source"] == "rules" and "data-only plan" in plan["message"]
+    assert any("Venue fit" in t for t in plan["plan"]["data_limits"])
     assert api.pipeline.quota_used(api.conn, 7, kind="auction_assistant") == 0
     r, events = _post(api, {"team": "SRH"})  # a failed run is never saved
     assert not events[0]["cached"] and events[-1]["reason"] == "no_submit"
@@ -537,3 +539,44 @@ def test_assistant_and_question_box_hold_and_release_a_spend_slot(assistant_api,
     assert r.status_code == 503 and "spend limit" in r.json()["detail"]
     r, events = _post(api, {"team": "SRH", "brief": "not saved yet"})  # {"team": "SRH"} alone is saved now
     assert events[0]["model"] is False and events[-1]["reason"] == "spend_cap"
+
+
+def test_overs_are_written_as_cricket_writes_them():
+    assert [aa._overs(b) for b in (0, 5, 6, 47, 376)] == [0.0, 0.5, 1.0, 7.5, 62.4]
+    assert "7.5 = 7 overs and 5 balls" in aa.FACTS_NOTE
+
+
+# ---------------------------------------------------------------- W-47: shortlists, 8 turns, bowl_kind filter
+
+def test_shortlists_per_need_fit_the_team_and_are_not_team_numbers(world):
+    from app.auction import plans as plans_mod
+
+    lists, rows = aa.shortlists(world)
+    gaps = plans_mod._gaps(world.team)
+    assert [x["need"] for x in lists] == [g["role"] for g in gaps] and lists
+    for x, g in zip(lists, gaps):
+        assert len(x["ids"]) <= (aa.SHORTLIST_HIGH if g["priority"] == "high" else aa.SHORTLIST_MEDIUM)
+        assert len(x["ids"]) == min(x["players_that_fit"], aa.SHORTLIST_HIGH if g["priority"] == "high"
+                                    else aa.SHORTLIST_MEDIUM)
+        assert "have no match data in Crease" in x["label"]
+        for sid in x["ids"]:
+            p = world.players[int(sid[1:])]
+            assert plans_mod.need_weight(p, [{**g, "priority": "high"}]) == 1.0
+            assert p["p10"] <= world.cap_cr and (world.team["overseas_slots"] > 0 or not p["overseas"])
+            assert rows[sid]["id"] == p["id"]
+        scores = [world.players[int(s[1:])]["p50"] * world.players[int(s[1:])]["p_sell"] for s in x["ids"]]
+        assert scores == sorted(scores, reverse=True)
+    # the shortlist goes in the user message, but its numbers are not TEAM numbers (they stay checkable per P<id>)
+    msg = aa.user_message(world, None)
+    assert "Shortlists made by code" in msg and f'"{lists[0]["ids"][0]}"' in msg
+    assert "shortlist" not in json.dumps(aa.team_facts(world)).lower()
+    assert aa.MAX_TURNS == 8
+
+
+def test_list_pool_bowl_kind_keeps_unlinked_players_in_the_label(gap_pool):
+    w = aa.load_world(None, gap_pool)
+    t = {t.name: t for t in aa.fact_tools(w)}["list_pool"]
+    spin = t.fn(None, bowl="spin", limit=25)
+    leg = t.fn(None, bowl="spin", bowl_kind="leg-spin", limit=25)
+    assert leg["players_in_group"] == spin["players_in_group"] and leg["label"] == spin["label"]
+    assert leg["matches"] < spin["matches"] and all(r["bowl_kind"] == "leg-spin" for r in leg["players"])
