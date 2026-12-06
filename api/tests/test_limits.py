@@ -157,6 +157,7 @@ def test_paths_and_methods():
     assert limits.group_for("POST", "/api/auction/assistant") == "plan"
     assert limits.group_for("POST", "/api/gameplan/player") == "plan"
     assert limits.group_for("POST", "/api/ask") == "ask"
+    assert limits.group_for("POST", "/api/auction/question") == "ask"  # X's W-20 box: one Ask-size run
     assert limits.group_for("POST", "/api/ask/5/flag") is None
     assert limits.group_for("GET", "/api/gameplan") is None
 
