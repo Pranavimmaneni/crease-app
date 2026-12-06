@@ -107,7 +107,8 @@ test('a home chip asks a popular question and shows the answer with its SQL', as
   await page.getByRole('button', { name: 'Chasing at Wankhede' }).click()
   await expect(page).toHaveURL(/\/ask\?q=Chasing/)
   await expect(page.getByText('Popular question · no login needed')).toBeVisible()
-  await expect(page.getByText(/Chasing sides won \d+ of \d+ results at Wankhede Stadium/)).toBeVisible()
+  // Ask v1 templates (W-18) say "matches with a result"; the October path said "results".
+  await expect(page.getByText(/Chasing sides won \d+ of \d+ (results|matches with a result) at Wankhede Stadium/)).toBeVisible()
   await expect(page.getByText('How we got this · read-only')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Wrong answer? Tell us' })).toBeVisible()
   await noSidewaysScroll(page)

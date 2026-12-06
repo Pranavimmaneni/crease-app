@@ -8,7 +8,7 @@
 Setup also writes a session for each account straight into the database, so most tests skip the
 sign-in form and its limit of 10 tries per 15 minutes. Passwords and session tokens go only into
 web/e2e/.users.json (gitignored). Cleanup removes only what the tests made:
-the e2e accounts with their sessions, log rows and approved examples, the "e2e review:" questions with
+the e2e accounts with their sessions, log rows, agent runs and approved examples, the "e2e review:" questions with
 their saved answers, and the invite codes named "e2e ..." or made or used by an e2e account. It connects as the owner (DATABASE_URL_ADMIN).
 """
 import json
@@ -86,6 +86,10 @@ def cleanup() -> None:
         if ids:
             conn.execute("DELETE FROM nl_sql_examples WHERE approved_by = ANY(%(ids)s)", {"ids": ids})
             conn.execute("UPDATE query_log SET reviewed_by = NULL WHERE reviewed_by = ANY(%(ids)s)", {"ids": ids})
+            mine = "SELECT query_id FROM query_log WHERE user_id = ANY(%(ids)s)"
+            conn.execute(f"DELETE FROM nl_sql_examples WHERE source_query_id IN ({mine})", {"ids": ids})
+            if conn.execute("SELECT to_regclass('app_agent_runs') IS NOT NULL").fetchone()[0]:  # game plan, auction runs
+                conn.execute(f"DELETE FROM app_agent_runs WHERE query_id IN ({mine})", {"ids": ids})
             conn.execute("DELETE FROM query_log WHERE user_id = ANY(%(ids)s)", {"ids": ids})
             conn.execute("DELETE FROM users WHERE user_id = ANY(%(ids)s)", {"ids": ids})  # sessions cascade
         conn.execute("DELETE FROM ask_cache WHERE body_hash IN "
