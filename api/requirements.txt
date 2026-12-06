@@ -13,3 +13,7 @@ duckdb==2.0.0
 # Lean text index: query embeddings with the local bge-small ONNX model (same versions as the data side)
 fastembed==0.9.1
 onnxruntime==1.32.0
+# Security floors for transitive packages (W-39 audit, 6 Dec 2026, OSV): pyasn1 via google-auth (4 HIGH, quadratic-time
+# DoS, fixed 0.6.5); opentelemetry-api via fastapi and anthropic (1 MODERATE DoS, fixed 1.45.2)
+pyasn1>=0.6.5
+opentelemetry-api>=1.45.2
