@@ -1,5 +1,5 @@
 """Admin pages added in Phase 3 (PRD v2 section 4.7): users and roles, quota and cap settings, spend,
-data coverage and eval results. Every route needs an admin session. Auction admin is in routers/auction.py.
+data coverage, eval results and invite codes (plan v3 W-24b). Every route needs an admin session. Auction admin is in routers/auction.py.
 """
 from __future__ import annotations
 
@@ -11,10 +11,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from psycopg import Connection
 from pydantic import BaseModel, Field
 
-from app import appsettings
+from app import accounts, appsettings
 from app.accounts import User, require_admin, require_csrf_header
 from app.ask import pipeline
 from app.db import get_conn
+from app.llm import spend as llm_spend
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(require_admin)])
 EVAL_DIR = Path(__file__).resolve().parents[3] / "eval" / "results"
@@ -65,6 +66,45 @@ def set_role(user_id: int, body: RoleBody, admin: User = Depends(require_admin),
     return row
 
 
+# ---------------------------------------------------------------- invite codes (plan v3 W-24b)
+
+def _need_invites(conn: Connection) -> None:
+    if not conn.execute("SELECT to_regclass('invite_codes') IS NOT NULL AS ok").fetchone()["ok"]:
+        raise HTTPException(status_code=409, detail="Run the invite migration first (python db/migrate.py "
+                                                    "--execute).")
+
+
+@router.get("/invites")
+def invites(conn: Connection = Depends(get_conn)) -> dict:
+    """Names and states only. A code is never shown again after it is made."""
+    _need_invites(conn)
+    return {"invites": accounts.list_invites(conn)}
+
+
+class InviteBody(BaseModel):
+    name: str = Field(max_length=200)
+
+
+@router.post("/invites", dependencies=[Depends(require_csrf_header)])
+def make_invite(body: InviteBody, admin: User = Depends(require_admin), conn: Connection = Depends(get_conn)) -> dict:
+    """A new single-use code for one person. The answer has the code: the only time it is shown."""
+    _need_invites(conn)
+    try:
+        invite_id, code = accounts.make_invite(conn, body.name, admin.user_id)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    return {"invite_id": invite_id, "code": code}
+
+
+@router.post("/invites/{invite_id}/revoke", dependencies=[Depends(require_csrf_header)])
+def revoke_invite(invite_id: int, admin: User = Depends(require_admin), conn: Connection = Depends(get_conn)) -> dict:
+    """Withdraw a code. A used code stays used: its user keeps the account."""
+    _need_invites(conn)
+    if not accounts.revoke_invite(conn, invite_id, admin.user_id):
+        raise HTTPException(status_code=404, detail="No open code with this number (already withdrawn?).")
+    return {"invite_id": invite_id, "revoked": True}
+
+
 # ---------------------------------------------------------------- settings and spend
 
 @router.get("/settings")
@@ -72,7 +112,7 @@ def get_settings(conn: Connection = Depends(get_conn)) -> dict:
     tz = pipeline.quota_timezone()
     return {"values": appsettings.get_all(conn), "defaults": appsettings.DEFAULTS,
             "editable": appsettings.migrated(conn), "spend_today_usd": round(appsettings.spend_today(conn, tz), 4),
-            "timezone": tz}
+            "timezone": tz, "spend": llm_spend.spend_status(conn, tz)}
 
 
 class SettingBody(BaseModel):

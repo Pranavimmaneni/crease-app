@@ -1,9 +1,9 @@
-"""Apply db/phase3_app.sql to the app database as the owner (DATABASE_URL_ADMIN in .env).
+"""Apply db/phase3_app.sql and db/phase3_invites.sql to the app database as the owner (DATABASE_URL_ADMIN in .env).
 
     python db/migrate.py             # dry run: says what is there now and what the file adds
-    python db/migrate.py --execute   # runs the file in one transaction (all or nothing)
+    python db/migrate.py --execute   # runs the files in one transaction (all or nothing)
 
-The file only adds tables, columns, grants and wider checks. It deletes no rows. The URL is never printed.
+The files only add tables, columns, grants and wider checks. It deletes no rows. The URL is never printed.
 """
 import argparse
 import sys
@@ -13,8 +13,9 @@ import psycopg
 from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[1]
-FILE = ROOT / "db" / "phase3_app.sql"
-TABLES = ["app_agent_runs", "app_eval_results", "app_settings", "auction_pools", "auction_team_plans", "auction_runs"]
+FILES = [ROOT / "db" / "phase3_app.sql", ROOT / "db" / "phase3_invites.sql"]
+TABLES = ["app_agent_runs", "app_eval_results", "app_settings", "auction_pools", "auction_team_plans", "auction_runs",
+          "invite_codes"]
 
 
 def state(conn) -> dict:
@@ -39,10 +40,11 @@ def main() -> None:
         for k, v in before.items():
             print(f"  {k}: {'yes' if v else 'no'}")
         if not args.execute:
-            print("Dry run. Add --execute to apply db/phase3_app.sql.")
+            print("Dry run. Add --execute to apply", " and ".join(f"db/{f.name}" for f in FILES) + ".")
             return
         with conn.transaction(), conn.cursor() as cur:
-            cur.execute(FILE.read_text(encoding="utf-8"))
+            for f in FILES:
+                cur.execute(f.read_text(encoding="utf-8"))
         after = state(conn)
         print("Applied. Now:", ", ".join(k for k, v in after.items() if v))
 

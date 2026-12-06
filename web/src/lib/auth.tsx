@@ -6,7 +6,7 @@ interface Auth extends Me {
   ready: boolean
   refresh: () => Promise<void>
   signIn: (email: string, password: string) => Promise<void>
-  signUp: (email: string, password: string) => Promise<void>
+  signUp: (email: string, password: string, inviteCode: string) => Promise<void>
   signOut: () => Promise<void>
 }
 
@@ -36,7 +36,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refresh()
   }, [refresh])
   const signIn = useCallback((email: string, password: string) => change('/api/auth/signin', { email, password }), [change])
-  const signUp = useCallback((email: string, password: string) => change('/api/auth/signup', { email, password }), [change])
+  const signUp = useCallback(
+    (email: string, password: string, inviteCode: string) =>
+      change('/api/auth/signup', { email, password, invite_code: inviteCode }),
+    [change],
+  )
   const signOut = useCallback(() => change('/api/auth/signout'), [change])
   return (
     <AuthContext.Provider value={{ ...me, ready, refresh, signIn, signUp, signOut }}>{children}</AuthContext.Provider>

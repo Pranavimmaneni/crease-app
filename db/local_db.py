@@ -19,6 +19,7 @@ sys.path[:0] = [str(ROOT / "db"), str(ROOT / "api")]
 URL = "postgresql://postgres@127.0.0.1:5418/crease"
 CSV = Path.home() / "Downloads" / "crease-data" / "master_backup_phase1_20261027" / "csv"
 TEST_PASSWORD = "local-test-only-1"  # works only in this local database
+PHASE3 = ("phase3_app.sql", "phase3_invites.sql")
 TEST_USERS = {"user@crease.test": "user", "analyst@crease.test": "analyst", "admin@crease.test": "admin"}
 
 
@@ -29,7 +30,9 @@ def main() -> int:
     with psycopg.connect(URL, autocommit=True) as conn:
         assert conn.info.host == "127.0.0.1" and conn.info.port == 5418
         if load.table_exists(conn, "deliveries"):
-            print("The local database is already loaded. Nothing changed.")
+            for f in PHASE3:  # every step can run again: an old local database gets new Phase 3 tables
+                load.run_sql_file(conn, f)
+            print("The local database is already loaded. Phase 3 files applied again:", ", ".join(PHASE3))
             return 0
         for f in ("schema.sql", "schema_additions.sql", "roles.sql"):
             load.run_sql_file(conn, f)
@@ -41,7 +44,7 @@ def main() -> int:
                         c.write(chunk)
                 print(f"  {t:<15} {cur.rowcount:>10,} rows")
         conn.execute("ANALYZE")
-        for f in ("views.sql", "seed_aliases.sql", "checks.sql", "phase3_app.sql"):
+        for f in ("views.sql", "seed_aliases.sql", "checks.sql", *PHASE3):
             load.run_sql_file(conn, f)
         for email, role in TEST_USERS.items():
             conn.execute("INSERT INTO users (email, password_hash, role) VALUES (%s, %s, %s)",

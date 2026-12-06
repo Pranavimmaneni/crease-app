@@ -9,12 +9,15 @@ import type {
   AdminAuctionResponse,
   AdminCoverageResponse,
   AdminEvalsResponse,
+  AdminInvitesResponse,
   AdminSettingsResponse,
   AdminSpendResponse,
   AdminUser,
   AdminUsersResponse,
   CoverageLayer,
   GenerateResult,
+  InviteMade,
+  InviteRow,
   PoolUploadResult,
   PriceModelCard,
   QuotaMap,
@@ -265,7 +268,104 @@ export function AdminUsers() {
           {data.users.length >= 200 && <p className={`mt-2 text-xs ${MUTED}`}>The first 200 users show. Search to find others.</p>}
         </div>
       )}
+      <AdminInvites />
     </section>
+  )
+}
+
+// ---------------------------------------------------------------- invite codes (plan v3 W-24b)
+
+const INVITE_STATE = { open: 'Open', used: 'Used', revoked: 'Withdrawn' } as const
+
+function AdminInvites() {
+  const { data, error, reload } = useFresh<AdminInvitesResponse>('/api/admin/invites')
+  const action = useAction()
+  const [name, setName] = useState('')
+  const [made, setMade] = useState<(InviteMade & { name: string }) | null>(null)
+
+  const make = () =>
+    action.run(async () => {
+      const person = name.trim()
+      const done = await postJson<InviteMade>('/api/admin/invites', { name: person })
+      setMade({ ...done, name: person })
+      setName('')
+      reload()
+      return `Invite code made for ${person}. Copy it now: it does not show again.`
+    })
+
+  const revoke = (row: InviteRow) =>
+    action.run(async () => {
+      await postJson(`/api/admin/invites/${row.invite_id}/revoke`)
+      if (made?.invite_id === row.invite_id) setMade(null)
+      reload()
+      return `The code for ${row.name} is withdrawn.`
+    })
+
+  return (
+    <>
+      <PanelTitle note="One code for each person. A code works for one account.">Invite codes</PanelTitle>
+      <form
+        className="flex max-w-[640px] flex-wrap items-end gap-3"
+        onSubmit={(e) => e.preventDefault()} // Enter clicks the button below, which makes the code
+      >
+        <label className="block min-w-[240px] flex-1">
+          <span className="label text-[11px]">Name of the person</span>
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            maxLength={100}
+            autoComplete="off"
+            className="mt-2 h-11 w-full border-2 border-ink px-3 text-sm"
+          />
+        </label>
+        <Button onClick={() => name.trim() && make()} disabled={!name.trim() || action.busy}>
+          Make code
+        </Button>
+      </form>
+      <Messages error={action.error} notice={action.notice} />
+      {made && (
+        <p className="mt-3 border-2 border-ink p-4 text-sm">
+          Code for <span className="font-semibold">{made.name}</span>:{' '}
+          <code className="bg-[#f1f2f4] px-2 py-1 text-[18px] font-bold tracking-widest select-all">{made.code}</code>
+          <span className={`mt-2 block text-xs ${MUTED}`}>
+            Send it to this person yourself. Crease keeps only a hash of it, so you cannot see it again.
+          </span>
+        </p>
+      )}
+      {!data ? (
+        <LoadState error={error} what="The invite list" />
+      ) : data.invites.length === 0 ? (
+        <div className="mt-4">
+          <Empty>No invite codes yet.</Empty>
+        </div>
+      ) : (
+        <div className="mt-4">
+          <Table
+            minWidth={720}
+            head={[{ label: 'Name' }, { label: 'State' }, { label: 'Made' }, { label: 'Used by' }, { label: 'Withdraw' }]}
+          >
+            {data.invites.map((row) => (
+              <tr key={row.invite_id} className={`border-b ${RULE}`}>
+                <td className={`${TD} font-semibold break-all`}>{row.name}</td>
+                <td className={TD}>{INVITE_STATE[row.state] ?? row.state}</td>
+                <td className={TD}>{when(row.created_at)}</td>
+                <td className={`${TD} break-all`}>{row.used_by_email ? `${row.used_by_email}, ${when(row.used_at)}` : DASH}</td>
+                <td className={TD}>
+                  {row.state === 'open' ? (
+                    <Button tone="outline" disabled={action.busy} onClick={() => revoke(row)}>
+                      Withdraw
+                    </Button>
+                  ) : (
+                    <span className={`text-xs ${MUTED}`}>{row.state === 'used' ? 'The account stays' : when(row.revoked_at)}</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </Table>
+        </div>
+      )}
+    </>
   )
 }
 
@@ -290,7 +390,7 @@ function QuotaForm({
   onSave,
 }: {
   title: string
-  settingKey: 'quota_ask' | 'quota_game_plan'
+  settingKey: 'quota_ask' | 'quota_game_plan' | 'quota_auction_assistant'
   value: QuotaMap
   fallback: QuotaMap
   editable: boolean
@@ -561,6 +661,13 @@ export function AdminSettings() {
       ) : (
         <>
           {!data.editable && <Note>These are the launch defaults. You cannot change them yet. {MIGRATION_NOTE}</Note>}
+          {data.spend?.alert && (
+            <Alert>
+              Spend alert: {usd(data.spend.spent_usd + data.spend.held_usd)} of the {usd(data.spend.cap_usd)} daily cap is
+              spent or held ({num(data.spend.share * 100, 0)}%).
+              {data.spend.reason === 'no_table' && ' The spend table is missing, so the cap blocks all model runs.'}
+            </Alert>
+          )}
           <Messages error={action.error} notice={action.notice} />
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
             <QuotaForm
@@ -569,6 +676,16 @@ export function AdminSettings() {
               settingKey="quota_ask"
               value={data.values.quota_ask}
               fallback={data.defaults.quota_ask}
+              editable={data.editable}
+              busy={action.busy}
+              onSave={save}
+            />
+            <QuotaForm
+              key={`assistant${JSON.stringify(data.values.quota_auction_assistant)}`}
+              title="Auction assistant quota"
+              settingKey="quota_auction_assistant"
+              value={data.values.quota_auction_assistant}
+              fallback={data.defaults.quota_auction_assistant}
               editable={data.editable}
               busy={action.busy}
               onSave={save}
