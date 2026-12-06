@@ -8,7 +8,6 @@ Guests never use the model. Analysts and admins
 also get the SQL behind the sample and a CSV of the computed result.
 """
 import secrets
-from functools import lru_cache
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -19,8 +18,7 @@ from pydantic import BaseModel, Field
 from app import accounts
 from app.accounts import User, current_user, require_csrf_header
 from app.ask import pipeline
-from app.ask.model import Gemini, Model
-from app.config import settings
+from app.ask.model import Model
 from app.db import get_conn
 from app.llm import LazyProvider
 
@@ -38,15 +36,9 @@ def visitor_id(request: Request, response: Response) -> str:
     return new
 
 
-@lru_cache
-def _gemini() -> Gemini:
-    return Gemini()
-
-
-def get_model() -> Model | LazyProvider:
-    """ASK_ENGINE = agent (default: Ask v1 stats agent on MODEL_PROVIDER) or phase1 (Gemini text-to-SQL)."""
-    if (settings().get("ASK_ENGINE") or "agent").strip().lower() == "phase1":
-        return _gemini()
+def get_model() -> LazyProvider:
+    """The Ask v1 provider (stats agent on MODEL_PROVIDER). W-18 (6 Dec 2026): the Phase 1 October text-to-SQL path
+    (ASK_ENGINE=phase1) is removed; the setting has no effect. Tests put a fake model here."""
     return LazyProvider()
 
 

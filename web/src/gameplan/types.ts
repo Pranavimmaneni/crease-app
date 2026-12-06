@@ -53,6 +53,12 @@ export interface DataBowler {
   by_phase: PhaseLine[]
 }
 
+export interface PastReports {
+  label: string
+  icc_ratings: { date: string; format: string; pitch: string | null; outfield: string | null }[]
+  pitch_tags: { date: string; type: string; tag: string | null }[]
+}
+
 export interface DataView {
   batters: DataBatter[]
   bowlers: DataBowler[]
@@ -64,6 +70,7 @@ export interface DataView {
     first_innings: { innings: number; avg_first_innings: number | null; avg_pp: number | null; avg_middle: number | null; avg_death: number | null }
     toss_chase: { results: number; chase_wins: number; chose_field: number; toss_winner_won: number }
     dew_night: { night_matches: number; dew_likely_matches: number; dew_chase_wins: number; note: string; basis: string | null } | null
+    past_reports?: PastReports
   }
   bench: string[]
   xi_label: string | null
@@ -169,9 +176,24 @@ export interface ErrorEvent {
 
 export type StreamEvent = InputsEvent | PlanEvent | ErrorEvent | AskEvent | AnswerEvent | ProgressEvent
 
+export interface Fixture {
+  fixture_id: number
+  league: string
+  date: string
+  start: string | null
+  team1_id: number
+  team2_id: number
+  team1: string
+  team2: string
+  venue_id: number
+  venue: string
+  city: string | null
+}
+
 export interface Options {
-  teams: { team_id: number; name: string }[]
-  venues: { venue_id: number; name: string; city: string | null; ipl_matches: number; last_ipl_date: string }[]
+  teams: { team_id: number; name: string; group?: 'IPL' | 'T20I' }[]
+  venues: { venue_id: number; name: string; city: string | null; ipl_matches: number | null; last_ipl_date: string | null }[]
+  fixtures?: Fixture[]
   squads: { season: number; retained_only: boolean }[]
   last_ipl_date: string | null
   note?: string
