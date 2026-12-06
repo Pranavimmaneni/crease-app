@@ -189,3 +189,35 @@ def test_wrapped_chat_passes_deadline_to_the_provider_chat(cap):
     chat = spend.Ledger().start(FakeConn(), "ask", "America/New_York").wrap(FakeProvider([inner])).chat("stats")
     chat.deadline = 123.0
     assert inner.deadline == 123.0 and chat.deadline == 123.0
+
+
+# ---------------------------------------------------------------- W-39: replay mode costs $0, so no cap
+
+@pytest.mark.parametrize("kind", ["ask", "player_plan", "game_plan", "auction_assistant", "auction_team"])
+def test_replay_mode_starts_at_the_cap_and_holds_nothing(cap, monkeypatch, kind):
+    from app.config import settings
+
+    cap(3.0)
+    monkeypatch.setitem(settings(), "LLM_REPLAY", "replay")
+    ledger = spend.Ledger()
+    slot = ledger.start(FakeConn(spent=3.0), kind, "America/New_York")  # spent = cap
+    assert slot.reserve_usd == 0.0 and ledger.held() == 0.0
+    slot2 = ledger.start(FakeConn(table=False), kind, "America/New_York")  # no table: still $0 to replay
+    assert ledger.open_slots() == 2
+    slot.release(), slot2.release()
+    assert ledger.open_slots() == 0
+
+
+@pytest.mark.parametrize("mode", ["off", "record", "bogus"])
+def test_off_and_record_mode_at_the_cap_are_refused(cap, monkeypatch, mode):
+    from app.config import settings
+
+    cap(3.0)
+    monkeypatch.setitem(settings(), "LLM_REPLAY", mode)  # a bad value is not replay: the cap applies
+    ledger = spend.Ledger()
+    with pytest.raises(spend.CapRefused) as e:
+        ledger.start(FakeConn(spent=3.0), "ask", "America/New_York")
+    assert e.value.reason == "cap"
+    with pytest.raises(spend.CapRefused) as e:
+        ledger.start(FakeConn(table=False), "ask", "America/New_York")
+    assert e.value.reason == "no_table"

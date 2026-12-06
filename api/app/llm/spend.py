@@ -24,6 +24,11 @@ settles, a cost that the caller did not log (late turns, or a crash before the l
 app_agent_runs as one row with stop_reason 'late_turns'. After the slot settles, a new turn is refused.
 The slot also takes the request's "runs at once" ticket (app/limits.py) and frees it when it settles.
 
+Replay mode (LLM_REPLAY=replay, W-39): every model turn comes from a recording and costs $0, and get_provider()
+gives only the replay provider (no real model). So start() gives a slot with reserve 0 and checks neither the cap
+nor the table: the $0 demo fallback works also when the live spend is near the cap. Record and off modes are
+unchanged.
+
 Spend alert (plan v3 W-60): when spend today + held money reaches ALERT_SHARE (50%) of the cap, the app writes one
 WARNING log line a day, and spend_status() gives the admin page its banner flag.
 """
@@ -231,20 +236,22 @@ class Ledger:
                 s.ticket.release()
 
     def start(self, conn, kind: str, tz: str, *, user_id: int | None = None, writer=None) -> RunSlot:
-        """Take a slot for one model run, or raise CapRefused."""
+        """Take a slot for one model run, or raise CapRefused. Replay mode: reserve 0, no cap check."""
         from app import appsettings
 
-        reserve = RESERVE_USD.get(kind, DEFAULT_RESERVE_USD)
+        replaying = _replaying()
+        reserve = 0.0 if replaying else RESERVE_USD.get(kind, DEFAULT_RESERVE_USD)
         with self._lock:
             self._drop_stale()
-            if not appsettings.table_exists(conn, "app_agent_runs"):
-                raise CapRefused("no_table")
-            cap = float(appsettings.get(conn, "daily_cap_usd"))
-            spent = appsettings.spend_today(conn, tz)
-            held = sum(s.held() for s in self._slots)
-            check_alert(spent + held, cap, tz)
-            if spent + held + reserve > cap + 1e-9:
-                raise CapRefused("cap")
+            if not replaying:
+                if not appsettings.table_exists(conn, "app_agent_runs"):
+                    raise CapRefused("no_table")
+                cap = float(appsettings.get(conn, "daily_cap_usd"))
+                spent = appsettings.spend_today(conn, tz)
+                held = sum(s.held() for s in self._slots)
+                check_alert(spent + held, cap, tz)
+                if spent + held + reserve > cap + 1e-9:
+                    raise CapRefused("cap")
             slot = RunSlot(self, kind, reserve, writer or write_late_row, user_id)
             from app.limits import current_ticket
 
@@ -254,6 +261,16 @@ class Ledger:
                 slot.ticket = ticket
             self._slots.add(slot)
             return slot
+
+
+def _replaying() -> bool:
+    """LLM_REPLAY=replay. A bad value is not replay (the cap then applies: fail closed)."""
+    from app.llm.replay import replay_mode
+
+    try:
+        return replay_mode() == "replay"
+    except ModelError:
+        return False
 
 
 LEDGER = Ledger()
