@@ -11,6 +11,7 @@ const TITLES: Record<string, string> = {
   account: 'My account',
   auction: 'Mock auction',
   gameplan: 'Game plan',
+  fantasy: 'Fantasy',
   fixtures: 'Fixtures',
   about: 'About',
   more: 'More',

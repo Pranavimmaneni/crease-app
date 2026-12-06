@@ -46,9 +46,10 @@ def _quota(conn: Connection, user: User) -> dict:
 
 def _me(conn: Connection, user: User | None) -> dict:
     if user is None:
-        return {"user": None, "quota": None, "game_plans": None}
+        return {"user": None, "quota": None, "game_plans": None, "auction_assistant": None}
     return {"user": {"email": user.email, "role": user.role}, "quota": _quota(conn, user),
-            "game_plans": pipeline.quota(conn, user.user_id, user.role, kind="game_plan")}
+            "game_plans": pipeline.quota(conn, user.user_id, user.role, kind="game_plan"),
+            "auction_assistant": pipeline.quota(conn, user.user_id, user.role, kind="auction_assistant")}
 
 
 @router.post("/signup", dependencies=[Depends(require_csrf_header)])
@@ -105,7 +106,7 @@ def sign_in(body: Credentials, request: Request, response: Response, conn: Conne
 @router.post("/signout", dependencies=[Depends(require_csrf_header)])
 def sign_out(request: Request, response: Response, conn: Connection = Depends(get_conn)) -> dict:
     accounts.end_session(conn, request, response)
-    return {"user": None, "quota": None, "game_plans": None}
+    return {"user": None, "quota": None, "game_plans": None, "auction_assistant": None}
 
 
 @router.get("/me")

@@ -20,16 +20,18 @@ const DESKTOP = [
   { to: '/matchups', label: 'Matchups' },
   { to: '/venues', label: 'Venues' },
   { to: '/auction', label: 'Auction' },
+  { to: '/fantasy', label: 'Fantasy' },
   { to: '/gameplan', label: 'Game plan' },
   { to: '/fixtures', label: 'Fixtures' },
 ]
-const MORE = ['/more', '/matchups', '/gameplan', '/fixtures', '/about', '/account', '/ask']
+const MORE = ['/more', '/matchups', '/gameplan', '/fantasy', '/fixtures', '/about', '/account', '/ask']
 
 const ACTIVE_DESKTOP: Record<string, string> = {
   '/players': 'bg-blue',
   '/matchups': 'bg-purple',
   '/venues': 'bg-green',
   '/auction': 'bg-orange',
+  '/fantasy': 'bg-green',
   '/gameplan': 'bg-blue',
   '/fixtures': 'bg-purple',
 }
