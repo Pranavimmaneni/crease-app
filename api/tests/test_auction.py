@@ -415,3 +415,15 @@ def test_the_official_pool_has_only_the_282_and_their_sets():
     plans = plans_mod.make_all({"pool_version": 9, "source": "upload", "players": players})
     ids = {p["id"] for p in players}
     assert all(t["player_id"] in ids for plan in plans.values() for t in plan["targets"])
+
+
+def test_a_date_of_birth_link_skips_the_country_check():
+    """W-5: Nikhil Chaudhary is Australian on the official list and India in core_player; the date of birth agrees."""
+    def rows():
+        return pool_mod.parse_upload(_csv("Nikhil Chaudhary,yes,allrounder,646,1", "Wrong Id,no,batter,999999999,1"))
+    r = rows()
+    pool_mod.link_upload(r, by_name=False)
+    assert r[0]["player_id"] is None
+    r = rows()
+    unlinked = pool_mod.link_upload(r, by_name=False, trusted={646, 999999999})
+    assert r[0]["player_id"] == 646 and r[0]["overseas"] and "Wrong Id" in unlinked  # an id not in the data stays out

@@ -3,7 +3,8 @@
 Input: `phase2/out/auction2027/official_list_2027.csv` in the data folder (282 rows from the official PDF, with
 `set_no`, `set_code`, `list_sr_no`). When session L's link file `official_list_2027_linked.csv` exists (W-5), its
 `player_id` values replace the list's own, matched by `list_sr_no`. Only these checked links are used: no extra
-link by name. A link whose India/overseas flag does not agree with the data is dropped.
+link by name. A link whose India/overseas flag does not agree with the data is dropped, unless its match_method
+says a date of birth agrees ("dob"): then the list's overseas flag is used with the link.
 
     python -m app.auction.official                 (from api/) build, check, write the engine-test state file
     python -m app.auction.official --execute --admin-email <email>
@@ -34,7 +35,8 @@ LABEL = "Official IPL 2027 auction list (iplt20.com, 3 Dec 2026)"
 def read_rows(official: Path = OFFICIAL_CSV, linked: Path | None = LINKED_CSV) -> tuple[list[dict], dict]:
     """Parse the official list; apply the W-5 links when the file exists. Returns (rows, facts about the links)."""
     text = official.read_text(encoding="utf-8-sig")
-    facts = {"official_file": official.name, "linked_file": None, "links_from_list": 0, "links_from_w5": 0}
+    facts = {"official_file": official.name, "linked_file": None, "links_from_list": 0, "links_from_w5": 0,
+             "dob_links": []}
     rows = pool_mod.parse_upload(text)
     facts["links_from_list"] = sum(r["player_id"] is not None for r in rows)
     if linked is not None and linked.exists():
@@ -42,6 +44,8 @@ def read_rows(official: Path = OFFICIAL_CSV, linked: Path | None = LINKED_CSV) -
         for r in csv.DictReader(io.StringIO(linked.read_text(encoding="utf-8-sig"))):
             if r.get("list_sr_no") and r.get("player_id"):
                 links[int(r["list_sr_no"])] = int(float(r["player_id"]))
+                if "dob" in (r.get("match_method") or "").lower():
+                    facts["dob_links"].append(links[int(r["list_sr_no"])])
         by_sr = {r["list_sr_no"]: r for r in rows}
         unknown = set(links) - set(by_sr)
         if unknown:
@@ -76,7 +80,7 @@ def check(players: list[dict], rows: list[dict]) -> list[str]:
 
 def build(official: Path = OFFICIAL_CSV, linked: Path | None = LINKED_CSV) -> dict:
     rows, facts = read_rows(official, linked)
-    unlinked = pool_mod.link_upload(rows, by_name=False)
+    unlinked = pool_mod.link_upload(rows, by_name=False, trusted=set(facts.pop("dob_links")))
     players = pool_mod.build_from_upload(rows)
     problems = check(players, rows)
     if problems:

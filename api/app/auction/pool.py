@@ -284,10 +284,12 @@ def parse_upload(text: str) -> list[dict]:
     return out
 
 
-def link_upload(rows: list[dict], by_name: bool = True) -> list[str]:
+def link_upload(rows: list[dict], by_name: bool = True, trusted: set[int] | None = None) -> list[str]:
     """Fill player_id from the name when one player in the data has exactly that name (by_name=False: keep only the
     CSV's own links). Returns the names that have no link. A link is refused when India/overseas in the register
-    does not agree with the data."""
+    does not agree with the data, or the id is not in the data; `trusted` ids (a date of birth agrees) skip the
+    India/overseas check (Nikhil Chaudhary: Australia on the list, India in core_player)."""
+    trusted = trusted or set()
     from app.ask.templates_v2 import norm
 
     wh = page_warehouse()
@@ -306,7 +308,7 @@ def link_upload(rows: list[dict], by_name: bool = True) -> list[str]:
             if len(ids) == 1 and ids[0] not in used:
                 r["player_id"] = ids[0]
                 used.add(ids[0])
-        elif not agrees(r["player_id"], r):
+        elif not (agrees(r["player_id"], r) or (r["player_id"] in trusted and r["player_id"] in country)):
             r["player_id"] = None
         if r["player_id"] is None:
             unlinked.append(r["name"])
