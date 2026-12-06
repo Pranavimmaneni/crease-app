@@ -7,7 +7,7 @@ from app import limits
 from app.ask.runner import close_ask_pool
 from app.data import warehouse
 from app.db import close_pool, connection
-from app.routers import admin, admin_ops, ask, auction, auth, gameplan, info, pages
+from app.routers import admin, admin_ops, ask, auction, auth, fantasy, gameplan, info, pages
 
 
 @asynccontextmanager
@@ -28,6 +28,7 @@ app.include_router(admin_ops.router)
 app.include_router(gameplan.router)
 app.include_router(auction.router)
 app.include_router(auction.admin)
+app.include_router(fantasy.router)
 app.include_router(info.router)
 
 

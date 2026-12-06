@@ -73,13 +73,23 @@ XI_MATCHES = 10  # the likely XI and the batting order come from the team's last
 SQUAD_JOINED = ("retained", "auction", "trade")  # squad rows that can fill the XI with no appearance yet
 
 
-def _squad(wh: Warehouse, tl: str, tp: dict, before: str, latest_season: str | None) -> dict:
+def _squad(wh: Warehouse, tl: str, tp: dict, before: str, latest_season: str | None,
+           announced: dict | None = None) -> dict:
     """The team's squad for the match season (fix plan, Day 2 item 7.1).
     1. stg_ipl_squads for the season (the year of the match date). Rows with no player_id cannot be used.
        A replacement or a 'not_stated' row can join after the date, so those rows only keep a player who already
        played for the team before the date; they never fill an empty place.
     2. Else core_player_team_season: players with a first match for the team in its latest season before the date.
-    3. Else no squad: the XI comes from the last matches only."""
+    3. Else no squad: the XI comes from the last matches only.
+    W-16: an announced squad (the mapped squad file; context.squad_ids) comes first. Every squad player can fill
+    the XI."""
+    if announced and announced.get("ids"):
+        ids = set(announced["ids"])
+        unmapped = announced.get("unmapped") or []
+        return {"source": f"announced squad ({announced.get('file') or 'squad file'})", "season": None,
+                "ids": ids, "fill": ids, "rows": announced.get("size") or len(ids),
+                "unmatched_rows": len(unmapped), "retained_only": False,
+                "label": (f"{len(unmapped)} squad players have no data in our sources." if unmapped else None)}
     season = int(before[:4])
     try:
         rows = wh.query(f"SELECT s.player_id, s.joined_how FROM stg_ipl_squads s WHERE s.team_id IN ({tl}) "
@@ -140,7 +150,7 @@ GROUP BY f.match_id, f.innings_no, f.player_id""", {**tp, "before": before, "n":
 
 
 def get_likely_xi(team_id: int, before_date: str, last_n_matches: int = XI_MATCHES,
-                  wh: Warehouse | None = None) -> dict:
+                  wh: Warehouse | None = None, announced: dict | None = None) -> dict:
     """Likely XI (fix plan, Day 2 item 7.1-7.2). Candidates: the squad for the match season (see _squad). Rank:
     appearances in the team's matches of its latest season (among the last 10), then appearances in the last 10
     matches, then the latest match. The XI is then put in batting order: the median batting position in those
@@ -158,7 +168,7 @@ FROM core_player_match pm JOIN last_m l ON l.match_id = pm.match_id JOIN core_pl
 WHERE pm.team_id IN ({tl})""", {**tp, "before": before_date, "n": int(last_n_matches)}).dicts()
     dates = sorted({(r["match_date"], r["season_key"]) for r in rows}, reverse=True)
     latest_season = dates[0][1] if dates else None
-    squad = _squad(wh, tl, tp, before_date, latest_season)
+    squad = _squad(wh, tl, tp, before_date, latest_season, announced)
     players: dict[int, dict] = {}
     for r in rows:
         p = players.setdefault(r["player_id"], {
@@ -530,11 +540,14 @@ def inputs_digest(inputs: dict) -> str:
 
 def get_gameplan_inputs(opponent_team_id: int, venue_id: int, before_date: str, *, own_team_id: int | None = None,
                         seasons_back: int = 3, player_ids: list[int] | None = None,
-                        wh: Warehouse | None = None) -> dict:
+                        wh: Warehouse | None = None, announced: dict | None = None) -> dict:
+    """announced: the opponent's announced squad (context.squad_ids), used for its likely XI (W-16)."""
+    from app.gameplan import context
+
     started = time.monotonic()
     wh = wh or ask_warehouse()
     start = _window(before_date, seasons_back)
-    xi = get_likely_xi(opponent_team_id, before_date, wh=wh)
+    xi = get_likely_xi(opponent_team_id, before_date, wh=wh, announced=announced)
     ids = player_ids or [p["player_id"] for p in xi["players"]]
     names = {p["player_id"]: p for p in xi["players"] + xi["bench"]}
     lg = league_rates(wh, before_date, start)
@@ -563,7 +576,11 @@ def get_gameplan_inputs(opponent_team_id: int, venue_id: int, before_date: str, 
                "bowlers": own_bowlers}
     return {"before_date": before_date, "window": {"from": start, "to_before": before_date, "seasons_back": seasons_back},
             "opponent_team_id": opponent_team_id, "own_team_id": own_team_id, "likely_xi": xi,
-            "batters": batters, "bowlers": bowlers[:7], "own": own, "venue": _venue(wh, venue_id, before_date),
+            "batters": batters, "bowlers": bowlers[:7], "own": own,
+            "venue": {**_venue(wh, venue_id, before_date),
+                      "past_reports": context.past_reports(wh, venue_id, before_date)},
+            "field_templates": context.field_templates(wh, {b.get("batting_hand") for b in batters} - {None}),
+            "frame": context.frame(wh, opponent_team_id, own_team_id),
             "method": {"shrinkage_prior_balls": PRIOR_BALLS, "low_sample_balls": LOW_SAMPLE,
                        "min_cell_balls": MIN_CELL_BALLS, "ipl_min_cell_balls": IPL_MIN_BALLS,
                        "expected": "for each ball, the league rate for the same competition, season, bowler kind "

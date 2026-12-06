@@ -25,6 +25,7 @@ from pathlib import Path
 
 from app.config import settings
 from app.data.warehouse import Warehouse, ask_warehouse
+from app.gameplan import context
 from app.gameplan import inputs as gi
 
 LOW_SAMPLE = 30  # under this many balls: counts only, no rate
@@ -172,11 +173,10 @@ def _sum_line(rows: list[dict], outs: int) -> dict:
     return _line(len(faced), sum(r["runs_batter"] or 0 for r in faced), outs)
 
 
-def _snapshot(wh, pid, player, balls, outs, positions, before, start) -> dict:
+def _snapshot(wh, pid, player, balls, outs, positions, before, start, comp_names: dict) -> dict:
     faced = _faced(balls)
     runs = sum(r["runs_batter"] or 0 for r in faced)
     n_out = len(outs)
-    comp_names = {r[0]: r[1] for r in wh.query("SELECT competition_id, short_name FROM competitions").rows}
     by_comp = []
     for cid in sorted({r["competition_id"] for r in balls}):
         cr = [r for r in balls if r["competition_id"] == cid]
@@ -331,8 +331,7 @@ def _number_outs(balls: list[dict], outs: list[dict]) -> None:
         o["ball_no"] = sum(1 for k in ks if k <= o["k"])
 
 
-def _dismissals_section(outs: list[dict]) -> dict:
-    comp = {T20I: "T20I", IPL: "IPL"}
+def _dismissals_section(outs: list[dict], comp: dict) -> dict:
     items = []
     for i, o in enumerate(outs, start=1):
         credited = bool(o["bowler_wickets"]) and o["wicket_kind"] not in ("run out", "obstructing the field")
@@ -491,14 +490,6 @@ SELECT CASE WHEN b.bowl_kind IN ('right-arm pace', 'left-arm pace') THEN 'pace'
        SUM(b.bowler_wickets) AS wickets
 FROM core_ball b WHERE b.venue_id = :v AND NOT b.is_super_over AND b.match_date < :before AND b.match_date >= :start
 GROUP BY 1""", {"v": venue_id, "before": before, "start": v5}).dicts()
-    ratings = wh.query("""
-SELECT r.match_date, r.format, r.match_name, r.pitch_rating, r.outfield_rating FROM stg_icc_pitch_ratings r
-WHERE COALESCE(r.venue_id, r.venue_id_guess) = :v AND r.venue_link_confidence IN ('high', 'medium')
-  AND NOT r.is_women AND r.match_date < :before ORDER BY r.match_date""", {"v": venue_id, "before": before}).dicts()
-    facts = wh.query("""
-SELECT f.match_date, f.fact_type, f.value_text, f.value_num, f.unit FROM stg_pitch_report_facts f
-WHERE f.venue_id = :v AND f.pre_match_usable AND f.match_date < :before ORDER BY f.match_date""",
-                     {"v": venue_id, "before": before}).dicts()
     dew = wh.query("""
 SELECT COUNT(*) AS night_matches, SUM(CASE WHEN d.dew_likely_inn2 THEN 1 ELSE 0 END) AS dew_likely_matches
 FROM mart_dew_match d WHERE d.venue_id = :v AND d.day_night = 'night' AND d.dew_gap_inn2_mean_c IS NOT NULL
@@ -519,9 +510,7 @@ FROM mart_dew_match d WHERE d.venue_id = :v AND d.day_night = 'night' AND d.dew_
             for g in ("pace", "spin")}},
         "boundary": {"evidence_id": "pp:venue:boundary", "straight_m": v.get("boundary_straight_m"),
                      "square_m": v.get("boundary_square_m"), "basis": v.get("boundary_basis")},
-        "past_reports": {"evidence_id": "pp:venue:reports", "label": "past reports at this venue",
-                         "icc_ratings": ratings,
-                         "pitch_facts": facts},
+        "past_reports": context.past_reports(wh, venue_id, before, "pp:venue:reports"),
         "dew": {"evidence_id": "pp:venue:dew", "label": "estimate from weather, not measured",
                 "night_matches": dew["night_matches"] or 0, "dew_likely": dew["dew_likely_matches"] or 0,
                 "window_from": v5},
@@ -553,7 +542,8 @@ def build_player_pack(target_id: int, opponent_team_id: int, venue_id: int, as_o
     hand = player.get("batting_hand")
     data_end = wh.query("SELECT MAX(b.match_date) FROM core_ball b WHERE b.match_date < :before",
                         {"before": as_of}).scalar()
-    snap = _snapshot(wh, target_id, player, balls, outs, positions, as_of, start)
+    comp_names = {r[0]: r[1] for r in wh.query("SELECT competition_id, short_name FROM competitions").rows}
+    snap = _snapshot(wh, target_id, player, balls, outs, positions, as_of, start, comp_names)
     matchups = _matchups(target_id, balls, outs, lg, as_of, start)
     zones = _zones(balls, hand)
     last_ball = max((r["match_date"] for r in balls), default=None)
@@ -577,7 +567,7 @@ def build_player_pack(target_id: int, opponent_team_id: int, venue_id: int, as_o
         "sections": {
             "1_snapshot": snap,
             "2_matchups": matchups,
-            "3_dismissals": _dismissals_section(outs),
+            "3_dismissals": _dismissals_section(outs, comp_names),
             "4_zones": zones,
             "5_options": _options(wh, target_id, hand, squad, lg, as_of, start),
             "7_venue": _venue(wh, venue_id, as_of),

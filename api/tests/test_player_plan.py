@@ -59,7 +59,7 @@ def test_snapshot_counts_equal_hand_sql(pack):
         "SELECT COUNT(*) FROM core_ball b WHERE b.player_out_id = :p AND NOT b.is_super_over AND b.wicket_kind NOT IN "
         "('retired hurt', 'retired not out') AND b.match_date < :d AND b.match_date >= :s", **p)
     for c in s["by_competition"]:
-        cid = {"T20I": 1, "IPL": 2}[c["competition"]]
+        cid = hand("SELECT competition_id FROM competitions WHERE short_name = :n", n=c["competition"])
         assert c["balls"] == hand("SELECT SUM(CASE WHEN b.is_ball_faced THEN 1 ELSE 0 END) " + BASE
                                   + " AND b.competition_id = :c", **p, c=cid)
         assert c["last_match"] < AS_OF
@@ -160,7 +160,7 @@ def test_venue_section_has_labels_and_only_past_rows(pack):
     v = pack["sections"]["7_venue"]
     assert v["name"] and v["last_match_here"] < AS_OF
     assert v["past_reports"]["label"] == "past reports at this venue"
-    assert all(r["match_date"] < AS_OF for r in v["past_reports"]["icc_ratings"])
+    assert all(r["date"] < AS_OF for r in v["past_reports"]["icc_ratings"])
     assert v["dew"]["label"].startswith("estimate")
     assert v["par_t20i"]["competitions"] in ({}, {"T20I": v["par_t20i"]["innings"]})
     assert v["chase"]["chase_wins"] <= v["chase"]["results"]

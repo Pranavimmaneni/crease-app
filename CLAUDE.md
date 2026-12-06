@@ -84,11 +84,12 @@ docs/
 - Lean text index (outside git, private text): build `api/.venv/Scripts/python.exe api/scripts/build_lean_index.py`; recall `api/scripts/eval_lean_index.py`; memory `api/scripts/measure_memory.py`.
 - Ask gate questions: `eval/gate_30.csv` (made by `eval/make_gate_30.py`, seed 20261125). Never put a held_out question in a prompt or an example.
 - Gate answers: `api/.venv/Scripts/python.exe eval/fill_gate_30.py` fills expected_value, expected_sql and checked_against (two SQL paths). checked_by and checked_on are for the teammate who checks by hand.
-- Ask v1: router `api/app/agents/router.py` (rules, then Haiku), stats agent `api/app/agents/stats_agent.py` (tools + submit_answer), answer check `api/app/agents/answer_check.py`, glue `api/app/ask/agent_step.py`. `ASK_ENGINE=phase1` brings back the October Gemini path.
-- Ask templates on the warehouse: `api/app/ask/templates_v2.py` (no model; used first when ASK_ENGINE=agent). `eval/run_gate.py --templates-only` scores them with no model call.
+- Ask v1: router `api/app/agents/router.py` (rules, then Haiku), stats agent `api/app/agents/stats_agent.py` (tools + submit_answer), answer check `api/app/agents/answer_check.py`, glue `api/app/ask/agent_step.py`.
+- Ask templates on the warehouse: `api/app/ask/templates_v2.py` (no model; used first). `eval/run_gate.py --templates-only` scores them with no model call.
 - Benchmark: `eval/bench_300.csv` (made by `eval/make_bench_300.py`), run `eval/run_bench.py` (model; resumable).
 - Gate run (calls the model, costs money; ask first): `api/.venv/Scripts/python.exe eval/run_gate.py --split dev`. Results in `eval/results/`.
 - Text search (Mode 2): tools `api/app/tools/text_tools.py`, agent `api/app/agents/text_agent.py`, quote and citation check `api/app/agents/text_check.py`. Eval: `eval/text_60.jsonl`, run `eval/run_text.py [--judge]` (model).
+- Player plan: pack `api/app/gameplan/player_plan.py`, section 6 writer `api/app/gameplan/player_writer.py`, route `POST /api/gameplan/player` (NDJSON: pack, then section 6).
 - Game plan: inputs `api/app/gameplan/inputs.py` (all before the match date; leakage test in `api/tests/test_gameplan.py`), agent and plan check `api/app/gameplan/agent.py`, route `POST /api/gameplan` (NDJSON stream).
 - Phase 3 app tables (Analyst role, guest model quota, settings, agent runs, auction): `db/phase3_app.sql`. Dry run `api/.venv/Scripts/python.exe db/migrate.py`; apply (owner role, ask Pranav first) `... db/migrate.py --execute`. Code works before it with the defaults in `api/app/appsettings.py`.
 - Quotas and the daily spend cap: `api/app/appsettings.py` (defaults: user 10 + 2 plans, analyst 50 + 10, admin none; cap $10). Guests never use the model (decision 26 Nov): saved answers, templates, pages and the auction only. Admin pages: `api/app/routers/admin_ops.py`.
