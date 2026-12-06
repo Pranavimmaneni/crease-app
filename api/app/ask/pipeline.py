@@ -7,7 +7,7 @@
    Game plans are the exception: a plan that fails on our side is marked NOT_COUNTED and is free.
 3-7. Ask v1 (PRD v2 4.1), when `model` is a provider (app.llm): router -> stats agent with tools ->
    answer check in code -> log (app/ask/agent_step.py). Agent answers are not saved in ask_cache yet.
-3-7. Phase 1, when `model` has generate() (ASK_ENGINE=phase1 and the Phase 1 tests): prompt, model call,
+3-7. Phase 1, when `model` has generate() (the Phase 1 tests): prompt, model call,
    sqlcheck, run as crease_ask (read-only, 5 s; one retry), answer from result-column placeholders,
    save a good answer in ask_cache.
 Every request is logged in query_log.
@@ -76,11 +76,6 @@ def body_hash(question: str) -> str:
 def visitor_hash(visitor_id: str) -> str:
     salt = settings().get("VISITOR_SALT") or ""
     return hashlib.sha256(f"{salt}:{visitor_id}".encode("utf-8")).hexdigest()
-
-
-def engine() -> str:
-    """ASK_ENGINE: 'agent' (default; Ask v1) or 'phase1' (October templates and Gemini text-to-SQL)."""
-    return (settings().get("ASK_ENGINE") or "agent").strip().lower()
 
 
 def daily_limit() -> int:
@@ -366,6 +361,17 @@ def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str
     qt_id = _question_text_id(conn, question)
     elapsed = lambda: int((time.monotonic() - started) * 1000)  # noqa: E731
 
+    # 0. Guard (W-45, app/ask/guard.py): betting and off-topic questions are refused first, also before a saved
+    # answer (an old saved answer to a betting question is not served). Rules only: $0, no quota.
+    from app.ask import guard
+
+    stop = guard.check(question)
+    if stop is not None:
+        result.status, result.mode, result.message = "refused", stop.kind, stop.message
+        result.ms = elapsed()
+        result.query_id = _log(conn, qt_id, visitor, user_id, "template", "refused", None, stop.reason, 0, result.ms)
+        return result
+
     # 1a. Saved answer. One that a signed-in user flagged as wrong is not served until an admin
     # fixes or dismisses the flag. A guest's flag goes to the admin list, but it does not hide an answer for everyone.
     # An admin's own answer stays.
@@ -433,7 +439,7 @@ def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str
             return result
 
     # 1b. Template. Ask v1 (default): templates on the Phase 3 warehouse; Phase 1: the October templates.
-    if not hasattr(model, "generate") and engine() != "phase1":
+    if not hasattr(model, "generate"):
         from app.ask import templates_v2
 
         t = templates_v2.answer(question)

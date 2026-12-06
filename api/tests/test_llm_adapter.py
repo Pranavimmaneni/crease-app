@@ -25,6 +25,12 @@ def test_default_models_match_the_prd(monkeypatch):
         assert p.role(role).model == "claude-sonnet-5-5"
     for role in ("gameplan_fallback", "auction_plan_fallback"):
         assert p.role(role).model == "claude-haiku-5-5" and p.role(role).effort == "high"
+    # player plan section 6 (plan v3 section 7): Sonnet medium, 8000 tokens; Gemini has the same role
+    assert (p.role("player_plan").model, p.role("player_plan").effort, p.role("player_plan").max_tokens) == (
+        "claude-sonnet-5-5", "medium", 8000)
+    assert gp.GeminiProvider(client=object()).role("player_plan").effort == "medium"
+    from app.gameplan import player_writer
+    assert player_writer.ROLE == "player_plan"
 
 
 def test_sonnet_request_has_adaptive_thinking_effort_strict_tools_cache_and_fallback():
