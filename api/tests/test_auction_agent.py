@@ -426,7 +426,7 @@ def test_question_box_endpoint_counts_only_a_checked_answer(assistant_api, monke
     monkeypatch.setattr(api.route.pool_mod, "active_pool", lambda c: gap_pool)
     kinds = []
     monkeypatch.setattr(api.route.pipeline, "reserve", lambda c, user_id, *a, kind, **k: (
-        kinds.append(kind), api.conn.add("failed", "in progress", mode="auction", user=user_id), 1)[1:])
+        kinds.append(kind), api.conn.add("failed", "in progress", mode="stats", user=user_id), 1)[1:])
     monkeypatch.setattr(api.route, "LazyProvider", lambda: FakeProvider(_box_script()))
     r, events = _ask_box(api, {"question": "best overseas finisher available"})
     assert r.status_code == 200
@@ -434,6 +434,7 @@ def test_question_box_endpoint_counts_only_a_checked_answer(assistant_api, monke
     last = events[-1]
     assert last["counted"] and last["answer"]["players"] and last["answer"]["labels"]
     assert kinds == ["ask"] and api.pipeline.quota_used(api.conn, 7, kind="ask") == 1
+    assert api.pipeline.quota_used(api.conn, 7, kind="auction_assistant") == 0
     assert api.runs[-1]["agent"] == "auction_question" and api.runs[-1]["calls"][0]["record"] == "auction_question"
     monkeypatch.setattr(api.route, "LazyProvider", lambda: FakeProvider(_box_script(number=999.9)))
     r, events = _ask_box(api, {"question": "best overseas finisher available"})

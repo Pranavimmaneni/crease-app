@@ -401,7 +401,8 @@ def question_box(body: QuestionBody, visitor: str = Depends(visitor_id), user: U
                                           kind="ask")
         if query_id is None:
             raise HTTPException(status_code=429, detail="You have used today's questions.")
-        set_mode(conn, query_id, "auction")
+        # The row keeps the Ask mode ('stats'), so it counts against the Ask quota. Mode 'auction' is the
+        # auction-assistant quota. The run log (agent 'auction_question') marks it as a question-box row.
     except BaseException:
         slot.release()
         raise
