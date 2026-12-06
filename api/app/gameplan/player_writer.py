@@ -1,6 +1,7 @@
 """Player plan section 6: the written plan (plan v3 W-17, D4).
 
-The data pack (player_plan.build_player_pack, sections 1-5, 7, 8) comes from SQL. One model call writes section 6
+The data pack (player_plan.build_player_pack, sections 1-5, 7, 8) comes from SQL; section 9 (match reports) never
+goes to the model. One model call writes section 6
 with the tool submit_plan: Plan A (overs 1-2), Plan B (if he starts fast), who bowls the first over at him, the
 field (a labelled template) and the death overs. Every item cites evidence IDs of the pack. Code checks every
 number against the cited cells (the team plan's number check), and also: no years or dates, no rate under 30 balls,
