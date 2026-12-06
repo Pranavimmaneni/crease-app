@@ -34,6 +34,11 @@ from app.data.warehouse import page_warehouse
 from app.llm.base import Provider, Usage
 from app.tools.base import Tool, ToolCall, ToolContext
 
+try:  # W-53 F3: P's leak check (app/llm/leakcheck.py, branch wt/platform); present after the merge
+    from app.llm import leakcheck
+except ImportError:  # pragma: no cover - only before the merge of wt/platform
+    leakcheck = None
+
 DEADLINE_S = 240
 MAX_TURNS = 8  # W-47: the shortlists in the user message replace most tool turns (W-32 plans used 4-5)
 ASK_CALLS = 6  # calls of `ask` (each up to 4 questions); the fact tools are free
@@ -628,8 +633,16 @@ class Checker:
         for sid in ids:
             known |= self.reg.numbers(sid)
         out = [f"unknown or unusable source {i}" for i in bad_ids]
-        out += [f"the number {raw} is not in the cited sources" for v, d, raw in numbers_in_text(text)
-                if not number_supported(v, d, known)]
+        # F2: a share x100 matches only a number written as a percent (85% of the purse, not 85 runs)
+        out += [f"the number {raw} is not in the cited sources"
+                for v, d, raw, pct in numbers_in_text(text, with_pct=True) if not number_supported(v, d, known, pct)]
+        # W-53 F3: a retained player's salary is in the TEAM facts (so the number check passes it), but the plan
+        # page is public: the plan text must not say it.
+        if leakcheck is not None:
+            pay = {o["name"]: o["salary_cr"] for o in self.w.others.values() if o.get("salary_cr") is not None}
+            hit = leakcheck.salary(text, pay)
+            if hit:
+                out.append(f"do not write a salary in the plan ({hit.split(':')[0]}): the plan page is public")
         return out + superlative_problems(self.w, text, groups or set())
 
     def pick(self, x: dict, overseas: bool | None, plan_numbers: set[float]) -> tuple[dict | None, list[str]]:
@@ -666,6 +679,8 @@ def budget_view(w: World, needs: list[dict]) -> dict:
     reserve = round(RESERVE_CR * max(t["slots"] - len(needs), 0), 2)
     return {"purse_cr": t["purse_cr"], "open_slots": t["slots"], "overseas_slots": t["overseas_slots"],
             "first_choice_total_cr": first, "reserve_other_slots_cr": reserve,
+            # F2: the share of the purse the first choices use, made by code, so a true percent has its own cell
+            "first_choice_share_of_purse": round(first / t["purse_cr"], 3) if t["purse_cr"] else None,
             "left_after_cr": round(t["purse_cr"] - first - reserve, 2), "max_single_bid_cr": w.cap_cr}
 
 

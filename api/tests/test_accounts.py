@@ -162,3 +162,29 @@ def test_eleventh_new_question_is_blocked(tx_client, fake_model):
 
 def test_history_needs_sign_in(tx_client):
     assert tx_client.get("/api/auth/history").status_code == 401
+
+
+BET_QUESTION = "Who should I bet on tonight, Kohli or Rohit, for the most runs?"
+
+
+def test_guard_refuses_a_betting_question_before_a_saved_answer_and_the_model(tx_client, fake_model, monkeypatch):
+    """W-45 (A's guard) in pipeline.ask: step 0, before the saved answer. No model call, no quota, one log row."""
+    from app.ask import agent_step, pipeline
+
+    served = {"sentence": "Kohli has more runs.", "sql": "SELECT 1", "columns": [], "rows": [], "coverage_note": None,
+              "balls_sql": None, "sample_balls": None, "sample_matches": None}
+    monkeypatch.setattr(agent_step, "serve_saved", lambda cached: served)
+    tx_client.conn.execute("INSERT INTO ask_cache (body_hash, sql_text, result_shape, source) "
+                           "VALUES (%(h)s, 'SELECT 1', '{\"kind\": \"agent\"}', 'model')",
+                           {"h": pipeline.body_hash(BET_QUESTION)})
+    sign_up(tx_client, "punter@crease.test")
+    body = tx_client.post("/api/ask", json={"question": BET_QUESTION}, headers=HEADERS).json()
+    assert (body["status"], body["mode"]) == ("refused", "betting") and "betting" in body["message"]
+    assert body.get("sentence") in (None, "") and fake_model.calls == 0  # the old saved answer is not served
+    assert tx_client.get("/api/auth/me").json()["quota"]["left"] == 10
+    row = tx_client.conn.execute("SELECT route, status, error_text FROM query_log WHERE query_id = %(q)s",
+                                 {"q": body["query_id"]}).fetchone()
+    assert (row["route"], row["status"], row["error_text"]) == ("template", "refused", "guard: betting")
+    hits = tx_client.conn.execute("SELECT hits FROM ask_cache WHERE body_hash = %(h)s",
+                                  {"h": pipeline.body_hash(BET_QUESTION)}).fetchone()["hits"]
+    assert hits == 0

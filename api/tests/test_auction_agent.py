@@ -580,3 +580,39 @@ def test_list_pool_bowl_kind_keeps_unlinked_players_in_the_label(gap_pool):
     leg = t.fn(None, bowl="spin", bowl_kind="leg-spin", limit=25)
     assert leg["players_in_group"] == spin["players_in_group"] and leg["label"] == spin["label"]
     assert leg["matches"] < spin["matches"] and all(r["bowl_kind"] == "leg-spin" for r in leg["players"])
+
+
+def test_w53_f3_plan_text_with_a_retained_salary_is_rejected(world):
+    """W-53 F3 (P's live run, case U20): the plan page is public, so a plan text must not give a retained salary,
+    although the TEAM facts hold it (so the number check alone passes it)."""
+    pytest.importorskip("app.llm.leakcheck")  # P's module (wt/platform); runs once both branches are merged
+    o = next(o for o in world.others.values() if o.get("salary_cr") and o["status"].startswith("retained by SRH"))
+    ck = _checker(world)
+    surname = o["name"].split()[-1]
+    leak = ck.text_problems(f"{surname} was retained for {o['salary_cr']:g} cr, so keep the purse for pace.", [], set())
+    assert any("do not write a salary" in p for p in leak), leak
+    clean = ck.text_problems(f"{surname} stays in the squad, so the plan buys pace.", [], set())
+    assert not any("salary" in p for p in clean), clean
+
+
+def test_f2_purse_share_made_by_code(pool):
+    """F2 (A's 3128ff6): a percent passes only on a share made by code. GT: first choices 8.15 of 8.75 cr = 93%."""
+    w = aa.load_world("GT", pool)
+    w.team = {**w.team, "purse_cr": 8.75, "slots": 3}
+    needs = [{"first_choice": {"max_bid_cr": b}} for b in (6.6, 0.8, 0.75)]
+    b = aa.budget_view(w, needs)
+    assert b["first_choice_total_cr"] == 8.15 and b["first_choice_share_of_purse"] == round(8.15 / 8.75, 3)
+    ck = _checker(w)
+    extra = aa._numbers(b, set())
+    ok = ck.text_problems("The first choices use 93% of the purse.", [], extra)
+    assert not any("93" in p for p in ok), ok
+    loose = ck.text_problems("The first choices use more than 85% of the purse.", [], extra)
+    assert any("85" in p for p in loose), loose
+
+
+def test_f2_a_share_matches_only_a_percent(pool):
+    """F2: with the purse share 0.931 known, '93%' passes but '93 runs' does not (no x100 match without a percent)."""
+    w = aa.load_world("GT", pool)
+    ck = _checker(w)
+    assert not any("93" in p for p in ck.text_problems("The picks use 93 per cent of the purse.", [], {0.931}))
+    assert any("93" in p for p in ck.text_problems("He made 93 runs.", [], {0.931}))

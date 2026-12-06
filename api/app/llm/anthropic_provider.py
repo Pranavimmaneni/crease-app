@@ -36,6 +36,8 @@ DEFAULT_MODELS = {
     # Plans: Sonnet writes, Haiku is the fallback; no Opus (Pranav, 5 Dec 2026)
     "gameplan": ("claude-sonnet-5-5", "high", 16000),
     "gameplan_fallback": ("claude-haiku-5-5", "high", 16000),
+    # player plan section 6 (plan v3 section 7; app/gameplan/player_writer.py): one call, Sonnet medium
+    "player_plan": ("claude-sonnet-5-5", "medium", 8000),
     # analyst agents (collab/SPEC_agentic_analyst.md): the user's auction plan, and the AI franchises' plans
     "auction_plan": ("claude-sonnet-5-5", "high", 16000),
     "auction_plan_fallback": ("claude-haiku-5-5", "high", 16000),

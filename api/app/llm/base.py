@@ -17,7 +17,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Protocol
 
-ROLES = ("router", "stats", "stats_haiku", "rag", "gameplan", "gameplan_fallback", "auction_plan",
+ROLES = ("router", "stats", "stats_haiku", "rag", "gameplan", "gameplan_fallback", "player_plan", "auction_plan",
          "auction_plan_fallback", "auction_team")
 
 
