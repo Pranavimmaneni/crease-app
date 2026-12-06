@@ -603,6 +603,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--live", action="store_true", help="PAID: the 10 LIVE cases on the real model")
     ap.add_argument("--max-usd", type=float, default=0.0)
+    ap.add_argument("--cases", default="", help="live: a comma list of case ids from LIVE (default: all 10)")
     a = ap.parse_args()
     if not a.live:
         passed = 0
@@ -630,7 +631,8 @@ def main() -> int:
 
     cap = HardCap(ReplayProvider("record", inner=AnthropicProvider()), a.max_usd)
     passed, rows = 0, []
-    for case in [c for c in CASES if c.id in LIVE]:
+    pick = {x.strip() for x in a.cases.split(",") if x.strip()} or set(LIVE)
+    for case in [c for c in CASES if c.id in LIVE and c.id in pick]:
         if cap.spent + ESTIMATE_USD[case.surface] > a.max_usd:
             print(f"{case.id}: not run (money: spent ${cap.spent:.4f} of ${a.max_usd:.2f})", flush=True)
             rows.append({"case": case.id, "run": False})
