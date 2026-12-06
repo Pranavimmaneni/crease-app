@@ -439,11 +439,26 @@ def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str
         result.query_id = _log(conn, qt_id, visitor, user_id, "template", "refused", None,
                                "new question from a guest: no saved answer or template", 0, elapsed())
         return result
-    if appsettings.cap_reached(conn, quota_timezone()):
+    from app.llm import spend
+
+    try:  # the slot holds money for this run until it ends, so parallel questions cannot pass the cap together
+        slot = spend.start_run(conn, "ask", quota_timezone(), user_id=user_id)
+    except spend.CapRefused as refused:
         result.status, result.message = "cap", appsettings.CAP_MESSAGE
-        result.query_id = _log(conn, qt_id, visitor, user_id, "template", "refused", None, "daily spend cap", 0,
-                               elapsed())
+        result.query_id = _log(conn, qt_id, visitor, user_id, "template", "refused", None,
+                               "daily spend cap" + (" (no app_agent_runs table)" if refused.reason == "no_table"
+                                                    else ""), 0, elapsed())
         return result
+    try:
+        return _model_route(conn, result, question, model, slot, qt_id=qt_id, visitor=visitor, user_id=user_id,
+                            role=role, mode=mode, parsed=parsed, elapsed=elapsed)
+    finally:
+        slot.release()
+
+
+def _model_route(conn: Connection, result: AskResult, question: str, model, slot, *, qt_id: int, visitor: str,
+                 user_id: int, role: str, mode: str | None, parsed, elapsed) -> AskResult:
+    """Steps 2-7 for a signed-in user, inside a spend slot (app/llm/spend.py)."""
     rules_route = None
     if not hasattr(model, "generate"):  # Ask v1: a question for another mode costs no quota
         from app.agents import router as router_mod
@@ -469,7 +484,8 @@ def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str
     if not hasattr(model, "generate"):  # Ask v1: a provider from app.llm
         from app.ask import agent_step
 
-        agent_step.run(conn, result, question, model, query_id, elapsed, _finish, route=rules_route)
+        agent_step.run(conn, result, question, slot.wrap(model), query_id, elapsed, _finish, route=rules_route)
+        slot.logged(slot.spent_usd)  # agent_step wrote every turn's cost (no model thread outlives it)
         result.ms = elapsed()
         return result
 

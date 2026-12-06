@@ -109,10 +109,24 @@ PRICES = {
 }
 
 
+# Long prompts: above this many prompt tokens (input + cache read + cache write) the whole request uses the second
+# price card. Claude Haiku 5.5: $0.50 / $2.50 above 100K (cache read 0.1x input, write 1.25x).
+LONG_PROMPT_PRICES = {
+    "claude-haiku-5-5": (100_000, (0.50, 2.50, 0.05)),
+}
+
+
+def _prefix_match(table: dict, model: str):
+    return next((v for k, v in sorted(table.items(), key=lambda kv: -len(kv[0])) if model.startswith(k)), None)
+
+
 def cost_usd(model: str, usage: Usage) -> float:
     """Estimated cost for the daily spend cap. Unknown models count at the Opus 5.5 price (safe side)."""
-    base = next((v for k, v in sorted(PRICES.items(), key=lambda kv: -len(kv[0])) if model.startswith(k)),
-                PRICES["claude-opus-5-5"])
-    inp, out, cache_read = base
+    inp, out, cache_read = _prefix_match(PRICES, model) or PRICES["claude-opus-5-5"]
+    long = _prefix_match(LONG_PROMPT_PRICES, model)
+    if long is not None:
+        prompt = usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens
+        if prompt > long[0]:
+            inp, out, cache_read = long[1]
     return (usage.input_tokens * inp + usage.output_tokens * out + usage.cache_read_tokens * cache_read
             + usage.cache_write_tokens * inp * 1.25) / 1_000_000

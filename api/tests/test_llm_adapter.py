@@ -17,14 +17,14 @@ SPECS = [t.spec() for t in STATS_TOOLS]
 
 def test_default_models_match_the_prd(monkeypatch):
     p = ap.AnthropicProvider(client=object())
-    assert p.role("router").model == "claude-haiku-4-5-20251001"
+    assert p.role("router").model == "claude-haiku-5-5" and p.role("router").effort == "low"
     assert p.role("stats").model == "claude-sonnet-5-5"
     assert p.role("rag").model == "claude-sonnet-5-5"
     # no Opus (Pranav, 5 Dec 2026): Sonnet writes the plans, Haiku is the fallback
     for role in ("gameplan", "auction_plan", "auction_team"):
         assert p.role(role).model == "claude-sonnet-5-5"
     for role in ("gameplan_fallback", "auction_plan_fallback"):
-        assert p.role(role).model == "claude-haiku-4-5-20251001" and p.role(role).effort is None
+        assert p.role(role).model == "claude-haiku-5-5" and p.role(role).effort == "high"
 
 
 def test_sonnet_request_has_adaptive_thinking_effort_strict_tools_cache_and_fallback():
@@ -52,6 +52,30 @@ def test_haiku_45_router_has_no_effort_and_no_thinking():
     assert not beta and "thinking" not in req and "betas" not in req
     assert req["output_config"] == {"format": {"type": "json_schema", "schema": {
         "type": "object", "properties": {}, "required": [], "additionalProperties": False}}}
+
+
+def test_haiku_55_has_adaptive_thinking_and_effort_but_no_server_fallback():
+    cfg = ap.AnthropicProvider(client=object()).role("router")
+    req, beta = ap.build_request(cfg, system=["router"], tools=[], messages=[],
+                                 output_schema={"type": "object", "properties": {}, "required": [],
+                                                "additionalProperties": False})
+    assert req["model"] == "claude-haiku-5-5" and req["thinking"] == {"type": "adaptive"}
+    assert req["output_config"]["effort"] == "low" and "format" in req["output_config"]
+    assert not beta and "fallbacks" not in req and "temperature" not in req
+
+
+def test_haiku_55_price_cards():
+    # up to 100K prompt tokens: $0.10 / $0.50 per MTok, cache read $0.01, cache write 1.25 x input
+    assert cost_usd("claude-haiku-5-5", Usage(10_000, 1_000)) == pytest.approx(0.001 + 0.0005)
+    assert cost_usd("claude-haiku-5-5", Usage(100_000, 1_000)) == pytest.approx(0.01 + 0.0005)
+    assert cost_usd("claude-haiku-5-5", Usage(0, 0, 0, 10_000)) == pytest.approx(0.00125)
+    # above 100K (input + cache read + cache write): $0.50 / $2.50, cache read $0.05, the whole request
+    assert cost_usd("claude-haiku-5-5", Usage(100_001, 1_000)) == pytest.approx(0.0500005 + 0.0025)
+    assert cost_usd("claude-haiku-5-5", Usage(1_000, 1_000, 100_000)) == pytest.approx(0.0005 + 0.0025 + 0.005)
+    # other models: one price card at any length
+    assert cost_usd("claude-sonnet-5-5", Usage(200_000, 0)) == pytest.approx(0.40)
+    assert cost_usd("claude-haiku-4-5-20251001", Usage(200_000, 0)) == pytest.approx(0.20)
+    assert cost_usd("some-unknown-model", Usage(1_000_000, 0)) == pytest.approx(4.00)  # Opus 5.5 price, safe side
 
 
 def test_strict_schema_keeps_the_original_for_local_checks():

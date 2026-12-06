@@ -15,13 +15,14 @@ DEFAULTS: dict = {
     # model questions a day; None = no quota (admins still count toward the cap)
     "quota_ask": {"user": 10, "analyst": 50, "admin": None},
     "quota_game_plan": {"user": 2, "analyst": 10, "admin": None},
-    "daily_cap_usd": 10.0,
+    "daily_cap_usd": 3.0,  # plan v3 D6: $3 a day ($5 on 9, 16, 17 Dec, set by an admin); maximum CAP_MAX_USD
     "auction_require_review": True,  # an unreviewed AI team plan cannot go live
     # Analyst agents (collab/SPEC_agentic_analyst.md, 5 Dec 2026). Off until their paid test passes.
     "agent_gameplan_analyst": False,  # the game plan model asks its own questions through Ask
     "agent_auction_assistant": False,  # signed-in users can ask the AI to plan their team's auction
     "agent_auction_teams": False,  # the AI franchises bid from AI-written plans (made once per pool version)
 }
+CAP_MAX_USD = 20.0  # plan v3 D6: an admin cannot set a higher daily cap
 AGENT_SWITCHES = ("agent_gameplan_analyst", "agent_auction_assistant", "agent_auction_teams")
 CAP_MESSAGE = "Today's model budget is used up. Try a suggested question: saved answers, templates, pages and " \
               "the auction still work."
@@ -76,8 +77,8 @@ def validate(key: str, value):
             clean[role] = n
         return clean
     if key == "daily_cap_usd":
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 500:
-            raise ValueError("The daily cap must be a number of dollars from 0 to 500.")
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= CAP_MAX_USD:
+            raise ValueError(f"The daily cap must be a number of dollars from 0 to {CAP_MAX_USD:g}.")
         return float(value)
     if key == "auction_require_review" or key in AGENT_SWITCHES:
         if not isinstance(value, bool):
@@ -112,4 +113,10 @@ def spend_today(conn: Connection, tz: str) -> float:
 
 
 def cap_reached(conn: Connection, tz: str) -> bool:
-    return spend_today(conn, tz) >= float(get(conn, "daily_cap_usd"))
+    """True when no model run may start. Fails closed: with no app_agent_runs table the cap counts as reached.
+    Money held by open runs (app/llm/spend.py) counts as spent. A run itself starts with spend.start_run."""
+    if not table_exists(conn, "app_agent_runs"):
+        return True
+    from app.llm.spend import held_usd
+
+    return spend_today(conn, tz) + held_usd() >= float(get(conn, "daily_cap_usd"))
