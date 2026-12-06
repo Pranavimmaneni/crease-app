@@ -244,12 +244,31 @@ def guest():
     return TestClient(app)  # no cookie: a guest
 
 
+def _calls(dependant) -> set:
+    """All dependency functions of a route, also nested ones."""
+    out = set()
+    for d in dependant.dependencies:
+        out.add(d.call)
+        out |= _calls(d)
+    return out
+
+
 def test_routes_use_no_user_no_database_no_quota():
+    from app.accounts import current_user, require_admin
+    from app.db import get_conn
     routes = [r for r in fantasy_router.router.routes if r.path.startswith("/api/fantasy")]
-    assert {r.path for r in routes} == {"/api/fantasy/default", "/api/fantasy/swap", "/api/fantasy/india-pool"}
-    assert all(r.methods == {"GET"} for r in routes)
-    for r in routes:
-        assert r.dependant.dependencies == [], r.path  # no current_user, no get_conn, no quota check
+    public = [r for r in routes if not r.path.startswith("/api/fantasy/admin/")]
+    assert {r.path for r in public} == {"/api/fantasy/default", "/api/fantasy/swap", "/api/fantasy/india-pool",
+                                        "/api/fantasy/player/{player_id}", "/api/fantasy/backtest"}
+    for r in public:
+        assert r.methods == {"GET"}, r.path
+        # only the per-IP limit: no current_user, no get_conn, no quota check
+        assert _calls(r.dependant) == {fantasy_router.fantasy_rate_limit}, r.path
+    admin = [r for r in routes if r.path.startswith("/api/fantasy/admin/")]
+    assert admin
+    for r in admin:
+        calls = _calls(r.dependant)
+        assert {require_admin, current_user, get_conn, fantasy_router.fantasy_rate_limit} <= calls, r.path
 
 
 @needs_data
