@@ -63,13 +63,16 @@ bat AS (
          SUM(runs_batter) AS runs, SUM(CASE WHEN is_ball_faced THEN 1 ELSE 0 END) AS balls,
          SUM(CASE WHEN phase = 1 THEN runs_batter ELSE 0 END) AS pp_runs,
          SUM(CASE WHEN phase = 1 AND is_ball_faced THEN 1 ELSE 0 END) AS pp_balls,
+         SUM(CASE WHEN phase = 3 THEN runs_batter ELSE 0 END) AS death_runs,
+         SUM(CASE WHEN phase = 3 AND is_ball_faced THEN 1 ELSE 0 END) AS death_balls,
          SUM(CASE WHEN is_four OR is_six THEN 1 ELSE 0 END) AS boundaries,
          MAX(CASE WHEN player_out_id = batter_id THEN 1 ELSE 0 END) AS out_
   FROM core_ball WHERE match_date >= :since AND match_date < :until AND NOT is_super_over
   GROUP BY 1, 2, 3)
 SELECT bat.pid, COUNT(*) AS innings, SUM(CASE WHEN f.pid IS NOT NULL THEN 1 ELSE 0 END) AS opened,
        SUM(runs) AS runs, SUM(balls) AS balls, SUM(out_) AS outs, SUM(pp_runs) AS pp_runs,
-       SUM(pp_balls) AS pp_balls, SUM(boundaries) AS boundaries,
+       SUM(pp_balls) AS pp_balls, SUM(death_runs) AS death_runs, SUM(death_balls) AS death_balls,
+       SUM(boundaries) AS boundaries,
        SUM(CASE WHEN competition_id = 2 THEN 1 ELSE 0 END) AS ipl_innings,
        SUM(CASE WHEN competition_id = 2 THEN runs ELSE 0 END) AS ipl_runs,
        SUM(CASE WHEN competition_id = 2 THEN balls ELSE 0 END) AS ipl_balls
@@ -90,6 +93,41 @@ SELECT bowler_id AS pid, COUNT(DISTINCT innings_id) AS innings,
 FROM core_ball WHERE match_date >= :since AND match_date < :until AND NOT is_super_over
 GROUP BY 1
 """
+
+# The over in which a batter first came to the crease (striker or non-striker), 1-based, per innings; the median
+_ENTRY_SQL = """
+WITH seen AS (
+  SELECT innings_id, batter_id AS pid, over_no FROM core_ball
+  WHERE match_date >= :since AND match_date < :until AND NOT is_super_over
+  UNION ALL
+  SELECT innings_id, non_striker_id, over_no FROM core_ball
+  WHERE match_date >= :since AND match_date < :until AND NOT is_super_over),
+entry AS (SELECT pid, innings_id, MIN(over_no) + 1 AS entry_over FROM seen GROUP BY 1, 2)
+SELECT pid, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY entry_over) AS entry_median, COUNT(*) AS n
+FROM entry GROUP BY pid
+"""
+
+# The same 2 years, split by competition (T20I, IPL, SMAT, BBL, ...)
+_SPLIT_BAT_SQL = """
+SELECT b.batter_id AS pid, c.short_name AS comp, COUNT(DISTINCT b.innings_id) AS innings,
+       SUM(b.runs_batter) AS runs, SUM(CASE WHEN b.is_ball_faced THEN 1 ELSE 0 END) AS balls
+FROM core_ball b JOIN competitions c ON c.competition_id = b.competition_id
+WHERE b.match_date >= :since AND b.match_date < :until AND NOT b.is_super_over
+GROUP BY 1, 2
+"""
+
+_SPLIT_BOWL_SQL = """
+SELECT b.bowler_id AS pid, c.short_name AS comp, COUNT(DISTINCT b.innings_id) AS innings,
+       SUM(CASE WHEN b.is_legal THEN 1 ELSE 0 END) AS balls, SUM(b.bowler_runs) AS runs,
+       SUM(b.bowler_wickets) AS wickets
+FROM core_ball b JOIN competitions c ON c.competition_id = b.competition_id
+WHERE b.match_date >= :since AND b.match_date < :until AND NOT b.is_super_over
+GROUP BY 1, 2
+"""
+
+# Finisher (W-20): at least 60 balls faced in overs 16-20 in the 2 years, and a median entry over of 12 or later
+FINISHER_DEATH_BALLS = 60
+FINISHER_ENTRY_OVER = 12
 
 _facts_lock = threading.Lock()
 _facts_cache: dict[str, dict[int, dict]] = {}
@@ -121,6 +159,7 @@ def all_facts(until: str = val.AUCTION_2027) -> dict[int, dict]:
                 "runs": r["runs"], "balls": r["balls"], "sr": _rate(r["runs"], r["balls"]),
                 "avg": round(r["runs"] / r["outs"], 1) if r["outs"] else None,
                 "pp_balls": r["pp_balls"], "pp_sr": _rate(r["pp_runs"], r["pp_balls"]),
+                "death_balls": r["death_balls"], "death_sr": _rate(r["death_runs"], r["death_balls"]),
                 "boundary_pct": _rate(r["boundaries"], r["balls"]),
                 "ipl_innings": r["ipl_innings"], "ipl_sr": _rate(r["ipl_runs"], r["ipl_balls"])}
         for r in wh.query(_BOWL_SQL, p, max_rows=None).dicts():
@@ -133,6 +172,25 @@ def all_facts(until: str = val.AUCTION_2027) -> dict[int, dict]:
                 "pp_overs": round(r["pp_balls"] / 6, 1), "pp_econ": _econ(r["pp_runs"], r["pp_balls"]),
                 "death_overs": round(r["death_balls"] / 6, 1), "death_econ": _econ(r["death_runs"], r["death_balls"]),
                 "ipl_overs": round(r["ipl_balls"] / 6, 1), "ipl_econ": _econ(r["ipl_runs"], r["ipl_balls"])}
+        for r in wh.query(_ENTRY_SQL, p, max_rows=None).dicts():
+            bat = out.get(int(r["pid"]), {}).get("bat") if r["pid"] is not None else None
+            if bat is not None:
+                bat["entry_over_median"] = round(float(r["entry_median"]), 1)
+        for r in wh.query(_SPLIT_BAT_SQL, p, max_rows=None).dicts():
+            bat = out.get(int(r["pid"]), {}).get("bat")
+            if bat is not None and r["balls"]:
+                bat.setdefault("by_comp", {})[r["comp"]] = {"innings": r["innings"], "runs": r["runs"],
+                                                            "balls": r["balls"], "sr": _rate(r["runs"], r["balls"])}
+        for r in wh.query(_SPLIT_BOWL_SQL, p, max_rows=None).dicts():
+            bowl = out.get(int(r["pid"]), {}).get("bowl")
+            if bowl is not None and r["balls"]:
+                bowl.setdefault("by_comp", {})[r["comp"]] = {"innings": r["innings"], "overs": round(r["balls"] / 6, 1),
+                                                             "wickets": r["wickets"], "econ": _econ(r["runs"], r["balls"])}
+        for f in out.values():
+            bat = f.get("bat")
+            if bat is not None:
+                bat["finisher"] = bool(bat["death_balls"] >= FINISHER_DEATH_BALLS and
+                                       (bat.get("entry_over_median") or 0) >= FINISHER_ENTRY_OVER)
         _facts_cache[until] = out
         return out
 
@@ -140,14 +198,18 @@ def all_facts(until: str = val.AUCTION_2027) -> dict[int, dict]:
 FACTS_NOTE = (f"bat2y / bowl2y: all T20 matches in our data in the {FACT_YEARS} years before the auction "
               f"({val.AUCTION_2027}); opened = innings where the player faced or stood at the non-striker's end for the "
               "first ball; pp = powerplay (overs 1-6); death = overs 16-20; sr = runs per 100 balls; econ = runs per "
-              "over. price_band_cr = the price model's P10 / P50 / P90 in crore. p_sell = chance the player is sold.")
+              "over; entry_over_median = the median over (1-20) in which he came in to bat; finisher = at least "
+              f"{FINISHER_DEATH_BALLS} balls faced in overs 16-20 and entry_over_median {FINISHER_ENTRY_OVER} or "
+              "later; by_comp = the same 2 years by competition (full rows only). price_band_cr = the price model's "
+              "P10 / P50 / P90 in crore. p_sell = chance the player is sold. has_data = false: the player is not "
+              "linked to our match data, so there are no numbers for him.")
 
 
 # ---------------------------------------------------------------- the world the agent sees
 
 @dataclass
 class World:
-    team: dict
+    team: dict | None
     players: dict[int, dict]  # pool id -> pool row
     pool_version: int
     teams: list[dict]
@@ -157,13 +219,16 @@ class World:
     @property
     def cap_cr(self) -> float:
         """The highest bid on one player: the purse less the reserve for every other open slot."""
+        if self.team is None:
+            return 0.0
         return round(max(0.0, self.team["purse_cr"] - RESERVE_CR * max(self.team["slots"] - 1, 0)), 2)
 
 
-def load_world(team_code: str, pool: dict, teams: list[dict] | None = None) -> World:
+def load_world(team_code: str | None, pool: dict, teams: list[dict] | None = None) -> World:
+    """The facts for one team's plan; team_code None = no team (the question box)."""
     teams = teams or pool_mod.team_state()
     team = next((t for t in teams if t["team"] == team_code), None)
-    if team is None:
+    if team is None and team_code is not None:
         raise ValueError(f"unknown team {team_code}")
     facts = all_facts()
     others: dict[int, dict] = {}
@@ -173,7 +238,7 @@ def load_world(team_code: str, pool: dict, teams: list[dict] | None = None) -> W
                 others[int(r["player_id"])] = {"name": r["name"], "status": f"retained by {t['team']}",
                                               "role": r["role"], "bowl": r["bowl"], "overseas": r["overseas"],
                                               "salary_cr": r["salary_cr"]}
-    if pool_mod.UNAVAILABLE:
+    if pool_mod.UNAVAILABLE and pool.get("source") == "derived":  # the official list already leaves them out
         names = page_warehouse().query(
             "SELECT player_id, COALESCE(full_name, scorecard_name) AS name FROM core_player WHERE player_id IN "
             "(SELECT UNNEST(:ids))", {"ids": list(pool_mod.UNAVAILABLE)}, max_rows=None).dicts()
@@ -183,18 +248,65 @@ def load_world(team_code: str, pool: dict, teams: list[dict] | None = None) -> W
     return World(team, {int(p["id"]): p for p in pool["players"]}, int(pool["pool_version"]), teams, facts, others)
 
 
-def pool_row(w: World, p: dict) -> dict:
+def _compact(facts: dict | None, full: bool) -> dict | None:
+    if not facts or full:
+        return facts
+    return {k: v for k, v in facts.items() if k != "by_comp"}
+
+
+def has_data(p: dict) -> bool:
+    """False for a pool player who is not linked to our match data (an official-list name with no player_id)."""
+    return p.get("player_id") is not None
+
+
+def pool_row(w: World, p: dict, full: bool = True) -> dict:
+    """A pool player for the model. full=False leaves out the split by competition (list rows)."""
     f = (w.facts.get(p["player_id"]) or {}) if p.get("player_id") else {}
     row = {"id": p["id"], "name": p["name"], "role": p["role"], "bowl": p.get("bowl"), "bowl_kind": p.get("bowl_kind"),
            "bat_hand": p.get("bat_hand"), "overseas": p["overseas"], "nationality": p.get("nationality"),
-           "age": p.get("age"), "last_team": p.get("last_team"), "base_cr": p["base_cr"],
-           "price_band_cr": [p["p10"], p["p50"], p["p90"]], "p_sell": p["p_sell"],
+           "capped": p.get("capped"), "has_data": has_data(p), "age": p.get("age"), "last_team": p.get("last_team"),
+           "base_cr": p["base_cr"], "price_band_cr": [p["p10"], p["p50"], p["p90"]], "p_sell": p["p_sell"],
            "ipl_matches_2y": p.get("ipl_matches_2y")}
+    if p.get("set_code"):
+        row["set_code"] = p["set_code"]
     if f.get("bat"):
-        row["bat2y"] = f["bat"]
+        row["bat2y"] = _compact(f["bat"], full)
     if f.get("bowl") and (p.get("bowl") or f["bowl"]["overs"] >= 10):
-        row["bowl2y"] = f["bowl"]
+        row["bowl2y"] = _compact(f["bowl"], full)
     return row
+
+
+NO_DATA_LABEL = "{n} of {m} players have no match data in Crease"
+
+
+def no_data_count(w: World, role: str | None = None, overseas: bool | None = None,
+                  capped: bool | None = None) -> tuple[int, int]:
+    """(players with no match data, players) in the pool for a role / overseas / capped group (None = any)."""
+    ps = [p for p in w.players.values() if (role is None or p["role"] == role)
+          and (overseas is None or p["overseas"] == overseas) and (capped is None or bool(p.get("capped")) == capped)]
+    return sum(not has_data(p) for p in ps), len(ps)
+
+
+def group_name(role: str | None, overseas: bool | None) -> str:
+    who = "" if overseas is None else "overseas " if overseas else "Indian "
+    return f"{who}{role or 'player'}s" if role else f"{who}players".strip()
+
+
+# A "best" claim is refused when the pool has players of that kind with no match data (W-20, risk R4)
+SUPERLATIVE = re.compile(r"\b(best|strongest|greatest|finest|number one|no\. ?1)\b", re.IGNORECASE)
+
+
+def superlative_problems(w: World, text: str, groups: set[tuple]) -> list[str]:
+    if not isinstance(text, str) or not SUPERLATIVE.search(text):
+        return []
+    out = []
+    for role, overseas in sorted(groups, key=str):
+        n, m = no_data_count(w, role, overseas)
+        if n:
+            out.append(f"do not call a player the best: {n} of {m} {group_name(role, overseas)} in the pool have no "
+                       "match data in Crease, so we cannot rank them. Say 'best among the players with data' or "
+                       "'highest strike rate in our data'.")
+    return out
 
 
 def other_row(w: World, pid: int) -> dict | None:
@@ -228,7 +340,9 @@ def role_market(w: World, role: str, overseas: bool | None = None) -> dict:
     ps = [p for p in w.players.values() if p["role"] == role and (overseas is None or p["overseas"] == overseas)]
     demand = [t["team"] for t in w.teams if any(g["role"] == role for g in plans_mod._gaps(t))]
     top = sorted(ps, key=lambda p: -p["p50"])[:8]
-    return {"role": role, "overseas": overseas, "players_in_pool": len(ps),
+    n_none = sum(not has_data(p) for p in ps)
+    return {"role": role, "overseas": overseas, "players_in_pool": len(ps), "players_no_data": n_none,
+            "label": NO_DATA_LABEL.format(n=n_none, m=len(ps)),
             "expected_sold": round(sum(p["p_sell"] for p in ps), 1),
             "p50_median_cr": round(median([p["p50"] for p in ps]), 2) if ps else None,
             "teams_short_of_role": len(demand), "teams": demand,
@@ -254,16 +368,23 @@ def _numbers(value, out: set[float]) -> set[float]:
 
 class Registry:
     """Every source the plan may cite, with its numbers: TEAM, P<id> (a pool player), W<id> (a retained or
-    unavailable player, by warehouse id), MKT:<role>, MKT:<role>:overseas|domestic, A<n> (answers)."""
+    unavailable player, by warehouse id), MKT:<role>, MKT:<role>:overseas|domestic, A<n> (answers), L<n> (a list
+    from list_pool in this run)."""
 
-    def __init__(self, w: World, answers: core.Sources | None):
-        self.w, self.answers = w, answers
+    def __init__(self, w: World, answers: core.Sources | None, lists: dict[str, dict] | None = None):
+        self.w, self.answers, self.lists = w, answers, lists if lists is not None else {}
 
     def get(self, sid: str) -> dict | None:
         if not isinstance(sid, str):
             return None
         if sid == "TEAM":
+            if self.w.team is None:
+                return None
             return {"label": f"{self.w.team['name']}: purse, slots and squad", "data": team_facts(self.w)}
+        if sid in self.lists:
+            out = self.lists[sid]
+            return {"label": out["title"], "data": {k: out[k] for k in ("matches", "players_in_group",
+                                                                        "players_no_data", "players")}}
         m = re.fullmatch(r"P(\d+)", sid)
         if m and int(m.group(1)) in self.w.players:
             p = self.w.players[int(m.group(1))]
@@ -312,8 +433,10 @@ LIST_SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
     "opener": {"type": "boolean", "description": "only players who opened in at least half their innings (min 5)"},
     "max_p50_cr": {"type": "number"},
     "min_innings": {"type": "integer", "description": "batting innings in 2 years"},
-    "sort": {"type": "string", "enum": ["p50", "bat_sr", "pp_sr", "bat_avg", "bowl_econ", "death_econ", "wickets",
-                                         "age", "p_sell"]},
+    "finisher": {"type": "boolean", "description": "only finishers (see the note)"},
+    "capped": {"type": "boolean", "description": "true: capped (played international cricket); false: uncapped"},
+    "sort": {"type": "string", "enum": ["p50", "bat_sr", "pp_sr", "death_sr", "bat_avg", "bowl_econ", "death_econ",
+                                         "wickets", "age", "p_sell"]},
     "limit": {"type": "integer", "description": f"1-{LIST_LIMIT}"}}}
 
 IDS_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["ids"], "properties": {
@@ -330,6 +453,7 @@ _SORTS = {
     "p50": (lambda r: r["price_band_cr"][1], True),
     "bat_sr": (lambda r: (r.get("bat2y") or {}).get("sr"), True),
     "pp_sr": (lambda r: (r.get("bat2y") or {}).get("pp_sr"), True),
+    "death_sr": (lambda r: (r.get("bat2y") or {}).get("death_sr"), True),
     "bat_avg": (lambda r: (r.get("bat2y") or {}).get("avg"), True),
     "bowl_econ": (lambda r: (r.get("bowl2y") or {}).get("econ"), False),
     "death_econ": (lambda r: (r.get("bowl2y") or {}).get("death_econ"), False),
@@ -339,22 +463,28 @@ _SORTS = {
 }
 
 
-def fact_tools(w: World) -> list[Tool]:
+def fact_tools(w: World, lists: dict[str, dict] | None = None) -> list[Tool]:
+    """The free tools. With `lists`, each list_pool result is kept as source L<n> (the question box)."""
     def list_pool(ctx: ToolContext, role=None, bowl=None, overseas=None, opener=None, max_p50_cr=None,
-                  min_innings=None, sort="p50", limit=15) -> dict:
-        rows = []
+                  min_innings=None, finisher=None, capped=None, sort="p50", limit=15) -> dict:
+        group, rows = [], []
         for p in w.players.values():
             if role and p["role"] != role or bowl and p.get("bowl") != bowl:
                 continue
             if overseas is not None and p["overseas"] != overseas:
                 continue
+            if capped is not None and bool(p.get("capped")) != capped:
+                continue
             if max_p50_cr is not None and p["p50"] > max_p50_cr:
                 continue
-            r = pool_row(w, p)
+            group.append(p)  # the filters that do not need match data
+            r = pool_row(w, p, full=False)
             bat = r.get("bat2y") or {}
             if opener and not (bat.get("innings", 0) >= 5 and (bat.get("opened_pct") or 0) >= 50):
                 continue
             if min_innings and bat.get("innings", 0) < min_innings:
+                continue
+            if finisher is not None and bool(bat.get("finisher")) != finisher:
                 continue
             rows.append(r)
         key, desc = _SORTS.get(sort or "p50", _SORTS["p50"])
@@ -362,8 +492,20 @@ def fact_tools(w: World) -> list[Tool]:
         have.sort(key=key, reverse=desc)
         rows = have + [r for r in rows if key(r) is None]
         n = max(1, min(int(limit or 15), LIST_LIMIT))
-        return {"matches": len(rows), "players": [{"source_id": f"P{r['id']}", **r} for r in rows[:n]],
-                "note": FACTS_NOTE}
+        n_none = sum(not has_data(p) for p in group)
+        out = {"matches": len(rows), "players_in_group": len(group), "players_no_data": n_none,
+               "label": NO_DATA_LABEL.format(n=n_none, m=len(group)),
+               "players": [{"source_id": f"P{r['id']}", **r} for r in rows[:n]], "note": FACTS_NOTE}
+        if n_none:
+            out["warning"] = (f"{n_none} of the {len(group)} players in this group (before the data filters) have no "
+                              "match data in Crease. Do not call any player the best of this group.")
+        if lists is not None:
+            sid = f"L{len(lists) + 1}"
+            lists[sid] = {**out, "title": f"Pool list {sid}", "filters": {
+                "role": role, "bowl": bowl, "overseas": overseas, "capped": capped, "opener": opener,
+                "finisher": finisher, "min_innings": min_innings, "max_p50_cr": max_p50_cr, "sort": sort}}
+            out = {"source_id": sid, **out}
+        return out
 
     def get_players(ctx: ToolContext, ids=None) -> dict:
         out = []
@@ -456,9 +598,11 @@ ALWAYS = {float(c) for c in CONSTANTS} | {float(FACT_YEARS)} | {float(y) for y i
 class Checker:
     def __init__(self, w: World, reg: Registry):
         self.w, self.reg = w, reg
-        self.team_numbers = _numbers(team_facts(w), set())
+        self.team_numbers = _numbers(team_facts(w), set()) if w.team is not None else set()
 
-    def text_problems(self, text: str, ids: list, extra: set[float]) -> list[str]:
+    def text_problems(self, text: str, ids: list, extra: set[float], groups: set[tuple] | None = None) -> list[str]:
+        """Empty, too long, unknown sources, numbers not in the cited sources, and a "best" claim for a group
+        (role, overseas) of the pool that has players with no match data."""
         if not isinstance(text, str) or not text.strip():
             return ["the text is empty"]
         if len(text) > MAX_TEXT_CHARS:
@@ -470,7 +614,7 @@ class Checker:
         out = [f"unknown or unusable source {i}" for i in bad_ids]
         out += [f"the number {raw} is not in the cited sources" for v, d, raw in numbers_in_text(text)
                 if not number_supported(v, d, known)]
-        return out
+        return out + superlative_problems(self.w, text, groups or set())
 
     def pick(self, x: dict, overseas: bool | None, plan_numbers: set[float]) -> tuple[dict | None, list[str]]:
         pid = x.get("player_id")
@@ -488,7 +632,8 @@ class Checker:
             probs.append(f"{p['name']}: the maximum bid {bid} cr is above the team's limit {self.w.cap_cr} cr")
         ids = [i for i in (x.get("evidence_ids") or []) if isinstance(i, str)]
         own = _numbers(pool_row(self.w, p), set())
-        probs += [f"{p['name']}: {e}" for e in self.text_problems(x.get("reason"), ids, own | plan_numbers)]
+        probs += [f"{p['name']}: {e}" for e in self.text_problems(x.get("reason"), ids, own | plan_numbers,
+                                                                  {(p["role"], p["overseas"])})]
         if probs:
             return None, probs
         return {"player_id": p["id"], "name": p["name"], "role": p["role"], "bowl": p.get("bowl"),
@@ -567,12 +712,13 @@ def review_plan(body: dict, w: World, checker: Checker) -> Review:
     plan_numbers |= _numbers(b, set())
     summary = body.get("summary") or {}
     s_ids = [i for i in (summary.get("evidence_ids") or []) if isinstance(i, str)]
-    s_probs = checker.text_problems(summary.get("text"), s_ids, plan_numbers | _pick_numbers(needs))
+    groups = {(x["role"], x["overseas"]) for n in needs for x in [n["first_choice"]] + n["backups"]}
+    s_probs = checker.text_problems(summary.get("text"), s_ids, plan_numbers | _pick_numbers(needs), groups)
     risks = []
     for k, x in enumerate((body.get("risks") or [])[:6]):
         ids = [i for i in (x.get("evidence_ids") or []) if isinstance(i, str)] if isinstance(x, dict) else []
         rp = checker.text_problems(x.get("text") if isinstance(x, dict) else None, ids,
-                                   plan_numbers | _pick_numbers(needs))
+                                   plan_numbers | _pick_numbers(needs), groups)
         if rp:
             r.problems += [f"risk {k + 1}: {p}" for p in rp]
             continue
@@ -656,6 +802,8 @@ Rules for the text
   gives them; do not compute new ones (no sums, differences or ratios of your own).
 - Player IDs in the plan are pool IDs (the number in P<id>). Name players by name in the text.
 - Write short, plain sentences for a coach. No team or player names that are not in the data.
+- Some pool players have no match data in Crease (has_data false). When a list says so, do not call any player the
+  best of that group; say "best among the players with data" or name the number you compare.
 """
 
 
@@ -764,5 +912,172 @@ def make_auction_plan(team_code: str, pool: dict, provider: Provider | None, *, 
     elif run.loop is not None:
         out.status = "no_submit"
         out.problems = [f"no submit_auction_plan (loop ended: {run.loop.status})"]
+    out.ms = int((time.monotonic() - started) * 1000)
+    return out
+
+
+# ---------------------------------------------------------------- question box (W-20)
+#
+# A signed-in user asks one question about the pool ("best overseas finisher available"). The model uses the free
+# tools only (no `ask`) and submits a short answer with the players it names and the sources it cites. Code checks
+# every player (in the pool) and every number (in the cited sources), refuses a "best" claim for a group with
+# unlinked players, and adds the "N of M players have no match data in Crease" line itself.
+
+QUESTION_DEADLINE_S = 90
+QUESTION_TURNS = 8
+QUESTION_MAX_PLAYERS = 8
+QUESTION_MAX_CHARS = 300
+try:  # a role of its own when session P adds it to app/llm (Sonnet medium); else the AI-franchise role
+    from app.llm.base import ROLES as _LLM_ROLES
+except ImportError:  # pragma: no cover
+    _LLM_ROLES = ()
+QUESTION_ROLES = ("auction_question",) if "auction_question" in _LLM_ROLES else ("auction_team",)
+
+ANSWER_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["text", "player_ids", "evidence_ids"],
+                 "properties": {
+                     "text": {"type": "string", "description": "the answer: 1-4 short sentences"},
+                     "player_ids": {"type": "array", "items": {"type": "integer"},
+                                    "description": f"0-{QUESTION_MAX_PLAYERS} pool ids (the number in P<id>) the "
+                                                   "answer names, best first"},
+                     "evidence_ids": {"type": "array", "items": {"type": "string"},
+                                      "description": "sources of the numbers: L<n>, P<id>, W<id>, MKT:<role>"}}}
+
+QUESTION_RULES = """You answer one question about the players in the IPL 2027 mini-auction pool for a fan or a coach.
+
+How to work
+1. Find the players with list_pool (filters: role, bowl, overseas, capped, opener, finisher, min_innings,
+   max_p50_cr; sort), find_player and get_players. A keeper is a player with role "keeper" (the official list role).
+   A finisher has the finisher flag (see the note). by_comp in get_players splits the 2 years by competition.
+2. Call submit_answer once: the text (1-4 short sentences), the pool ids of the players you name (best first, at
+   most 8), and the source ids of every number.
+
+Rules
+- Every number in the text must come from a cited source: L<n> (a list_pool result), P<id> (a pool player), W<id>
+  (a retained player) or MKT:<role>. Write numbers as the source gives them; do not compute new ones.
+- Name only players in the pool. A player who is not in the pool is not available in this auction.
+- Some pool players have no match data in Crease (has_data false). If a list warns about them, do not call any
+  player the best: say "best among the players with data" or "highest death-overs strike rate in our data".
+- No bids, no betting advice, no team selection. If the question is not about the auction pool, say so in one
+  sentence with no players.
+"""
+
+
+@dataclass
+class QuestionResult:
+    status: str  # ok, rejected, no_submit, model_error
+    question: str
+    answer: dict | None = None
+    problems: list[str] = field(default_factory=list)
+    error_kind: str | None = None
+    error: str | None = None
+    tool_calls: list[dict] = field(default_factory=list)
+    models: list[str] = field(default_factory=list)
+    usage: Usage = field(default_factory=Usage)
+    cost_usd: float = 0.0
+    turns: int = 0
+    submits: int = 0
+    ms: int = 0
+
+
+def answer_row(w: World, p: dict) -> dict:
+    """What the page shows for a named player: code-made, from the pool row."""
+    f = (w.facts.get(p["player_id"]) or {}) if p.get("player_id") else {}
+    bat, bowl = f.get("bat") or {}, f.get("bowl") or {}
+    return {"id": p["id"], "name": p["name"], "role": p["role"], "overseas": p["overseas"], "capped": p.get("capped"),
+            "has_data": has_data(p), "set_code": p.get("set_code"), "base_cr": p["base_cr"],
+            "price_band_cr": [p["p10"], p["p50"], p["p90"]],
+            "bat2y": {k: bat.get(k) for k in ("innings", "sr", "death_balls", "death_sr", "entry_over_median",
+                                              "finisher")} if bat else None,
+            "bowl2y": {k: bowl.get(k) for k in ("overs", "wickets", "econ", "death_econ")} if bowl else None}
+
+
+def answer_labels(w: World, players: list[dict], lists: list[dict]) -> list[str]:
+    """One "N of M players have no match data in Crease" line per group the answer lists (code, not the model)."""
+    groups = [(f["role"], f["overseas"], f["capped"]) for f in (x["filters"] for x in lists)]
+    groups += [(p["role"], p["overseas"], None) for p in players]
+    out = []
+    for role, overseas, capped in dict.fromkeys(groups):
+        n, m = no_data_count(w, role, overseas, capped)
+        line = f"{group_name(role, overseas).capitalize()}" + (
+            "" if capped is None else ", capped" if capped else ", uncapped") + ": " + NO_DATA_LABEL.format(n=n, m=m)
+        if line not in out:
+            out.append(line)
+    return out
+
+
+def review_answer(body: dict, w: World, checker: Checker, lists: dict[str, dict]) -> tuple[dict | None, list[str]]:
+    problems = []
+    raw = body.get("player_ids") or []
+    players = []
+    for pid in raw[:QUESTION_MAX_PLAYERS]:
+        p = w.players.get(pid) if isinstance(pid, int) and not isinstance(pid, bool) else None
+        if p is None:
+            o = w.others.get(pid) if isinstance(pid, int) else None
+            problems.append(f"player {pid} is not in the auction pool" + (f" ({o['name']}: {o['status']})" if o else ""))
+        elif p not in players:
+            players.append(p)
+    if len(raw) > QUESTION_MAX_PLAYERS:
+        problems.append(f"name at most {QUESTION_MAX_PLAYERS} players")
+    ids = [i for i in (body.get("evidence_ids") or []) if isinstance(i, str)]
+    own: set[float] = set()
+    for p in players:
+        _numbers(pool_row(w, p), own)
+    used = [lists[i] for i in ids if i in lists] or list(lists.values())
+    groups = {(p["role"], p["overseas"]) for p in players}
+    groups |= {(x["filters"]["role"], x["filters"]["overseas"]) for x in used}
+    problems += checker.text_problems(body.get("text"), ids, own, groups)
+    if problems:
+        return None, problems
+    return {"text": body["text"].strip(), "players": [answer_row(w, p) for p in players],
+            "labels": answer_labels(w, players, used), "evidence": checker.reg.evidence(ids),
+            "data_note": FACTS_NOTE}, []
+
+
+def answer_question(question: str, pool: dict, provider: Provider, *, team: str | None = None,
+                    teams: list[dict] | None = None, deadline_s: float | None = QUESTION_DEADLINE_S,
+                    emit=None) -> QuestionResult:
+    """The checked answer to one pool question (status ok), else no answer (rejected, no_submit, model_error)."""
+    from app.gameplan.agent import call_log
+
+    started = time.monotonic()
+    question = question.strip()[:QUESTION_MAX_CHARS]
+    out = QuestionResult("no_submit", question)
+    w = load_world(team, pool, teams)
+    lists: dict[str, dict] = {}
+    reg = Registry(w, None, lists)
+    checker = Checker(w, reg)
+    state: dict = {}
+    ctx = ToolContext(allowed=frozenset())
+
+    def submit_answer(ctx: ToolContext, **body) -> dict:
+        ctx.submits += 1
+        emit and emit({"stage": "checking", "submit": ctx.submits})
+        answer, problems = review_answer(body, w, checker, lists)
+        state["problems"] = problems
+        if answer is not None:
+            state["answer"] = answer
+        if answer is not None or ctx.submits >= MAX_SUBMITS:
+            ctx.answer = {"final": True}
+            return {"received": True}
+        return {"problems": problems[:20], "message": "Fix the problems and call submit_answer again. This is your "
+                                                      "last submit."}
+
+    tools = fact_tools(w, lists) + [Tool("submit_answer", "Submit the answer. Code checks every player and number.",
+                                         ANSWER_SCHEMA, submit_answer)]
+    user = "Question: " + question
+    if w.team is not None:
+        user += "\n\nThe user's team (source TEAM): " + json.dumps(team_facts(w), default=str, separators=(",", ":"))
+    run = core.run_planner(provider, QUESTION_ROLES, system=[QUESTION_RULES], tools=tools, user=user, ctx=ctx,
+                           deadline_s=deadline_s, max_turns=QUESTION_TURNS, max_tool_calls=0,
+                           free=frozenset(t.name for t in tools))
+    out.usage.add(run.usage)
+    out.cost_usd, out.turns, out.models = run.cost_usd, run.turns, run.models
+    out.tool_calls, out.submits = call_log(ctx), ctx.submits
+    if state.get("answer") is not None:
+        out.status, out.answer = "ok", state["answer"]
+    elif run.error is not None:
+        out.status, out.error_kind, out.error = "model_error", getattr(run.error, "kind", "error"), str(run.error)[:500]
+    elif ctx.submits:
+        out.status, out.problems = "rejected", list(state.get("problems") or [])
     out.ms = int((time.monotonic() - started) * 1000)
     return out

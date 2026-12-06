@@ -9,6 +9,7 @@ import {
   createAuction,
   nextPrice,
   reserveNeeded,
+  setOrderSource,
   simulateLot,
   startLot,
   summary,
@@ -174,6 +175,11 @@ function Setup({ data, onStart }: { data: AuctionData; onStart: (team: string | 
             <li>You must keep enough purse to reach {data.rules.squad_min} players at ₹0.30 cr each.</li>
             <li>{data.rules.increments_note}</li>
             <li>{data.rules.rtm_note}</li>
+            <li>
+              {setOrderSource(data.players) === 'official'
+                ? `Lots come in the official IPL set order (${new Set(data.players.map((p) => p.set_no).filter((n) => n != null)).size} sets). Inside a set, the order is drawn at random.`
+                : 'Lots come in sets that Crease makes: the 12 players with the highest middle price first, then sets by capped status and role.'}
+            </li>
             <li>About {LIVE_LOTS} lots run live. The rest are simulated quickly; press "Jump in" to bid on any of them.</li>
           </ul>
         </div>

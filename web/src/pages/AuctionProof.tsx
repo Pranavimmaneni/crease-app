@@ -377,7 +377,7 @@ function Models({ card }: { card: Card }) {
   )
 }
 
-function Limits({ r, card }: { r: ProofResult; card: Card | null }) {
+function Limits({ r, card, derived }: { r: ProofResult; card: Card | null; derived: boolean }) {
   const real = card?.real_auctions?.seasons ?? {}
   const r26 = real['2026']
   const items = [
@@ -388,7 +388,9 @@ function Limits({ r, card }: { r: ProofResult; card: Card | null }) {
     r.lapsed_veterans_per_run > 2 &&
       `Lapsed veterans: ${n2(r.lapsed_veterans_per_run)} per auction against 1-2 in the real auctions. The 2027 pool has many of them, and the sell model gives each a small chance.`,
     `The AI teams sell ${r.sold_per_run.toFixed(0)} players per auction for ${r.slots} open slots: they stop when their gaps are filled.`,
-    card && 'The pool is derived from the data, not the official register. The real register comes out before the auction.',
+    derived && 'The pool is derived from the data, not the official register. The real register comes out before the auction.',
+    !derived &&
+      'Players on the official list with no match in our data get a price band from the base price only, and a low chance to be sold.',
   ].filter(Boolean) as string[]
   return (
     <section className="mt-8">
@@ -468,7 +470,7 @@ export default function AuctionProof() {
           <Checks r={result} card={card} />
           <WhoSells r={result} players={state.data.players} />
           {card && <Models card={card} />}
-          <Limits r={result} card={card} />
+          <Limits r={result} card={card} derived={state.data.pool.derived} />
         </>
       )}
     </Page>

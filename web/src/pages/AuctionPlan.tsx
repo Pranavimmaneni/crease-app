@@ -10,6 +10,7 @@ import { useAuth } from '../lib/auth'
 import { Empty, Page, Tag } from '../components/ui'
 import Questions, { questionsFromEvents } from '../gameplan/Questions'
 import { readStream, type Question } from '../gameplan/types'
+import QuestionBox from '../auction/QuestionBox'
 
 interface TeamOption { team: string; name: string; purse_cr: number; slots: number; overseas_slots: number }
 interface Info { on: boolean; teams: TeamOption[]; deadline_s: number }
@@ -344,6 +345,8 @@ export default function AuctionPlan() {
           </div>
         </form>
       )}
+
+      {ready && user && <QuestionBox team={team} />}
 
       {stop && (
         <div role="alert" className="mt-4 border border-orange p-4 text-sm text-orange">

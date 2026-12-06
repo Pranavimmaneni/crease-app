@@ -15,7 +15,9 @@ import {
   closeLot,
   createAuction,
   increment,
+  lotOrder,
   rngFrom,
+  setOrderSource,
   simulateAll,
   startLot,
   summary,
@@ -107,6 +109,47 @@ test('the same seed gives the same auction', () => {
   assert.notDeepEqual(s1.top, s3.top)
 })
 
+// W-33: the official IPL sets (set_no from the W-19 upload) give the lot order; P50 sets only as the fallback.
+function withSets(init: ReturnType<typeof synthetic>, unset = 0) {
+  const players = init.players.map((p, i) => ({
+    ...p,
+    set_no: i < init.players.length - unset ? 1 + ((i * 7) % 30) : null,
+    set_code: i < init.players.length - unset ? `S${1 + ((i * 7) % 30)}` : null,
+    list_sr_no: i + 1,
+  }))
+  return { ...init, players }
+}
+
+test('set order: the official sets come in set_no order, each set together, same seed same order', () => {
+  const init = withSets(synthetic(3))
+  assert.equal(setOrderSource(init.players), 'official')
+  const lots = lotOrder(init.players, 11)
+  assert.equal(lots.length, init.players.length)
+  assert.deepEqual(lots.map((l) => l.no), lots.map((_, i) => i + 1))
+  const sets = lots.map((l) => l.player.set_no!)
+  assert.ok(sets.every((n, i) => i === 0 || sets[i - 1] <= n), 'set_no never goes down')
+  assert.ok(lots.every((l) => l.set === l.player.set_code))
+  assert.deepEqual(lotOrder(init.players, 11).map((l) => l.player.id), lots.map((l) => l.player.id))
+  assert.notDeepEqual(lotOrder(init.players, 12).map((l) => l.player.id), lots.map((l) => l.player.id))
+  const a = simulateAll(createAuction(init, { seed: 11 }))
+  assert.deepEqual(a.lots.map((l) => l.player.id), lots.map((l) => l.player.id))
+  assert.deepEqual(violations(a), [])
+})
+
+test('set order: a player with no set_no comes after the official sets; no set_no at all = the P50 sets', () => {
+  const init = withSets(synthetic(4), 20)
+  const lots = lotOrder(init.players, 5)
+  const firstUnset = lots.findIndex((l) => l.player.set_no == null)
+  assert.equal(firstUnset, init.players.length - 20)
+  assert.ok(lots.slice(firstUnset).every((l) => l.player.set_no == null && !l.set.startsWith('S')))
+  const plain = synthetic(4)
+  assert.equal(setOrderSource(plain.players), 'p50')
+  const p50 = lotOrder(plain.players, 5)
+  assert.ok(p50.slice(0, 12).every((l) => l.set === 'Marquee'))
+  const top = plain.players.slice().sort((x, y) => y.p50 - x.p50 || x.name.localeCompare(y.name)).slice(0, 12)
+  assert.deepEqual(new Set(p50.slice(0, 12).map((l) => l.player.id)), new Set(top.map((p) => p.id)))
+})
+
 test('a user who never bids still ends with the minimum squad (auto-fill at base price)', () => {
   const init = synthetic(9)
   const user = init.teams.reduce((a, b) => (a.squad_size < b.squad_size ? a : b)).team
@@ -127,6 +170,16 @@ test('200 AI-only runs on the real pool and plans: 0 rule violations', { skip: !
   }
   const slots = real!.teams.reduce((s, t) => s + t.slots, 0)
   assert.ok(sold / 200 > slots * 0.6, `about ${Math.round(sold / 200)} players sold a run for ${slots} slots`)
+})
+
+test('set order on the real pool: official sets in set_no order when the pool has them', { skip: !real && 'no state.json' }, () => {
+  const lots = lotOrder(real!.players, 1)
+  assert.equal(lots.length, real!.players.length)
+  if (setOrderSource(real!.players) === 'official') {
+    const sets = lots.filter((l) => l.player.set_no != null).map((l) => l.player.set_no!)
+    assert.ok(sets.every((n, i) => i === 0 || sets[i - 1] <= n))
+    assert.equal(lots[0].player.set_no, Math.min(...sets))
+  } else assert.equal(lots[0].set, 'Marquee')
 })
 
 test('shuffle test: each team buys for its own needs, not like a random team', { skip: !real && 'no state.json' }, () => {
