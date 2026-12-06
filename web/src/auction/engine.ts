@@ -41,6 +41,9 @@ export interface Player {
   last_auction?: { season: number; called: boolean } | null
   bowl_kind?: string | null
   bat_hand?: string | null
+  set_no?: number | null // official IPL set (W-19 upload); lotOrder uses it before the P50 sets
+  set_code?: string | null
+  list_sr_no?: number | null
 }
 
 export interface Gap {
@@ -290,11 +293,36 @@ function setName(p: Player): string {
   return `${p.capped ? 'Capped' : 'Uncapped'} ${kind}`
 }
 
-/** Lot order as at the IPL: a marquee set first, then sets by capped status and role; shuffled inside a set. */
+/** 'official' when the pool has the official IPL sets (set_no), else 'p50' (sets made from P50, role and capped). */
+export function setOrderSource(players: Player[]): 'official' | 'p50' {
+  return players.some((p) => p.set_no != null) ? 'official' : 'p50'
+}
+
+/** Lot order as at the IPL. With the official list (W-33): the official sets in set_no order, shuffled inside a set
+ * (seeded); a player with no set_no comes after them, in the P50 sets. Without set_no (derived pool): a marquee set
+ * first (top P50), then sets by capped status and role, shuffled inside a set. The order depends only on the pool
+ * and the seed, so the freeze hash (pool + seeds + engine commit) fixes it. */
 export function lotOrder(players: Player[], seed: number, marquee = 12, setSize = 10): Lot[] {
   const rng = rngFrom(mix(seed, 7))
+  if (setOrderSource(players) === 'official') {
+    const official = new Map<number, Player[]>()
+    for (const p of players) if (p.set_no != null) official.set(p.set_no, [...(official.get(p.set_no) ?? []), p])
+    const lots: Lot[] = []
+    for (const no of [...official.keys()].sort((a, b) => a - b)) {
+      const inSet = official.get(no)!.sort((a, b) => (a.list_sr_no ?? 0) - (b.list_sr_no ?? 0) || a.id - b.id)
+      const name = inSet[0].set_code ?? `Set ${no}`
+      for (const p of shuffle(inSet, rng)) lots.push({ no: lots.length + 1, set: name, player: p })
+    }
+    const rest = players.filter((p) => p.set_no == null)
+    for (const l of rest.length ? p50Lots(rest, rng, 0, setSize) : []) lots.push({ ...l, no: lots.length + 1 })
+    return lots
+  }
+  return p50Lots(players, rng, marquee, setSize)
+}
+
+function p50Lots(players: Player[], rng: () => number, marquee: number, setSize: number): Lot[] {
   const byValue = players.slice().sort((a, b) => b.p50 - a.p50 || a.name.localeCompare(b.name))
-  const sets: { name: string; players: Player[] }[] = [{ name: 'Marquee', players: byValue.slice(0, marquee) }]
+  const sets: { name: string; players: Player[] }[] = marquee ? [{ name: 'Marquee', players: byValue.slice(0, marquee) }] : []
   const groups = new Map<string, Player[]>()
   for (const p of byValue.slice(marquee)) {
     const key = setName(p)
