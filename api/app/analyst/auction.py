@@ -173,7 +173,7 @@ def load_world(team_code: str, pool: dict, teams: list[dict] | None = None) -> W
                 others[int(r["player_id"])] = {"name": r["name"], "status": f"retained by {t['team']}",
                                               "role": r["role"], "bowl": r["bowl"], "overseas": r["overseas"],
                                               "salary_cr": r["salary_cr"]}
-    if pool_mod.UNAVAILABLE:
+    if pool_mod.UNAVAILABLE and pool.get("source") == "derived":  # the official list already leaves them out
         names = page_warehouse().query(
             "SELECT player_id, COALESCE(full_name, scorecard_name) AS name FROM core_player WHERE player_id IN "
             "(SELECT UNNEST(:ids))", {"ids": list(pool_mod.UNAVAILABLE)}, max_rows=None).dicts()

@@ -246,8 +246,8 @@ class PoolError(ValueError):
 
 def parse_upload(text: str) -> list[dict]:
     """CSV with columns name, overseas (yes/no), role (batter, keeper, allrounder, bowler) and optional
-    player_id, nationality, capped (yes/no), base_cr, bowl (pace/spin). Prices come from the price model when
-    player_id is known; else from the base price."""
+    player_id, nationality, capped (yes/no), base_cr, bowl (pace/spin), set_no, set_code, list_sr_no (the official
+    list order). Prices come from the price model when player_id is known; else from the base price."""
     reader = csv.DictReader(io.StringIO(text))
     cols = {c.strip().lower() for c in reader.fieldnames or []}
     if not CSV_COLUMNS <= cols:
@@ -262,8 +262,12 @@ def parse_upload(text: str) -> list[dict]:
         try:
             pid = int(r["player_id"]) if r.get("player_id") else None
             base = float(r["base_cr"]) if r.get("base_cr") else None
+            set_no = int(r["set_no"]) if r.get("set_no") else None
+            sr_no = int(r["list_sr_no"]) if r.get("list_sr_no") else None
         except ValueError:
-            raise PoolError(f"Row {n}: player_id and base_cr must be numbers.") from None
+            raise PoolError(f"Row {n}: player_id, base_cr, set_no and list_sr_no must be numbers.") from None
+        if set_no is not None and not 1 <= set_no <= 200:
+            raise PoolError(f"Row {n}: set_no must be from 1 to 200.")
         if base is not None and not 0.1 <= base <= 50:  # also refuses nan and inf
             raise PoolError(f"Row {n}: base_cr must be from 0.1 to 50 (crore).")
         key = pid if pid is not None else r["name"].lower()
@@ -273,30 +277,32 @@ def parse_upload(text: str) -> list[dict]:
         out.append({"player_id": pid, "name": r["name"][:80], "overseas": yes(r.get("overseas")),
                     "capped": yes(r.get("capped")) if r.get("capped") else None, "role": role,
                     "nationality": r.get("nationality") or None, "base_cr": base,
-                    "bowl": r.get("bowl", "").lower() if r.get("bowl", "").lower() in ("pace", "spin") else None})
+                    "bowl": r.get("bowl", "").lower() if r.get("bowl", "").lower() in ("pace", "spin") else None,
+                    "set_no": set_no, "set_code": (r.get("set_code") or "")[:10] or None, "list_sr_no": sr_no})
     if not 20 <= len(out) <= 1000:
         raise PoolError("A pool needs from 20 to 1000 players.")
     return out
 
 
-def link_upload(rows: list[dict]) -> list[str]:
-    """Fill player_id from the name when one player in the data has exactly that name. Returns the names that have
-    no link. A link is refused when India/overseas in the register does not agree with the data."""
+def link_upload(rows: list[dict], by_name: bool = True) -> list[str]:
+    """Fill player_id from the name when one player in the data has exactly that name (by_name=False: keep only the
+    CSV's own links). Returns the names that have no link. A link is refused when India/overseas in the register
+    does not agree with the data."""
     from app.ask.templates_v2 import norm
 
     wh = page_warehouse()
     country = {int(i): c for i, c in wh.query("SELECT player_id, country FROM core_player", max_rows=None).rows}
-    by_name: dict[str, set[int]] = {}
+    names: dict[str, set[int]] = {}
     for a, i in wh.query("SELECT alias_norm, entity_id FROM ref_aliases WHERE entity_type = 'player'",
-                         max_rows=None).rows:
-        by_name.setdefault(a, set()).add(int(i))
+                         max_rows=None).rows if by_name else []:
+        names.setdefault(a, set()).add(int(i))
     agrees = lambda pid, r: pid in country and (  # noqa: E731
         country[pid] is None or (country[pid] == "India") != r["overseas"])
     used = {r["player_id"] for r in rows if r["player_id"] is not None}
     unlinked = []
     for r in rows:
         if r["player_id"] is None:
-            ids = [i for i in by_name.get(norm(r["name"]), ()) if agrees(i, r)] if " " in norm(r["name"]) else []
+            ids = [i for i in names.get(norm(r["name"]), ()) if agrees(i, r)] if " " in norm(r["name"]) else []
             if len(ids) == 1 and ids[0] not in used:
                 r["player_id"] = ids[0]
                 used.add(ids[0])
@@ -350,7 +356,8 @@ def build_from_upload(rows: list[dict]) -> list[dict]:
                         "sell_drivers": sell.drivers(seller[0], sx) if seller else [],
                         "ipl_last_season": sf["ipl_last_season"], "ipl_matches_2y": sf["ipl_matches_2y"],
                         "last_auction": ({"season": season, "called": str(outcome).startswith("called")}
-                                         if outcome else None)})
+                                         if outcome else None),
+                        "set_no": r.get("set_no"), "set_code": r.get("set_code"), "list_sr_no": r.get("list_sr_no")})
     players.sort(key=lambda p: (-p["p50"], p["name"]))
     return players
 
