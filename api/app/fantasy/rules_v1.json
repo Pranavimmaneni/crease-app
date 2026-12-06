@@ -1,0 +1,83 @@
+{
+  "version": "rules_v1",
+  "name": "Dream11-style T20",
+  "source": "Public Dream11 T20 points values, as written in FINAL_PLAN_v3 section 7 (5 Dec 2026)",
+  "source_url": "https://www.dream11.com/fantasy-cricket/point-system",
+  "checked_on": null,
+  "checked_by": null,
+  "check_status": "Not checked yet. A teammate compares each row with the Dream11 page (plan item D-9, teammate task T4) and writes the result in collab/review/rules_check.md.",
+  "notes": [
+    "Super over balls are not counted.",
+    "Only the players in the match player list (match_players) get points. A substitute fielder who is not in that list gets no points.",
+    "Milestones (30/50/100 runs) and wicket hauls (3/4/5 wickets) give the highest step only.",
+    "Duck: out for 0 runs (any dismissal that is an out; retired hurt and retired not out are not outs). BOWL players get no duck points.",
+    "Caught and bowled: the catch goes to the bowler.",
+    "Run out with 1 fielder named = direct run out (+12). Run out with 2 fielders named = +6 to each. A run out with no fielder named gives no fielding points.",
+    "Economy = runs conceded x 6 / legal balls. Runs conceded = runs off the bat + wides + no-balls.",
+    "Strike rate = runs x 100 / balls faced. Balls faced = deliveries that are not wides.",
+    "Role is the Crease role on the match date, from the 10 matches before it (see roles)."
+  ],
+  "points": {
+    "in_xi": 4,
+    "run": 1,
+    "four_bonus": 1,
+    "six_bonus": 2,
+    "run_milestones": [
+      {"min_runs": 100, "points": 16},
+      {"min_runs": 50, "points": 8},
+      {"min_runs": 30, "points": 4}
+    ],
+    "duck": -2,
+    "duck_exempt_roles": ["BOWL"],
+    "wicket": 25,
+    "lbw_bowled_bonus": 8,
+    "wicket_hauls": [
+      {"min_wickets": 5, "points": 16},
+      {"min_wickets": 4, "points": 8},
+      {"min_wickets": 3, "points": 4}
+    ],
+    "maiden": 12,
+    "catch": 8,
+    "catch_bonus": {"min_catches": 3, "points": 4},
+    "stumping": 12,
+    "run_out_direct": 12,
+    "run_out_other": 6,
+    "economy": {
+      "min_legal_balls": 12,
+      "bands": [
+        {"lt": 5, "points": 6},
+        {"gte": 5, "lt": 6, "points": 4},
+        {"gte": 6, "lte": 7, "points": 2},
+        {"gte": 10, "lte": 11, "points": -2},
+        {"gt": 11, "lte": 12, "points": -4},
+        {"gt": 12, "points": -6}
+      ]
+    },
+    "strike_rate": {
+      "min_balls_faced": 10,
+      "exempt_roles": ["BOWL"],
+      "bands": [
+        {"gt": 170, "points": 6},
+        {"gt": 150, "lte": 170, "points": 4},
+        {"gte": 130, "lte": 150, "points": 2},
+        {"gte": 60, "lte": 70, "points": -2},
+        {"gte": 50, "lt": 60, "points": -4},
+        {"lt": 50, "points": -6}
+      ]
+    }
+  },
+  "multipliers": {"captain": 2, "vice_captain": 1.5},
+  "roles": {
+    "window_matches": 10,
+    "rule": "WK = kept wicket in 1 or more of the last 10 matches. BOWL = 2 or more overs a match (average of the last 10 matches) and average batting position 8 or lower (7.5 or more). AR = 1.5 or more overs a match and average batting position in the top 7 (less than 7.5). Else BAT. A player who did not bat in the last 10 matches counts as low order. A player with no match before the date is BAT.",
+    "bowl_min_balls_per_match": 12,
+    "ar_min_balls_per_match": 9,
+    "low_order_avg_position_from": 7.5
+  },
+  "team": {
+    "players": 11,
+    "role_limits": {"WK": [1, 4], "BAT": [3, 6], "AR": [1, 4], "BOWL": [3, 6]},
+    "max_per_side": 7,
+    "max_per_side_allowed": 10
+  }
+}

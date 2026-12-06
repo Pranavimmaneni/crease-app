@@ -96,7 +96,7 @@ function DataHealth() {
 
       <div className="mt-12 flex flex-wrap items-end justify-between gap-2">
         <h2 className="display text-[30px] uppercase lg:text-[40px]">Balls by competition</h2>
-        <p className="text-[13px] text-[#4b5260]">From deliveries · location and commentary from cricreadR</p>
+        <p className="text-[13px] text-[#4b5260]">From deliveries · location from cricreadR</p>
       </div>
       <div className="scroll-x mt-3">
         <table className="w-full min-w-[640px] text-left text-sm">
@@ -106,7 +106,6 @@ function DataHealth() {
               <th className="px-3 py-3 text-right">Matches</th>
               <th className="px-3 py-3 text-right">Balls</th>
               <th className="px-3 py-3 text-right">With location</th>
-              <th className="px-3 py-3 text-right">With commentary</th>
             </tr>
           </thead>
           <tbody>
@@ -118,7 +117,6 @@ function DataHealth() {
                 <td className="px-3 py-3 text-right tabular-nums">
                   {c.with_location ? `${num(c.with_location)} (${num((c.with_location * 100) / c.balls, 1)}%)` : 'None'}
                 </td>
-                <td className="px-3 py-3 text-right tabular-nums">{c.with_commentary ? num(c.with_commentary) : 'None'}</td>
               </tr>
             ))}
           </tbody>

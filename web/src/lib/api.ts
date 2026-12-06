@@ -399,7 +399,6 @@ export interface CompHealth {
   matches: number
   balls: number
   with_location: number
-  with_commentary: number
 }
 
 export interface PipelineRun {
@@ -416,7 +415,7 @@ export interface PipelineRun {
 
 export interface Health {
   by_competition: CompHealth[]
-  total: { matches: number; balls: number; with_location: number; with_commentary: number }
+  total: { matches: number; balls: number; with_location: number }
   competitions: number
   checks: { check_no: number; name: string; result: 'PASS' | 'FAIL'; detail: string | null }[]
   last_run: PipelineRun | null

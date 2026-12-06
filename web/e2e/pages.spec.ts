@@ -113,3 +113,10 @@ test('a home chip asks a popular question and shows the answer with its SQL', as
   await noSidewaysScroll(page)
   await shot(page, 'ask')
 })
+
+test('a shared /ask?q= link only fills the box and does not ask', async ({ page }) => {
+  await page.goto('/ask?q=Chasing%20at%20Wankhede')
+  await expect(page.getByLabel('Ask a cricket question').first()).toHaveValue('Chasing at Wankhede')
+  await expect(page.getByText('Check the question, then press Ask.')).toBeVisible()
+  await expect(page.getByText('How we got this · read-only')).toHaveCount(0)
+})

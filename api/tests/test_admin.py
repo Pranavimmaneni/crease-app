@@ -2,6 +2,7 @@
 
 Every test uses tx_client, so the admin, the logs and the approvals it makes are rolled back.
 """
+import re
 import sys
 from pathlib import Path
 
@@ -58,6 +59,32 @@ def test_data_health(tx_client):
     assert body["last_run"]["status"] == "pass"
     smat = next(c for c in body["by_competition"] if c["comp"] == "SMAT")
     assert smat["with_location"] == 0
+    assert "with_commentary" not in body["total"] and all("with_commentary" not in c for c in body["by_competition"])
+
+
+class _NoCommentaryTable:
+    """The real connection, but any SQL that names `commentary` fails as if the table did not exist."""
+
+    def __init__(self, conn):
+        self._conn = conn
+        self.statements = []
+
+    def execute(self, sql, *args, **kwargs):
+        self.statements.append(sql)
+        if re.search(r"commentary", sql, re.IGNORECASE):
+            raise psycopg.errors.UndefinedTable('relation "commentary" does not exist')
+        return self._conn.execute(sql, *args, **kwargs)
+
+
+def test_data_health_works_with_no_commentary_table(tx_client):
+    """W-12a: the table is dropped on the app branch (crease-v2); the data-health counts must not need it."""
+    from app.routers import admin
+
+    conn = _NoCommentaryTable(tx_client.conn)
+    counts = admin._data_counts(conn)
+    assert conn.statements and counts["competitions"] == 6
+    assert counts["total"]["balls"] == 1_222_887
+    assert set(counts["total"]) == {"matches", "balls", "with_location"}
 
 
 def test_review_queue_lists_failed_and_flagged(tx_client):

@@ -379,8 +379,8 @@ function CapForm({
   const share = value > 0 ? Math.min(100, (spend * 100) / value) : 100
   const save = () => {
     const n = Number(draft)
-    if (draft.trim() === '' || !Number.isFinite(n) || n < 0 || n > 500) {
-      setProblem('The daily cap must be a number of dollars from 0 to 500.')
+    if (draft.trim() === '' || !Number.isFinite(n) || n < 0 || n > 20) {
+      setProblem('The daily cap must be a number of dollars from 0 to 20.')
       return
     }
     setProblem('')

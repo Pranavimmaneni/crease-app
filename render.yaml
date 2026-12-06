@@ -10,20 +10,18 @@ services:
     buildCommand: pip install -r requirements.txt
     # --proxy-headers: the real visitor IP (rate limits) and https (Secure cookies) come from the proxy headers.
     # fetch_data.py does nothing while CREASE_DATA_URL is empty. A bad download stops the start of the new version.
+    # One uvicorn worker only (no --workers): limits and run reservations are held in process memory (plan v3, D8).
     startCommand: python scripts/fetch_data.py && uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'
     healthCheckPath: /api/health
-    autoDeploy: true
+    # Deploy by hand only (plan v3, W-2). A push must not change production.
+    autoDeploy: false
     envVars:
       - key: DATABASE_URL_APP   # crease_api, direct Neon host
         sync: false
       - key: DATABASE_URL_ASK   # crease_ask, direct Neon host (not -pooler)
         sync: false
-      - key: GEMINI_API_KEY
-        sync: false
       - key: VISITOR_SALT
         sync: false
-      - key: GEMINI_MODEL
-        value: gemini-3.5-flash-lite
       - key: DAILY_NEW_QUESTIONS
         value: "10"
       - key: QUOTA_TIMEZONE
@@ -41,8 +39,8 @@ services:
         value: /tmp/crease/warehouse/crease.duckdb
       - key: RAG_INDEX_DIR
         value: /tmp/crease/rag_lean_f2
-      # Phase 3 models. OFF until a key is set and the choice is approved.
+      # Models: Anthropic only (plan v3, decision 6). Gemini variables removed. The key is typed into the dashboard.
       - key: MODEL_PROVIDER
-        sync: false
+        value: ANTHROPIC
       - key: ANTHROPIC_API_KEY
         sync: false
