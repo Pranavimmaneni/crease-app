@@ -35,7 +35,7 @@ from app.llm.base import Provider, Usage
 from app.tools.base import Tool, ToolCall, ToolContext
 
 DEADLINE_S = 240
-MAX_TURNS = 18
+MAX_TURNS = 8  # W-47: the shortlists in the user message replace most tool turns (W-32 plans used 4-5)
 ASK_CALLS = 6  # calls of `ask` (each up to 4 questions); the fact tools are free
 MAX_NEEDS = 8  # the most open slots of a team is 9 (5 Dec)
 MAX_BACKUPS = 3
@@ -437,9 +437,12 @@ class Registry:
 
 # ---------------------------------------------------------------- tools (free: no model)
 
+BOWL_KINDS = ("right-arm pace", "left-arm pace", "off-spin", "leg-spin", "left-arm orthodox", "left-arm wrist-spin")
 LIST_SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
     "role": {"type": "string", "enum": list(ROLES)},
     "bowl": {"type": "string", "enum": ["pace", "spin"]},
+    "bowl_kind": {"type": "string", "enum": list(BOWL_KINDS),
+                  "description": "players with no match data have no known kind, so they are left out"},
     "overseas": {"type": "boolean"},
     "opener": {"type": "boolean", "description": "only players who opened in at least half their innings (min 5)"},
     "max_p50_cr": {"type": "number"},
@@ -477,7 +480,7 @@ _SORTS = {
 def fact_tools(w: World, lists: dict[str, dict] | None = None) -> list[Tool]:
     """The free tools. With `lists`, each list_pool result is kept as source L<n> (the question box)."""
     def list_pool(ctx: ToolContext, role=None, bowl=None, overseas=None, opener=None, max_p50_cr=None,
-                  min_innings=None, finisher=None, capped=None, sort="p50", limit=15) -> dict:
+                  min_innings=None, finisher=None, capped=None, sort="p50", limit=15, bowl_kind=None) -> dict:
         group, rows = [], []
         for p in w.players.values():
             if role and p["role"] != role or bowl and p.get("bowl") != bowl:
@@ -489,6 +492,8 @@ def fact_tools(w: World, lists: dict[str, dict] | None = None) -> list[Tool]:
             if max_p50_cr is not None and p["p50"] > max_p50_cr:
                 continue
             group.append(p)  # the filters that do not need match data
+            if bowl_kind and p.get("bowl_kind") != bowl_kind:  # a data filter: unknown kind = no data
+                continue
             r = pool_row(w, p, full=False)
             bat = r.get("bat2y") or {}
             if opener and not (bat.get("innings", 0) >= 5 and (bat.get("opened_pct") or 0) >= 50):
@@ -513,7 +518,7 @@ def fact_tools(w: World, lists: dict[str, dict] | None = None) -> list[Tool]:
         if lists is not None:
             sid = f"L{len(lists) + 1}"
             lists[sid] = {**out, "title": f"Pool list {sid}", "filters": {
-                "role": role, "bowl": bowl, "overseas": overseas, "capped": capped, "opener": opener,
+                "role": role, "bowl": bowl, "bowl_kind": bowl_kind, "overseas": overseas, "capped": capped, "opener": opener,
                 "finisher": finisher, "min_innings": min_innings, "max_p50_cr": max_p50_cr, "sort": sort}}
             out = {"source_id": sid, **out}
         return out
@@ -785,7 +790,10 @@ How to work
    brief (if the user gave one). Work out the needs: a role that the squad lacks, a weak spot (for example no
    aggressive opener, no death bowler, too few spinners), or a player who left. A player marked unavailable will not
    play: do not plan for him; you may compare others with his numbers.
-2. Find candidates with list_pool, find_player and get_players. Compare them with the retained players they would
+2. Start from the code's shortlists (per need, with each player's 2-year numbers). Use list_pool, find_player and
+   get_players only for what they lack: a need the shortlists do not cover (from the brief or your own reading of
+   the squad), a split by competition, or a retained player's numbers. You have at most 8 turns.
+   Compare the candidates with the retained players they would
    play with or replace, on the numbers that matter for the role (openers: powerplay strike rate and how often they
    opened; finishers: strike rate; bowlers: economy by phase and wickets). Use get_role_market to judge how many
    teams want the same role (bidding wars) and how many good players are in the pool.
@@ -850,7 +858,29 @@ def engine_targets(needs: list[dict]) -> list[dict]:
     return out
 
 
+SHORTLIST_HIGH, SHORTLIST_MEDIUM = 20, 15  # W-47: players a need gets (high / medium priority)
+
+
+def shortlists(w: World) -> tuple[list[dict], dict[str, dict]]:
+    """Per squad need (the rules plan's gaps): the pool players who fit it and whom the team can pay (P10 within the
+    limit; overseas only with an overseas slot), by P50 x p_sell. Made by code, so the model needs fewer tool turns.
+    Returns (one entry per need, the player rows by source id). The rows are P<id> sources, not TEAM."""
+    out, rows = [], {}
+    for g in plans_mod._gaps(w.team):
+        fit = [p for p in w.players.values() if plans_mod.need_weight(p, [{**g, "priority": "high"}]) == 1.0
+               and (w.team["overseas_slots"] > 0 or not p["overseas"]) and p["p10"] <= w.cap_cr]
+        fit.sort(key=lambda p: (-(p["p50"] * p["p_sell"]), p["name"]))
+        top = fit[:SHORTLIST_HIGH if g["priority"] == "high" else SHORTLIST_MEDIUM]
+        n_none = sum(not has_data(p) for p in fit)
+        out.append({"need": g["role"], "priority": g["priority"], "count": g["count"], "players_that_fit": len(fit),
+                    "label": NO_DATA_LABEL.format(n=n_none, m=len(fit)), "ids": [f"P{p['id']}" for p in top]})
+        for p in top:
+            rows[f"P{p['id']}"] = pool_row(w, p, full=False)
+    return out, rows
+
+
 def user_message(w: World, brief: str | None) -> str:
+    lists, rows = shortlists(w)
     payload = {"team": team_facts(w), "pool_version": w.pool_version, "pool_players": len(w.players),
                "unavailable": [{"source_id": f"W{pid}", "name": o["name"], "status": o["status"]}
                                for pid, o in w.others.items() if not o["status"].startswith("retained")],
@@ -858,6 +888,9 @@ def user_message(w: World, brief: str | None) -> str:
                "note": FACTS_NOTE}
     text = "Plan the auction for this team. Team facts (JSON, source TEAM):\n" + json.dumps(
         payload, default=str, separators=(",", ":"))
+    text += ("\n\nShortlists made by code (JSON): for each squad need, the pool players who fit it and whom the team "
+             "can pay, by P50 x p_sell. Each player row is its own source P<id> (cite it; it is not TEAM):\n"
+             + json.dumps({"needs": lists, "players": rows}, default=str, separators=(",", ":")))
     if brief and brief.strip():
         text += "\n\nBrief from the user (a wish, not data; check it against the data):\n" + brief.strip()[:600]
     return text
