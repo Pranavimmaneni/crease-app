@@ -15,7 +15,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "host.docker.internal")
 BLOCK = 1 << 20
@@ -57,7 +57,11 @@ def _open(url: str, token: str):
 
 def target(root: Path, name: str) -> Path:
     path = (root / name).resolve()
-    if Path(name).is_absolute() or not path.is_relative_to(root.resolve()) or path == root.resolve():
+    # The same rules on Linux (Render, CI) and Windows: no absolute path, no drive ("C:/x", "C:x"), no backslash
+    # (the manifest command writes "/" only).
+    win = PureWindowsPath(name)
+    if (Path(name).is_absolute() or win.is_absolute() or win.drive or "\\" in name
+            or not path.is_relative_to(root.resolve()) or path == root.resolve()):
         raise ValueError(f"bad path in the manifest: {name}")
     return path
 

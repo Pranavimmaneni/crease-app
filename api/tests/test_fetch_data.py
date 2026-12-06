@@ -71,7 +71,7 @@ def test_a_bad_file_stops_the_start_and_leaves_nothing(bucket, key, value):
     assert not (out / "warehouse/a.duckdb").exists() and not list(out.rglob("*.part"))
 
 
-@pytest.mark.parametrize("name", ["../x", "C:/x", "/etc/x", "."])
+@pytest.mark.parametrize("name", ["../x", "C:/x", "C:x", "/etc/x", ".", "..\\x", "a\\..\\..\\x", "//server/share/x"])
 def test_the_manifest_cannot_write_outside_the_folder(bucket, name):
     url, manifest, _, _, out = bucket
     manifest["files"][0]["path"] = name
