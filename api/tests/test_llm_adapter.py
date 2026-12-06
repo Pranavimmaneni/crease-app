@@ -91,6 +91,30 @@ def test_strict_schema_keeps_the_original_for_local_checks():
     assert "maxLength" not in stripped["properties"]["sql"]
 
 
+def test_strict_schema_closes_every_object_that_leaves_additional_properties_out():
+    """W-39 (L): a nested object with no additionalProperties gives HTTP 400 on strict tools."""
+    loose = {"type": "object", "properties": {
+        "section": {"type": "object", "properties": {"text": {"type": "string", "maxLength": 600}}},
+        "items": {"type": "array", "items": {"type": ["object", "null"], "properties": {"id": {"type": "string"}}}},
+        "open": {"type": "object", "additionalProperties": True},  # a set value is kept
+        "type": {"type": "string", "enum": ["object"]},  # a property NAMED type is not an object schema
+    }, "required": ["section"]}
+    s = ap.strict_schema(loose)
+    assert s["additionalProperties"] is False
+    assert s["properties"]["section"]["additionalProperties"] is False
+    assert s["properties"]["items"]["items"]["additionalProperties"] is False
+    assert s["properties"]["open"]["additionalProperties"] is True
+    assert "additionalProperties" not in s["properties"]["type"] and "additionalProperties" not in loose
+    # every real tool's schema sent to Anthropic is closed at every level
+    def closed(x):
+        if isinstance(x, dict):
+            if ap._is_object(x.get("type")) and x.get("additionalProperties") is not False:
+                return False
+            return all(closed(v) for v in x.values())
+        return all(closed(v) for v in x) if isinstance(x, list) else True
+    assert all(closed(ap.tool_param(spec)["input_schema"]) for spec in SPECS)
+
+
 def test_cost_estimate():
     u = Usage(input_tokens=10_000, output_tokens=1_000, cache_read_tokens=15_000)
     assert cost_usd("claude-sonnet-5-5", u) == pytest.approx(0.02 + 0.01 + 0.0015)

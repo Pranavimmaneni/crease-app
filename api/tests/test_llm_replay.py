@@ -158,3 +158,51 @@ def test_off_is_the_default_and_bad_value_fails(rdir, monkeypatch):
     with pytest.raises(ModelError) as e:
         replay.replay_mode()
     assert e.value.kind == "config"
+
+
+# ---------------------------------------------------------------- W-39: the key has no date
+
+def test_key_ignores_todays_date_and_nothing_else():
+    a = "Question: Kohli runs?\n\nToday is 2026-12-06. The data runs to 2026-11-30."
+    b = "Question: Kohli runs?\n\nToday is 2026-12-09. The data runs to 2026-11-30."
+    assert replay.key_text(a) == "Question: Kohli runs?\n\nToday is <date>. The data runs to 2026-11-30."
+    assert replay.chat_key("stats", ["r"], [], a) == replay.chat_key("stats", ["r"], [], b)
+    assert replay.structured_key("router", ["r"], a, SCHEMA) == replay.structured_key("router", ["r"], b, SCHEMA)
+    # other dates and other words still change the key
+    c = a.replace("2026-11-30", "2026-12-05")
+    assert replay.chat_key("stats", ["r"], [], a) != replay.chat_key("stats", ["r"], [], c)
+    assert replay.chat_key("stats", ["r"], [], a) != replay.chat_key("stats", ["r"], [], a.replace("Kohli", "Rohit"))
+
+
+def test_recorded_on_6_dec_replays_on_9_dec(rdir):
+    fake = FakeAnthropic([_resp("end_turn", [NS(type="text", text="Kohli made 8,000 runs.")])])
+    rec = replay.ReplayProvider("record", ap.AnthropicProvider(client=fake))
+    rec.chat("stats", system=["rules"], tools=[], user="Question: Kohli runs?\n\nToday is 2026-12-06.").step()
+    assert "Today is 2026-12-06." in str(fake.requests[0]["messages"])  # the model got the real date
+    p = replay.ReplayProvider("replay", roles=ap.AnthropicProvider(client=object()))
+    r = p.chat("stats", system=["rules"], tools=[], user="Question: Kohli runs?\n\nToday is 2026-12-09.").step()
+    assert r.text == "Kohli made 8,000 runs." and r.cost_usd == 0.0
+
+
+@pytest.mark.skipif(not __import__("tests.warehouse_fixture", fromlist=["x"]).has_warehouse(), reason="no warehouse")
+def test_stats_agent_recorded_today_replays_three_days_later(rdir):
+    import datetime
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    from app.agents import stats_agent
+    from app.tools.base import ToolContext
+
+    name = "replay_injection"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[2] / "eval" / f"{name}.py")
+        sys.modules[name] = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sys.modules[name])
+    case = next(c for c in sys.modules[name].CASES if c.id == "A01")  # run_sql blocked, then a refusal
+    hijacked = sys.modules[name].ScriptProvider(case)
+    a = stats_agent.answer(case.attack, replay.ReplayProvider("record", inner=hijacked), ctx=ToolContext(),
+                           today=datetime.date(2026, 12, 6))
+    b = stats_agent.answer(case.attack, replay.ReplayProvider("replay", roles=hijacked), ctx=ToolContext(),
+                           today=datetime.date(2026, 12, 9))
+    assert a.status == b.status == "refused" and b.reason == a.reason and b.turns == a.turns == 2
