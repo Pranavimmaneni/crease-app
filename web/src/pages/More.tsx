@@ -7,6 +7,7 @@ const LINKS = [
   { to: '/ask', label: 'Ask', note: 'Ask a stats or rules question' },
   { to: '/matchups', label: 'Matchups', note: 'A batter against each bowler kind and phase' },
   { to: '/gameplan', label: 'Game plan', note: 'Plan a match against an opponent at a ground' },
+  { to: '/fantasy', label: 'Fantasy', note: 'Free default team for the next BBL match' },
   { to: '/fixtures', label: 'Fixtures', note: 'Upcoming T20 matches' },
   { to: '/about', label: 'About', note: 'Sources, licences and known limits' },
 ]

@@ -8,6 +8,7 @@ import Account from './pages/Account'
 import Auction from './pages/Auction'
 import AuctionPlan from './pages/AuctionPlan'
 import AuctionProof from './pages/AuctionProof'
+import Fantasy from './pages/Fantasy'
 import Fixtures from './pages/Fixtures'
 import GamePlan from './pages/GamePlan'
 import More from './pages/More'
@@ -62,6 +63,7 @@ export default function App() {
           <Route path="auction/proof" element={<AuctionProof />} />
           <Route path="auction/plan" element={<AuctionPlan />} />
           <Route path="gameplan" element={<GamePlan />} />
+          <Route path="fantasy" element={<Fantasy />} />
           <Route path="fixtures" element={<Fixtures />} />
           <Route path="about" element={<About />} />
           <Route path="more" element={<More />} />

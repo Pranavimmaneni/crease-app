@@ -81,7 +81,7 @@ def check(submission: dict, texts: dict[str, dict], question: str) -> list[str]:
         known |= {float(v) for v, _, _ in numbers_in_text(_RULE_NO.sub(" ", t["text"]))}
         known |= {float(v) for v, _, _ in numbers_in_text(t["text"])}
     plain = _RULE_NO.sub(" ", _REF.sub(" ", answer))
-    bad = [raw for v, d, raw in numbers_in_text(plain) if not number_supported(v, d, known)]
+    bad = [raw for v, d, raw, pct in numbers_in_text(plain, with_pct=True) if not number_supported(v, d, known, pct)]
     if bad:
         problems.append("these numbers are not in the cited texts or the question: " + ", ".join(sorted(set(bad))[:8]))
     if status in ("refused", "not_found") and not (submission.get("reason") or answer).strip():
