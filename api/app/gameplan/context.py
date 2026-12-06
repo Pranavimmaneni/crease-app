@@ -32,10 +32,12 @@ def past_reports(wh: Warehouse, venue_id: int, before: str, evidence_id: str = "
     ratings = wh.query("""
 SELECT r.match_date, r.format, r.pitch_rating, r.outfield_rating FROM stg_icc_pitch_ratings r
 WHERE COALESCE(r.venue_id, r.venue_id_guess) = :v AND r.venue_link_confidence IN ('high', 'medium')
-  AND NOT r.is_women AND r.match_date < :before ORDER BY r.match_date""", {"v": venue_id, "before": before}).dicts()
+  AND NOT r.is_women AND r.match_date < :before
+ORDER BY r.match_date, r.format, r.pitch_rating, r.outfield_rating""", {"v": venue_id, "before": before}).dicts()
     facts = wh.query("""
 SELECT f.match_date, f.fact_type, f.value_text FROM stg_pitch_report_facts f
-WHERE f.venue_id = :v AND f.pre_match_usable AND f.match_date < :before ORDER BY f.match_date""",
+WHERE f.venue_id = :v AND f.pre_match_usable AND f.match_date < :before
+ORDER BY f.match_date, f.fact_type, f.value_text""",
                      {"v": venue_id, "before": before}).dicts()
     return {"evidence_id": evidence_id, "label": PAST_REPORTS_LABEL,
             "icc_ratings": [{"date": str(r["match_date"])[:10], "format": r["format"], "pitch": r["pitch_rating"],

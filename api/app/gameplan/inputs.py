@@ -138,7 +138,7 @@ SELECT f.match_id, f.innings_no, f.player_id, MIN(f.k) AS k FROM (
   FROM core_ball b JOIN last_m l ON l.match_id = b.match_id
   WHERE b.batting_team_id IN ({tl}) AND NOT b.is_super_over AND b.match_date < :before) f
 WHERE f.player_id IS NOT NULL
-GROUP BY f.match_id, f.innings_no, f.player_id""", {**tp, "before": before, "n": int(n)}).dicts()
+GROUP BY f.match_id, f.innings_no, f.player_id ORDER BY f.match_id, f.innings_no, f.player_id""", {**tp, "before": before, "n": int(n)}).dicts()
     innings: dict[tuple, list[tuple]] = defaultdict(list)
     for r in rows:
         innings[(r["match_id"], r["innings_no"])].append((r["k"], r["player_id"]))
@@ -231,7 +231,8 @@ SELECT b.competition_id, b.season_key, b.bowl_kind, b.phase, SUM(b.runs_batter) 
        SUM(CASE WHEN b.is_ball_faced THEN 1 ELSE 0 END) AS balls, SUM(b.bowler_wickets) AS outs,
        SUM(b.bowler_runs) AS bowler_runs, SUM(CASE WHEN b.is_legal THEN 1 ELSE 0 END) AS legal
 FROM core_ball b WHERE NOT b.is_super_over AND b.match_date < :before AND b.match_date >= :start
-GROUP BY b.competition_id, b.season_key, b.bowl_kind, b.phase""", {"before": before, "start": start}).dicts()
+GROUP BY b.competition_id, b.season_key, b.bowl_kind, b.phase
+ORDER BY b.competition_id, b.season_key, b.bowl_kind, b.phase""", {"before": before, "start": start}).dicts()
     return {(r["competition_id"], r["season_key"], r["bowl_kind"], r["phase"]): r for r in rows}
 
 
@@ -291,19 +292,20 @@ SELECT b.batter_id, SUM(b.runs_batter) AS runs, SUM(CASE WHEN b.is_ball_faced TH
        SUM(b.bowler_wickets) AS outs,
        SUM(CASE WHEN b.is_ball_faced AND b.bowl_kind <> 'unknown' THEN 1 ELSE 0 END) AS kind_known
 FROM core_ball b WHERE b.batter_id IN ({pl}) AND NOT b.is_super_over AND b.match_date < :before
-  AND b.match_date >= :start GROUP BY b.batter_id""", params).dicts()}
+  AND b.match_date >= :start GROUP BY b.batter_id ORDER BY b.batter_id""", params).dicts()}
     ctx_rows = wh.query(f"""
 SELECT b.batter_id, b.competition_id, b.season_key, b.bowl_kind, b.phase, SUM(b.runs_batter) AS runs,
        SUM(CASE WHEN b.is_ball_faced THEN 1 ELSE 0 END) AS balls, SUM(b.bowler_wickets) AS outs,
        SUM(CASE WHEN b.is_ball_faced AND b.runs_batter = 0 THEN 1 ELSE 0 END) AS dots
 FROM core_ball b WHERE b.batter_id IN ({pl}) AND NOT b.is_super_over AND b.bowl_kind <> 'unknown'
   AND b.match_date < :before AND b.match_date >= :start
-GROUP BY b.batter_id, b.competition_id, b.season_key, b.bowl_kind, b.phase""", params).dicts()
+GROUP BY b.batter_id, b.competition_id, b.season_key, b.bowl_kind, b.phase
+ORDER BY b.batter_id, b.competition_id, b.season_key, b.bowl_kind, b.phase""", params).dicts()
     modes = wh.query(f"""
 SELECT b.player_out_id AS batter_id, b.wicket_kind AS kind, COUNT(*) AS n FROM core_ball b
 WHERE b.player_out_id IN ({pl}) AND NOT b.is_super_over AND b.wicket_kind NOT IN ('retired hurt', 'retired not out')
   AND b.match_date < :before AND b.match_date >= :start
-GROUP BY b.player_out_id, b.wicket_kind ORDER BY n DESC""", params).dicts()
+GROUP BY b.player_out_id, b.wicket_kind ORDER BY n DESC, b.wicket_kind""", params).dicts()
     by_batter: dict[int, list[dict]] = defaultdict(list)
     for r in ctx_rows:
         by_batter[r["batter_id"]].append(r)
@@ -355,12 +357,14 @@ SELECT b.bowler_id, b.competition_id, b.season_key, b.bowl_kind, b.phase,
        SUM(b.bowler_wickets) AS wickets
 FROM core_ball b WHERE b.bowler_id IN ({pl}) AND NOT b.is_super_over AND b.match_date < :before
   AND b.match_date >= :start
-GROUP BY b.bowler_id, b.competition_id, b.season_key, b.bowl_kind, b.phase""", params).dicts()
+GROUP BY b.bowler_id, b.competition_id, b.season_key, b.bowl_kind, b.phase
+ORDER BY b.bowler_id, b.competition_id, b.season_key, b.bowl_kind, b.phase""", params).dicts()
     hand = wh.query(f"""
 SELECT b.bowler_id, b.batter_hand AS hand, SUM(CASE WHEN b.is_legal THEN 1 ELSE 0 END) AS balls,
        SUM(b.bowler_runs) AS runs, SUM(b.bowler_wickets) AS wickets
 FROM core_ball b WHERE b.bowler_id IN ({pl}) AND NOT b.is_super_over AND b.batter_hand IN ('L', 'R')
-  AND b.match_date < :before AND b.match_date >= :start GROUP BY b.bowler_id, b.batter_hand""", params).dicts()
+  AND b.match_date < :before AND b.match_date >= :start GROUP BY b.bowler_id, b.batter_hand
+ORDER BY b.bowler_id, b.batter_hand""", params).dicts()
     out: dict[int, dict] = {}
     for pid in ids:
         phases: dict[int, dict] = {}

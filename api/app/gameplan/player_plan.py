@@ -1,4 +1,4 @@
-"""Player plan data pack (plan v3, W-9; CA template "Plan against one batter", sections 1-5, 7, 8).
+"""Player plan data pack (plan v3, W-9; CA template "Plan against one batter", sections 1-5, 7, 8; section 9 match reports in reports.py, W-61).
 
 Code makes every number here with SQL. A model (W-17) only writes section 6 from these rows.
 
@@ -27,6 +27,7 @@ from app.config import settings
 from app.data.warehouse import Warehouse, ask_warehouse
 from app.gameplan import context
 from app.gameplan import inputs as gi
+from app.gameplan import reports
 
 LOW_SAMPLE = 30  # under this many balls: counts only, no rate
 SEASONS_BACK = 3
@@ -150,7 +151,7 @@ SELECT f.match_id, f.innings_no, f.player_id, MIN(f.k) AS k FROM (
   FROM core_ball b JOIN inn i ON i.match_id = b.match_id AND i.innings_no = b.innings_no
   WHERE NOT b.is_super_over AND b.match_date < :before) f
 WHERE f.player_id IS NOT NULL
-GROUP BY f.match_id, f.innings_no, f.player_id""", {"p": pid, "before": before, "start": start}).dicts()
+GROUP BY f.match_id, f.innings_no, f.player_id ORDER BY f.match_id, f.innings_no, f.player_id""", {"p": pid, "before": before, "start": start}).dicts()
     innings: dict[tuple, list[tuple]] = defaultdict(list)
     for r in rows:
         innings[(r["match_id"], r["innings_no"])].append((r["k"], r["player_id"]))
@@ -469,7 +470,7 @@ FROM core_innings_summary s JOIN matches m ON m.match_id = s.match_id
 JOIN competitions c ON c.competition_id = m.competition_id
 WHERE m.venue_id = :v AND s.innings_no = 1 AND NOT s.is_super_over AND m.result IS DISTINCT FROM 'no result'
   AND m.method IS NULL AND m.match_date < :before
-ORDER BY m.match_date""", {"v": venue_id, "before": before}).dicts()
+ORDER BY m.match_date, m.match_id""", {"v": venue_id, "before": before}).dicts()
 
     def par(rows, eid, label):
         return {"evidence_id": eid, "label": label, "innings": len(rows),
@@ -489,7 +490,7 @@ SELECT CASE WHEN b.bowl_kind IN ('right-arm pace', 'left-arm pace') THEN 'pace'
        SUM(CASE WHEN b.is_legal THEN 1 ELSE 0 END) AS balls, SUM(b.bowler_runs) AS runs,
        SUM(b.bowler_wickets) AS wickets
 FROM core_ball b WHERE b.venue_id = :v AND NOT b.is_super_over AND b.match_date < :before AND b.match_date >= :start
-GROUP BY 1""", {"v": venue_id, "before": before, "start": v5}).dicts()
+GROUP BY 1 ORDER BY 1""", {"v": venue_id, "before": before, "start": v5}).dicts()
     dew = wh.query("""
 SELECT COUNT(*) AS night_matches, SUM(CASE WHEN d.dew_likely_inn2 THEN 1 ELSE 0 END) AS dew_likely_matches
 FROM mart_dew_match d WHERE d.venue_id = :v AND d.day_night = 'night' AND d.dew_gap_inn2_mean_c IS NOT NULL
@@ -522,7 +523,7 @@ FROM mart_dew_match d WHERE d.venue_id = :v AND d.day_night = 'night' AND d.dew_
 def build_player_pack(target_id: int, opponent_team_id: int, venue_id: int, as_of: str, *,
                       squad: dict | None = None, seasons_back: int = SEASONS_BACK,
                       wh: Warehouse | None = None) -> dict:
-    """Sections 1-5, 7, 8 of the player plan. as_of = match date; every row is before it.
+    """Sections 1-5, 7, 8, 9 of the player plan (9 = match reports, W-61). as_of = match date; every row is before it.
     squad: load_squad(...) output for the opponent; None reads the mapped squad file by the opponent's name."""
     started = time.monotonic()
     wh = wh or ask_warehouse()
@@ -543,6 +544,7 @@ def build_player_pack(target_id: int, opponent_team_id: int, venue_id: int, as_o
     data_end = wh.query("SELECT MAX(b.match_date) FROM core_ball b WHERE b.match_date < :before",
                         {"before": as_of}).scalar()
     comp_names = {r[0]: r[1] for r in wh.query("SELECT competition_id, short_name FROM competitions").rows}
+    venue_section = _venue(wh, venue_id, as_of)
     snap = _snapshot(wh, target_id, player, balls, outs, positions, as_of, start, comp_names)
     matchups = _matchups(target_id, balls, outs, lg, as_of, start)
     zones = _zones(balls, hand)
@@ -570,10 +572,12 @@ def build_player_pack(target_id: int, opponent_team_id: int, venue_id: int, as_o
             "3_dismissals": _dismissals_section(outs, comp_names),
             "4_zones": zones,
             "5_options": _options(wh, target_id, hand, squad, lg, as_of, start),
-            "7_venue": _venue(wh, venue_id, as_of),
+            "7_venue": venue_section,
             "8_unknown": {"evidence_id": "pp:unknown", "items": unknowns, "data_to": data_end,
                           "gap_days": gap_days,
                           "location_balls": zones["by_length"]["balls"]},
+            "9_reports": reports.match_reports(wh, target_id, opponent_team_id, team.get("name"), venue_id,
+                                               venue_section.get("name"), as_of),
         },
         "rules": {"low_sample_balls": LOW_SAMPLE, "counts_only_under": LOW_SAMPLE,
                   "dismissals": "counts only", "super_overs": "not counted"},

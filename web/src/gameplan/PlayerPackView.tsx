@@ -1,0 +1,492 @@
+// The player plan (plan v3 W-9, W-17, W-61): the data pack in sections 1-9 and the written section 6.
+// Phone first: lists, no wide tables. Rules on this page: under 30 balls, counts only (no strike rate, economy or
+// percentage); dismissals are always counts. Every number comes from the pack (SQL); section 6 text was checked by
+// code against the cited cells before it came here.
+import type { ReactNode } from 'react'
+import { PastReportsBlock } from './DataView'
+import type { CountLine, FieldTemplate, LengthRow, PackEvent, PlayerPlanEvent, Reports9, Section6, Section6Type, ZoneSide } from './playerTypes'
+
+const MIN_BALLS = 30
+const PHASE_SHORT: Record<number, string> = {
+  1: 'Powerplay',
+  2: 'Middle',
+  3: 'Death',
+}
+const S6_LABEL: Record<Section6Type, string> = {
+  plan_a: 'Plan A: overs 1-2',
+  plan_b: 'Plan B: if he starts fast',
+  first_over: 'Who bowls the first over',
+  field: 'Field',
+  death: 'Death overs',
+}
+
+const n1 = (x: number) => (Number.isInteger(x) ? String(x) : x.toFixed(1))
+const plural = (k: number, word: string) => `${k} ${word}${k === 1 || word.endsWith('s') ? '' : word.endsWith('x') ? 'es' : 's'}`
+const words = (s: string) => s.replace(/_/g, ' ').toLowerCase()
+
+/** "SR 185.5 · 295 runs off 159 balls, 10 out", or the counts only under 30 balls. */
+function countText(l: Pick<CountLine, 'balls' | 'runs' | 'outs' | 'sr'>): string {
+  if (!l.balls) return 'no balls'
+  const counts = `${plural(l.runs, 'run')} off ${plural(l.balls, 'ball')}, ${l.outs} out`
+  if (l.balls < MIN_BALLS || l.sr == null) return counts
+  return `SR ${n1(l.sr)} · ${counts}`
+}
+
+function bowlText(balls: number, wickets: number, economy: number | null | undefined): string {
+  const counts = `${plural(wickets, 'wicket')} in ${plural(balls, 'ball')}`
+  if (balls < MIN_BALLS || economy == null) return counts
+  return `econ ${economy.toFixed(2)} · ${counts}`
+}
+
+function Low({ balls }: { balls: number }) {
+  if (balls >= MIN_BALLS || balls === 0) return null
+  return <span className="ml-2 text-[11px] text-amber">under {MIN_BALLS} balls: counts only</span>
+}
+
+function Section({ id, n, title, note, children }: { id: string; n: string; title: string; note?: ReactNode; children: ReactNode }) {
+  return (
+    <section id={id} className="mt-8 scroll-mt-20" aria-labelledby={`${id}-t`}>
+      <p className="label text-[10px] text-volt">Section {n}</p>
+      <h2 id={`${id}-t`} className="display text-[28px] uppercase lg:text-[36px]">
+        {title}
+      </h2>
+      {note && <p className="mt-1 text-xs text-muted">{note}</p>}
+      <div className="mt-3">{children}</div>
+    </section>
+  )
+}
+
+function Row({ label, children }: { label: ReactNode; children: ReactNode }) {
+  return (
+    <li className="flex flex-col gap-0.5 border-b border-line py-2 sm:flex-row sm:justify-between sm:gap-4">
+      <span className="font-semibold">{label}</span>
+      <span className="text-sm sm:text-right">{children}</span>
+    </li>
+  )
+}
+
+// ---------------------------------------------------------------- sections
+
+function Snapshot1({ e }: { e: PackEvent }) {
+  const s = e.pack.sections['1_snapshot']
+  const hand = s.batting_hand === 'L' ? 'Left-hand bat' : s.batting_hand === 'R' ? 'Right-hand bat' : 'Batting hand not known'
+  const t = s.total
+  const bd = s.boundary_dot
+  const f10 = s.first_10_balls
+  return (
+    <Section id="pp-1" n="1" title="Snapshot" note={`Balls faced from ${s.window.from} to the day before ${e.date}. Super overs not counted.`}>
+      <p className="text-sm text-muted">
+        {hand}
+        {s.role ? ` · ${s.role}` : ''}
+        {s.usual_position ? ` · usually bats at ${Math.round(s.usual_position)} (${plural(s.innings_with_position, 'innings')})` : ''}
+      </p>
+      <ul className="mt-2">
+        <Row label="All T20">
+          {countText(t)}
+          {t.balls >= MIN_BALLS && t.average != null && t.outs > 0 ? ` · avg ${n1(t.average)}` : ''} ·{' '}
+          {`${t.matches} match${t.matches === 1 ? '' : 'es'}`}
+          <Low balls={t.balls} />
+        </Row>
+        <Row label="Last 12 months">
+          {countText(s.last_12_months)}
+          <Low balls={s.last_12_months.balls} />
+        </Row>
+        {s.by_competition.map((c) => (
+          <Row key={c.competition} label={c.competition}>
+            {countText(c)} · {`${c.matches} match${c.matches === 1 ? '' : 'es'}`}
+            <Low balls={c.balls} />
+          </Row>
+        ))}
+        {s.by_phase.map((p) => (
+          <Row key={p.phase} label={PHASE_SHORT[p.phase] ?? p.phase_name}>
+            {countText(p)}
+            <Low balls={p.balls} />
+          </Row>
+        ))}
+        <Row label="First 10 balls of an innings">
+          {f10.runs} runs off {plural(f10.balls, 'ball')}
+          {f10.balls >= MIN_BALLS && f10.sr != null ? ` (SR ${n1(f10.sr)})` : ''} · out {f10.outs} times in {plural(f10.innings, 'innings')}
+        </Row>
+        <Row label="Fours, sixes, dots">
+          {bd.fours} fours, {bd.sixes} sixes, {bd.dots} dots
+          {bd.balls >= MIN_BALLS && bd.boundary_pct != null && bd.dot_pct != null
+            ? ` · boundary ${n1(bd.boundary_pct)}%, dot ${n1(bd.dot_pct)}%`
+            : ''}
+        </Row>
+      </ul>
+      {s.t20i_opponents.length > 0 && (
+        <p className="mt-2 text-xs text-muted">
+          T20I balls by opponent: {s.t20i_opponents.map((o) => `${o.team} ${o.balls}${o.associate ? ' (Associate)' : ''}`).join(', ')}
+        </p>
+      )}
+    </Section>
+  )
+}
+
+function Matchups2({ e }: { e: PackEvent }) {
+  const m = e.pack.sections['2_matchups']
+  return (
+    <Section
+      id="pp-2"
+      n="2"
+      title="Bowler kinds by phase"
+      note="All T20 balls in the window. Expected SR = the league rate for the same competition, season, kind and phase."
+    >
+      <ul className="space-y-3">
+        {m.rows
+          .filter((r) => r.total.balls > 0)
+          .map((r) => (
+            <li key={r.kind} className="bg-surface p-3">
+              <p className="font-semibold">
+                <span className="capitalize">{r.kind}</span>
+                <span className="ml-2 text-sm font-normal normal-case text-muted">{countText(r.total)}</span>
+                <Low balls={r.total.balls} />
+              </p>
+              <ul className="mt-1 space-y-0.5 text-sm">
+                {r.phases
+                  .filter((p) => p.all.balls > 0)
+                  .map((p) => (
+                    <li key={p.phase}>
+                      <span className="text-muted">{PHASE_SHORT[p.phase]}:</span> {countText(p.all)}
+                      {p.all.balls >= MIN_BALLS && p.all.expected_sr != null ? ` · expected ${n1(p.all.expected_sr)}` : ''}
+                      <Low balls={p.all.balls} />
+                    </li>
+                  ))}
+              </ul>
+            </li>
+          ))}
+      </ul>
+      {m.unknown_kind_balls > 0 && <p className="mt-2 text-xs text-muted">Bowler kind not known for {plural(m.unknown_kind_balls, 'ball')}.</p>}
+    </Section>
+  )
+}
+
+function Dismissals3({ e }: { e: PackEvent }) {
+  const d = e.pack.sections['3_dismissals']
+  const chips = (rec: Record<string, number>) =>
+    Object.entries(rec).map(([k, v]) => (
+      <span key={k} className="mr-2 inline-block bg-surface px-2 py-1 text-sm">
+        {k} {v}
+      </span>
+    ))
+  const recent = [...d.items].reverse().slice(0, 6)
+  return (
+    <Section id="pp-3" n="3" title="How he gets out" note={d.note}>
+      <p className="text-sm">
+        {plural(d.outs, 'dismissal')} in the window · {d.in_first_10_balls} in his first 10 balls of an innings
+      </p>
+      <div className="mt-2">{chips(d.by_how)}</div>
+      <div className="mt-2">{chips(d.by_kind)}</div>
+      {d.patterns.length > 0 && (
+        <ul className="mt-3 list-disc space-y-1 pl-5 text-sm">
+          {d.patterns.map((p) => (
+            <li key={`${p.kind}${p.phase}`}>{p.text}</li>
+          ))}
+        </ul>
+      )}
+      {recent.length > 0 && (
+        <>
+          <p className="label mt-3 text-[10px] text-muted">Latest dismissals</p>
+          <ul className="mt-1 space-y-1 text-sm">
+            {recent.map((x) => (
+              <li key={x.evidence_id}>
+                {x.date} {x.competition}
+                {x.opponent ? ` v ${x.opponent}` : ''}: {x.how}
+                {x.bowler ? `, ${x.bowler}` : ''}
+                {x.bowler_kind ? ` (${x.bowler_kind})` : ''}, over {x.over}
+                {x.length ? ` · ${words(x.length)}` : ''}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Section>
+  )
+}
+
+function ZoneBlock({ title, z }: { title: string; z: ZoneSide }) {
+  if (!z.balls) return <p className="text-sm text-muted">{title}: no balls with location data.</p>
+  const top = [...z.zones].sort((a, b) => b.runs - a.runs).slice(0, 3)
+  return (
+    <div className="bg-surface p-3">
+      <p className="font-semibold">{title}</p>
+      <p className="text-xs text-muted">{z.label}</p>
+      <ul className="mt-1 space-y-0.5 text-sm">
+        {top.map((x) => (
+          <li key={x.zone}>
+            {x.name}: {plural(x.runs, 'run')}, {plural(x.sixes, 'six')}
+            {z.balls >= MIN_BALLS && x.run_share_pct != null ? ` (${n1(x.run_share_pct)}% of his runs)` : ''}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function LengthList({ title, rows, label }: { title: string; rows: LengthRow[]; label: string }) {
+  const shown = rows.filter((r) => r.balls > 0)
+  return (
+    <div>
+      <p className="font-semibold">{title}</p>
+      <p className="text-xs text-muted">{label}</p>
+      {shown.length ? (
+        <ul className="mt-1 space-y-0.5 text-sm">
+          {shown.map((r) => (
+            <li key={r.length ?? r.line}>
+              <span className="capitalize">{words(r.length ?? r.line ?? '')}</span>: {plural(r.runs, 'run')} off {plural(r.balls, 'ball')},{' '}
+              {plural(r.dots, 'dot')}
+              {r.balls >= MIN_BALLS && r.sr != null ? ` · SR ${n1(r.sr)}` : ''}
+              <Low balls={r.balls} />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-1 text-sm text-muted">No balls with location data.</p>
+      )}
+    </div>
+  )
+}
+
+function Zones4({ e }: { e: PackEvent }) {
+  const z = e.pack.sections['4_zones']
+  return (
+    <Section
+      id="pp-4"
+      n="4"
+      title="Where he scores"
+      note={`Location data covers ${z.balls_with_wagon} of his ${z.balls_faced} balls (not all competitions have it).`}
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        <ZoneBlock title="v pace" z={z.pace} />
+        <ZoneBlock title="v spin" z={z.spin} />
+      </div>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <LengthList title="By length" rows={z.by_length.rows} label={z.by_length.label} />
+        <LengthList title="By line" rows={z.by_line.rows} label={z.by_line.label} />
+      </div>
+    </Section>
+  )
+}
+
+function Options5({ e }: { e: PackEvent }) {
+  const o = e.pack.sections['5_options']
+  if (o.status !== 'ok') {
+    return (
+      <Section id="pp-5" n="5" title={`${e.opponent} bowling options`}>
+        <p className="text-sm text-muted">
+          No announced squad for {e.opponent} in our data
+          {o.note ? `: ${o.note}` : '.'}
+        </p>
+      </Section>
+    )
+  }
+  return (
+    <Section
+      id="pp-5"
+      n="5"
+      title={`${e.opponent} bowling options`}
+      note={`Announced squad: ${o.mapped ?? o.squad_size} of ${o.squad_size} players found in our data. Balls in the window; v him = all matches before the date, counts only.`}
+    >
+      <ul className="space-y-2">
+        {o.bowlers.map((b) => (
+          <li key={b.player_id} className="bg-surface p-3 text-sm">
+            <p className="font-semibold">
+              {b.name ?? `Player ${b.player_id}`} <span className="font-normal text-muted">{b.kind ?? 'kind not known'}</span>
+            </p>
+            <p>All T20: {bowlText(b.balls, b.wickets, b.economy)}</p>
+            {b.powerplay && b.powerplay.balls > 0 && <p>Powerplay: {bowlText(b.powerplay.balls, b.powerplay.wickets, b.powerplay.economy)}</p>}
+            {b.v_hand && b.v_hand.balls > 0 && (
+              <p>
+                v {b.v_hand.hand === 'L' ? 'left' : 'right'}-handers: {bowlText(b.v_hand.balls, b.v_hand.wickets, b.v_hand.economy)}
+              </p>
+            )}
+            <p className="text-muted">
+              v him:{' '}
+              {b.v_target.balls ? `${b.v_target.runs} runs off ${plural(b.v_target.balls, 'ball')}, ${b.v_target.outs} out` : 'never bowled to him'}
+            </p>
+          </li>
+        ))}
+      </ul>
+      {!!o.no_bowling?.length && (
+        <p className="mt-2 text-xs text-muted">Squad players with no bowling in the window: {o.no_bowling.map((x) => x.name).join(', ')}.</p>
+      )}
+      {o.no_data.length > 0 && <p className="mt-1 text-xs text-muted">No data in our sources: {o.no_data.join(', ')}.</p>}
+    </Section>
+  )
+}
+
+function Plan6({ e, plan, writing, templates }: { e: PackEvent; plan: PlayerPlanEvent | undefined; writing: boolean; templates: FieldTemplate[] }) {
+  const s: Section6 | null | undefined = plan?.section6
+  return (
+    <Section
+      id="pp-6"
+      n="6"
+      title="The plan"
+      note="Written by the model from sections 1-5 and 7-8 only. Code checked every number against the cited cells."
+    >
+      {!plan && (
+        <p role="status" className="bg-surface p-3 text-sm text-muted">
+          {e.model ? (writing ? 'The model is writing the plan. This takes up to 60 s.' : 'Waiting for the plan…') : 'Waiting for the result…'}
+        </p>
+      )}
+      {plan && !s && (
+        <div role="status" className="border border-amber p-3 text-sm">
+          <p className="label text-[11px] text-amber">{plan.reason === 'data_only' ? 'Data pack only' : 'No written plan'}</p>
+          <p className="mt-1">{plan.message ?? 'The data pack on this page is complete.'}</p>
+        </div>
+      )}
+      {s && (
+        <>
+          {plan?.cached && <p className="mb-2 text-xs text-muted">From an earlier run for the same match and data. Not counted.</p>}
+          {s.summary && <p className="text-[17px]">{s.summary.text}</p>}
+          <ul className="mt-3 space-y-2">
+            {s.items.map((it) => (
+              <li key={it.type} className="border-l-[3px] border-volt bg-surface p-3">
+                <p className="label text-[10px] text-volt">{S6_LABEL[it.type] ?? it.type}</p>
+                <p className="mt-1">{it.text}</p>
+                {it.type === 'field' && templates.length > 0 && (
+                  <p className="mt-1 text-xs text-muted">Field template: suggested, not this captain's data.</p>
+                )}
+                <p className="mt-1 text-[11px] text-muted">Evidence: {it.evidence.map((x) => x.cell_id).join(', ')}</p>
+              </li>
+            ))}
+          </ul>
+          {s.missing.length > 0 && (
+            <p className="mt-2 text-xs text-muted">
+              Not in this plan (no item passed the check, or not enough data): {s.missing.map((m) => S6_LABEL[m]).join('; ')}.
+            </p>
+          )}
+        </>
+      )}
+    </Section>
+  )
+}
+
+function Venue7({ e }: { e: PackEvent }) {
+  const v = e.pack.sections['7_venue']
+  const par = (p: typeof v.par_t20i) =>
+    p.innings ? `${p.average != null ? `average ${n1(p.average)} ` : ''}from ${plural(p.innings, 'innings')}` : 'no innings'
+  const ps = v.pace_spin
+  return (
+    <Section id="pp-7" n="7" title={v.name ?? e.venue} note={v.city ? `${v.city}${v.country ? `, ${v.country}` : ''}` : undefined}>
+      <ul>
+        <Row label="First innings, T20I">{par(v.par_t20i)}</Row>
+        <Row label="First innings, last 5 years">
+          {par(v.par_recent)}
+          {Object.keys(v.par_recent.competitions).length > 0 && (
+            <span className="text-muted">
+              {' '}
+              (
+              {Object.entries(v.par_recent.competitions)
+                .map(([k, c]) => `${k} ${c}`)
+                .join(', ')}
+              )
+            </span>
+          )}
+        </Row>
+        <Row label="Chasing side won">
+          {v.chase.chase_wins} of {plural(v.chase.results, 'result')} since {v.chase.window_from}
+        </Row>
+        <Row label="Pace">{bowlText(ps.pace.balls, ps.pace.wickets, ps.pace.economy)}</Row>
+        <Row label="Spin">{bowlText(ps.spin.balls, ps.spin.wickets, ps.spin.economy)}</Row>
+        <Row label="Dew">
+          likely in {v.dew.dew_likely} of {`${v.dew.night_matches} night match${v.dew.night_matches === 1 ? '' : 'es'}`}{' '}
+          <span className="text-muted">({v.dew.label})</span>
+        </Row>
+      </ul>
+      <PastReportsBlock r={v.past_reports} />
+    </Section>
+  )
+}
+
+function Unknown8({ e }: { e: PackEvent }) {
+  const u = e.pack.sections['8_unknown']
+  return (
+    <Section id="pp-8" n="8" title="What we do not know" note={u.data_to ? `Our data ends ${u.data_to}.` : undefined}>
+      <ul className="list-disc space-y-1 pl-5 text-sm">
+        {u.items.map((x) => (
+          <li key={x}>{x}</li>
+        ))}
+      </ul>
+    </Section>
+  )
+}
+
+function ReportList({ items }: { items: Reports9['items'] }) {
+  return (
+    <ul className="mt-2 space-y-2">
+      {items.map((r) => (
+        <li key={r.url} className="bg-surface p-3 text-sm">
+          <a href={r.url} target="_blank" rel="noopener noreferrer" className="font-semibold underline">
+            {r.headline}
+          </a>
+          <p className="mt-0.5 text-xs text-muted">
+            {r.source} {r.kind} · {r.date}
+            {r.competition ? ` · ${r.competition}` : ''}
+            {r.why.length ? ` · ${r.why.join(', ')}` : ''}
+          </p>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function Reports9View({ r }: { r: Reports9 | undefined }) {
+  return (
+    <Section id="pp-9" n="9" title="Match reports" note={r?.source}>
+      {!r ? (
+        <p className="text-sm text-muted">Match reports are not available on this server.</p>
+      ) : (
+        <>
+          <p className={`label text-[11px] ${r.status === 'found' ? 'text-volt' : 'text-amber'}`}>{r.label}</p>
+          {r.quote && (
+            <figure className="mt-3 border-l-[3px] border-volt pl-3">
+              <blockquote className="text-[17px]">“{r.quote.text}”</blockquote>
+              <figcaption className="mt-1 text-xs text-muted">
+                <a href={r.quote.url} target="_blank" rel="noopener noreferrer" className="underline">
+                  {r.quote.source}: {r.quote.headline}
+                </a>
+              </figcaption>
+            </figure>
+          )}
+          {r.items.length > 0 && <ReportList items={r.items} />}
+          {r.background.length > 0 && (
+            <>
+              <p className="label mt-3 text-[10px] text-muted">{r.background_label}</p>
+              <ReportList items={r.background} />
+            </>
+          )}
+        </>
+      )}
+    </Section>
+  )
+}
+
+const NAV = ['1 Snapshot', '2 Kinds', '3 Outs', '4 Zones', '5 Bowlers', '6 Plan', '7 Ground', '8 Unknown', '9 Reports']
+
+export default function PlayerPackView({ e, plan, writing }: { e: PackEvent; plan: PlayerPlanEvent | undefined; writing: boolean }) {
+  return (
+    <div className="mt-6">
+      <p className="label text-[11px] text-muted">
+        {e.competition} · v {e.opponent} · {e.venue} · {e.date}
+      </p>
+      <h2 className="display mt-1 text-[36px] uppercase lg:text-[56px]">{e.player}</h2>
+      <nav aria-label="Plan sections" className="scroll-x -mx-4 mt-2 flex gap-2 px-4 lg:mx-0 lg:px-0">
+        {NAV.map((x, i) => (
+          <a key={x} href={`#pp-${i + 1}`} className="label flex h-11 shrink-0 items-center border border-line-strong px-3 text-[11px]">
+            {x}
+          </a>
+        ))}
+      </nav>
+      <Snapshot1 e={e} />
+      <Matchups2 e={e} />
+      <Dismissals3 e={e} />
+      <Zones4 e={e} />
+      <Options5 e={e} />
+      <Plan6 e={e} plan={plan} writing={writing} templates={e.field_templates} />
+      <Venue7 e={e} />
+      <Unknown8 e={e} />
+      <Reports9View r={e.pack.sections['9_reports']} />
+    </div>
+  )
+}

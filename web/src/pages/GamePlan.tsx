@@ -3,20 +3,28 @@
 // model writes the whole plan from the inputs (since 5 Dec 2026), each item with its evidence cells, and code checks
 // every number. When the model is off or fails, the plan is the data-only version (rules) and is not counted.
 // Parts: web/src/gameplan/ (form, wait steps, plan cards, data view, notices).
+// Tab "Player plan" (?tab=player): a plan against one batter, web/src/gameplan/PlayerPlan.tsx.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { getFresh, useApi } from '../lib/api'
 import { useAuth } from '../lib/auth'
-import { Empty, Page } from '../components/ui'
+import { Empty, Page, SubTabs } from '../components/ui'
 import DataView, { XiNotice } from '../gameplan/DataView'
 import { ErrorNotice, PlanNotice, QuotaNotice, RequestNotice } from '../gameplan/Notices'
 import PlanCards from '../gameplan/PlanCards'
 import PlanForm from '../gameplan/PlanForm'
+import PlayerPlan from '../gameplan/PlayerPlan'
 import Questions, { questionsFromEvents } from '../gameplan/Questions'
 import WaitSteps from '../gameplan/WaitSteps'
 import { readStream, type ErrorEvent, type InputsEvent, type Options, type PlanEvent, type PlanRequest, type StreamEvent } from '../gameplan/types'
 
 type Stop = { kind: 'quota' } | { kind: 'request'; status: number | null; message: string }
+
+type Tab = 'team' | 'player'
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'team', label: 'Team plan' },
+  { id: 'player', label: 'Player plan' },
+]
 
 const EMPTY_FORM: PlanRequest = { own_team: '', opponent: '', venue: '', date: '' }
 
@@ -38,6 +46,9 @@ export default function GamePlan() {
   const [dataOnly, setDataOnly] = useState(false)
   const [pageIds, setPageIds] = useState<Record<string, number>>({})
   const abort = useRef<AbortController | null>(null)
+  const [params, setParams] = useSearchParams()
+  const tab: Tab = params.get('tab') === 'player' ? 'player' : 'team'
+  const setTab = (t: Tab) => setParams(t === 'player' ? { tab: 'player' } : {}, { replace: true })
 
   useEffect(() => () => abort.current?.abort(), [])
 
@@ -112,18 +123,28 @@ export default function GamePlan() {
   return (
     <Page className="py-6">
       <p className="label text-[11px] text-volt">Game plan</p>
-      <h1 className="display mt-2 text-[44px] uppercase lg:text-[80px]">Plan a match</h1>
-      <p className="mt-2 max-w-[760px] text-muted">
-        Pick the opponent, the ground and the match date. Crease reads only data from before that date: their likely XI,
-        where each batter is weakest, their bowlers by phase, and the ground’s record.
-      </p>
+      <h1 className="display mt-2 text-[44px] uppercase lg:text-[80px]">{tab === 'player' ? 'Plan v a batter' : 'Plan a match'}</h1>
+      <div className="mt-3">
+        <SubTabs tabs={TABS} active={tab} onChange={setTab} />
+      </div>
+      {tab === 'team' && (
+        <p className="mt-4 max-w-[760px] text-muted">
+          Pick the opponent, the ground and the match date. Crease reads only data from before that date: their likely XI,
+          where each batter is weakest, their bowlers by phase, and the ground’s record.
+        </p>
+      )}
       {ready && !user ? (
         <div className="mt-6 bg-surface p-5">
           <p>Sign in to make a game plan.</p>
-          <Link to="/signin?next=/gameplan" className="display mt-3 inline-flex h-12 items-center bg-volt px-5 text-[22px] text-ink uppercase">
+          <Link
+            to={`/signin?next=${encodeURIComponent(tab === 'player' ? '/gameplan?tab=player' : '/gameplan')}`}
+            className="display mt-3 inline-flex h-12 items-center bg-volt px-5 text-[22px] text-ink uppercase"
+          >
             Sign in
           </Link>
         </div>
+      ) : tab === 'player' ? (
+        <PlayerPlan options={options.data} quota={game_plans} refresh={refresh} />
       ) : (
         <>
           <PlanForm
@@ -143,31 +164,35 @@ export default function GamePlan() {
         </>
       )}
 
-      {stop?.kind === 'quota' && <QuotaNotice limit={game_plans?.limit ?? null} onDataOnly={() => submit(true)} />}
-      {stop?.kind === 'request' && <RequestNotice status={stop.status} message={stop.message} />}
+      {tab === 'team' && (
+        <>
+          {stop?.kind === 'quota' && <QuotaNotice limit={game_plans?.limit ?? null} onDataOnly={() => submit(true)} />}
+          {stop?.kind === 'request' && <RequestNotice status={stop.status} message={stop.message} />}
 
-      {started && !stop && (
-        <WaitSteps
-          inputsMs={inputs ? inputs.ms : null}
-          inputsAt={inputsAt}
-          model={inputs?.model ?? !dataOnly}
-          analyst={!!inputs?.analyst}
-          finished={!!plan}
-          failed={!!failed || (!busy && !plan)}
-          totalMs={plan ? plan.ms : null}
-        />
-      )}
-      {inputs?.analyst && <Questions items={asked} live={busy && !plan} />}
-      {inputs && <XiNotice e={inputs} />}
-      {plan && <PlanNotice e={plan} onRetry={() => submit(false)} />}
-      {failed && <ErrorNotice e={failed} onRetry={() => submit(false)} />}
-      {plan && inputs && <PlanCards plan={plan.plan} inputs={inputs} pageIds={pageIds} />}
-      {inputs && <DataView e={inputs} />}
+          {started && !stop && (
+            <WaitSteps
+              inputsMs={inputs ? inputs.ms : null}
+              inputsAt={inputsAt}
+              model={inputs?.model ?? !dataOnly}
+              analyst={!!inputs?.analyst}
+              finished={!!plan}
+              failed={!!failed || (!busy && !plan)}
+              totalMs={plan ? plan.ms : null}
+            />
+          )}
+          {inputs?.analyst && <Questions items={asked} live={busy && !plan} />}
+          {inputs && <XiNotice e={inputs} />}
+          {plan && <PlanNotice e={plan} onRetry={() => submit(false)} />}
+          {failed && <ErrorNotice e={failed} onRetry={() => submit(false)} />}
+          {plan && inputs && <PlanCards plan={plan.plan} inputs={inputs} pageIds={pageIds} />}
+          {inputs && <DataView e={inputs} />}
 
-      {!started && !stop && user && (
-        <div className="mt-8">
-          <Empty>Pick the teams, the ground and the date, then press Make plan.</Empty>
-        </div>
+          {!started && !stop && user && (
+            <div className="mt-8">
+              <Empty>Pick the teams, the ground and the date, then press Make plan.</Empty>
+            </div>
+          )}
+        </>
       )}
     </Page>
   )
