@@ -1,6 +1,9 @@
 """Run a command with the local database, no model and no keys. Nothing here can reach Neon or a paid model.
 
     api/.venv/Scripts/python.exe api/scripts/local_env.py serve        the API on port 8000
+    api/.venv/Scripts/python.exe api/scripts/local_env.py serve --replay   the same, model turns from recordings only
+                                     (LLM_REPLAY=replay: no model, $0; a missing recording is an error, never a model
+                                     call; REPLAY_DELAY_S and LLM_REPLAY_DIR from the environment are kept)
     api/.venv/Scripts/python.exe api/scripts/local_env.py test [args]  all tests
 Make the local database first: db/local_db.py.
 """
@@ -30,6 +33,9 @@ def main() -> int:
     os.chdir(api)
     if sys.argv[1:2] == ["serve"]:
         import uvicorn
+
+        if "--replay" in sys.argv[2:]:
+            os.environ["LLM_REPLAY"] = "replay"
         uvicorn.run("app.main:app", host="127.0.0.1", port=8000)
         return 0
     if sys.argv[1:2] == ["test"]:

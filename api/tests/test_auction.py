@@ -354,3 +354,76 @@ def test_admin_cannot_activate_the_derived_pool_after_an_official_upload():
     finally:
         app.dependency_overrides.pop(get_conn, None)
         app.dependency_overrides.pop(accounts.current_user, None)
+
+
+# ---------------------------------------------------------------- W-19: the official list as the pool
+
+def test_upload_keeps_the_official_set_order():
+    rows = pool_mod.parse_upload("name,overseas,role,set_no,set_code,list_sr_no\n" + "\n".join(
+        f"Player Zz{i},no,bowler,{1 + i // 8},FA{1 + i // 8},{i + 1}" for i in range(24)))
+    assert rows[0]["set_no"] == 1 and rows[0]["set_code"] == "FA1" and rows[23]["list_sr_no"] == 24
+    assert rows[23]["set_no"] == 3
+    with pytest.raises(pool_mod.PoolError):
+        pool_mod.parse_upload("name,overseas,role,set_no\n" + "\n".join(f"P Zz{i},no,bowler,x" for i in range(24)))
+
+
+def test_official_links_come_from_the_link_file_only(tmp_path):
+    from app.auction import official
+
+    head = "name,overseas,role,player_id,set_no,set_code,list_sr_no\n"
+    body = [f"Filler Zz{i},no,bowler,,1,FA1,{i + 1}" for i in range(24)]
+    (tmp_path / "list.csv").write_text(head + "\n".join(body + ["Heinrich Klaasen,yes,keeper,,2,WK1,25"]))
+    rows, facts = official.read_rows(tmp_path / "list.csv", tmp_path / "missing.csv")
+    assert facts["linked_file"] is None and rows[-1]["player_id"] is None
+    assert pool_mod.link_upload(rows, by_name=False) and rows[-1]["player_id"] is None  # no link by name
+    (tmp_path / "linked.csv").write_text("list_sr_no,player_id,method\n3,12345,name+dob\n")
+    rows, facts = official.read_rows(tmp_path / "list.csv", tmp_path / "linked.csv")
+    assert facts["links_from_w5"] == 1 and rows[2]["player_id"] == 12345
+    (tmp_path / "bad.csv").write_text("list_sr_no,player_id\n3,12345\n4,12345\n")
+    with pytest.raises(pool_mod.PoolError):
+        official.read_rows(tmp_path / "list.csv", tmp_path / "bad.csv")
+    (tmp_path / "bad.csv").write_text("list_sr_no,player_id\n999,12345\n")
+    with pytest.raises(pool_mod.PoolError):
+        official.read_rows(tmp_path / "list.csv", tmp_path / "bad.csv")
+
+
+def test_official_check_finds_players_outside_the_list():
+    from app.auction import official
+
+    rows = [{"name": "A"}, {"name": "B"}]
+    good = [{"id": 1, "name": "A", "set_no": 1, "set_code": "BA1"}, {"id": 2, "name": "B", "set_no": 1, "set_code": "BA1"}]
+    assert official.check(good, rows) == []
+    assert official.check([*good[:1], {"id": 3, "name": "Travis Head", "set_no": 1, "set_code": "BA1"}], rows)
+    assert official.check([good[0], {**good[1], "set_no": None}], rows)
+
+
+@pytest.mark.skipif(not __import__("app.auction.official", fromlist=["x"]).OFFICIAL_CSV.exists(),
+                    reason="no official list in the data folder")
+def test_the_official_pool_has_only_the_282_and_their_sets():
+    from app.analyst import auction as aa
+    from app.auction import official
+
+    built = official.build()
+    players = built["players"]
+    names = {r["name"] for r in official.read_rows()[0]}
+    assert len(players) == len(names) == 282 and {p["name"] for p in players} == names
+    assert all(p["set_no"] and p["set_code"] for p in players)
+    assert built["facts"]["sets"] == 39 and built["facts"]["linked"] >= 153
+    # the assistant's sources hold no player outside the list as "not available" (that note is for the derived pool)
+    w = aa.load_world("SRH", {"pool_version": 9, "source": "upload", "players": players})
+    assert not any(o.get("status", "").startswith("not available") for o in w.others.values())
+    plans = plans_mod.make_all({"pool_version": 9, "source": "upload", "players": players})
+    ids = {p["id"] for p in players}
+    assert all(t["player_id"] in ids for plan in plans.values() for t in plan["targets"])
+
+
+def test_a_date_of_birth_link_skips_the_country_check():
+    """W-5: Nikhil Chaudhary is Australian on the official list and India in core_player; the date of birth agrees."""
+    def rows():
+        return pool_mod.parse_upload(_csv("Nikhil Chaudhary,yes,allrounder,646,1", "Wrong Id,no,batter,999999999,1"))
+    r = rows()
+    pool_mod.link_upload(r, by_name=False)
+    assert r[0]["player_id"] is None
+    r = rows()
+    unlinked = pool_mod.link_upload(r, by_name=False, trusted={646, 999999999})
+    assert r[0]["player_id"] == 646 and r[0]["overseas"] and "Wrong Id" in unlinked  # an id not in the data stays out

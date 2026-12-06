@@ -1,0 +1,224 @@
+"""The player pool for one fixture, the default teams (H2H and GL), swaps, and the India pool list (W-22).
+
+Sources: the fixture from `ref_fixtures`; the squads only from the mapped squad file (squads.py); every number from
+SQL on the warehouse (points.py), with data before the match date only. No model.
+The pool of a fixture is cached for each data version and squad file.
+"""
+from __future__ import annotations
+
+import datetime as dt
+from functools import lru_cache
+
+from app.data.version import data_version
+from app.data.warehouse import Warehouse, page_warehouse
+from app.fantasy import team as tm
+from app.fantasy.points import history_points, match_counts, roles_as_of
+from app.fantasy.rules import load_rules, rules_label
+from app.fantasy.squads import NO_SOURCE, file_stamp, load_squads
+
+LAST_N = 10          # projection window: the last 10 matches (all T20 competitions in the data)
+MIN_MATCHES = 3      # under 3 matches: "no data", not in the default team
+GL_MIN_MATCHES = 6   # GL score only from 6 matches
+LEAGUE_OF_COMPETITION = {4: "BBL", 9: "SA20", 1: "T20I"}
+NO_DATA_FEW = "no data: fewer than 3 matches in our data"
+PROJECTION_TEXT = ("Projection = average fantasy points in the last 10 matches (all T20 competitions in our data). "
+                   "Floor = 20th percentile. Ceiling = 80th percentile. GL score = ceiling, only with 6 or more "
+                   "matches.")
+INDIA_POOL_NOTE = "India has not named its T20I squad. This is a pool of players, not a team."
+
+
+class FixtureError(LookupError):
+    pass
+
+
+def fixture(fixture_id: int, wh: Warehouse | None = None) -> dict:
+    wh = wh or page_warehouse()
+    rows = wh.query("""
+SELECT f.fixture_id, f.league, f.competition_id, f.season_key, f.match_date, f.local_start_time, f.match_no,
+       f.team1_name, f.team2_name, f.team1_id, f.team2_id, f.venue_name, f.venue_id, f.source_url
+FROM ref_fixtures f WHERE f.fixture_id = :f AND f.row_type = 'match' AND NOT f.is_placeholder""",
+                    {"f": int(fixture_id)}).dicts()
+    if not rows:
+        raise FixtureError(f"No fixture {fixture_id}.")
+    return rows[0]
+
+
+def next_fixture_id(today: str | None = None, wh: Warehouse | None = None) -> int:
+    """The first BBL fixture on or after today where both teams are in the squad file."""
+    wh = wh or page_warehouse()
+    today = today or dt.date.today().isoformat()
+    squads = load_squads("BBL")
+    for r in wh.query("""
+SELECT fixture_id, team1_name, team2_name FROM ref_fixtures
+WHERE competition_id = 4 AND row_type = 'match' AND NOT is_placeholder AND match_date >= :today
+ORDER BY match_date, fixture_id""", {"today": today}).dicts():
+        if r["team1_name"] in squads and r["team2_name"] in squads:
+            return r["fixture_id"]
+    raise FixtureError("No coming BBL fixture with both squads in the squad file.")
+
+
+def _player(row: dict, side: str, team: str, counts: dict, roles: dict, hist: dict) -> dict:
+    pid = row["player_id"]
+    base = {"player_id": pid, "name": row["player"], "side": side, "team": team, "is_captain": row["is_captain"],
+            "role": None, "n_matches": 0, "last_match_date": None, "last_competition": None, "last5": [],
+            "projection": None, "floor": None, "ceiling": None, "gl_score": None, "label": row["label"]}
+    if pid is None:
+        return base
+    c = counts.get(pid) or {}
+    n = int(c.get("n_matches") or 0)
+    points = [h["total"] for h in hist.get(pid, [])]
+    base.update({
+        "role": (roles.get(pid) or {}).get("role") or "BAT",
+        "n_matches": n, "last_match_date": c.get("last_match_date"), "last_competition": c.get("last_competition"),
+        "last5": points[:5],
+        **tm.projection(points, n, min_matches=MIN_MATCHES, gl_min_matches=GL_MIN_MATCHES),
+    })
+    if n < MIN_MATCHES:
+        base["label"] = NO_DATA_FEW
+    return base
+
+
+def _players_for(ids: list[int], before: str, rules: dict, wh: Warehouse) -> tuple[dict, dict, dict]:
+    if not ids:
+        return {}, {}, {}
+    counts = match_counts(ids, before, wh=wh)
+    roles = roles_as_of(ids, before, rules=rules, wh=wh)
+    hist: dict[int, list[dict]] = {}
+    for h in history_points(ids, before, LAST_N, rules=rules, wh=wh):  # newest first for each player
+        hist.setdefault(h["player_id"], []).append(h)
+    return counts, roles, hist
+
+
+@lru_cache(maxsize=32)
+def _pool_cached(fixture_id: int, version: str, squad_stamp: str) -> dict:
+    wh = page_warehouse()
+    rules = load_rules()
+    fx = fixture(fixture_id, wh)
+    league = LEAGUE_OF_COMPETITION.get(fx["competition_id"], fx["league"])
+    squads = load_squads(league)
+    missing = [t for t in (fx["team1_name"], fx["team2_name"]) if t not in squads]
+    if missing:
+        raise FixtureError(f"No squad rows for {', '.join(missing)} in the squad file.")
+    before = str(fx["match_date"])
+    rows = [(r, side, fx[f"{side}_name"]) for side in ("team1", "team2") for r in squads[fx[f"{side}_name"]]]
+    ids = sorted({r["player_id"] for r, _, _ in rows if r["player_id"] is not None})
+    counts, roles, hist = _players_for(ids, before, rules, wh)
+    players = [_player(r, side, team, counts, roles, hist) for r, side, team in rows]
+    data_to = wh.query("SELECT MAX(match_date) FROM matches WHERE match_date < :d", {"d": before}).scalar()
+    return {"fixture": fx, "as_of": before, "data_to": str(data_to) if data_to else None,
+            "data_version": version, "players": players,
+            "history": {pid: [{k: h[k] for k in ("match_id", "match_date", "team_id", "role", "total")}
+                              for h in hs] for pid, hs in hist.items()}}
+
+
+def get_pool(fixture_id: int) -> dict:
+    """The cached pool. Do not change the dict: build new dicts for answers."""
+    return _pool_cached(int(fixture_id), data_version(), file_stamp())
+
+
+# ---------------------------------------------------------------- answers
+
+def _side_names(fx: dict) -> dict:
+    return {"team1": fx["team1_name"], "team2": fx["team2_name"]}
+
+
+def _team_view(by_id: dict, ids: list[int] | None, captain, vice, rules: dict) -> dict | None:
+    if ids is None:
+        return None
+    players = [by_id[i] for i in ids]
+    return {"player_ids": list(ids), "captain": captain, "vice_captain": vice,
+            "projected_points": tm.team_total(players, captain, vice, lambda p: p["projection"],
+                                              rules["multipliers"]),
+            "gl_points": tm.team_total(players, captain, vice, tm.gl_pick_score, rules["multipliers"]),
+            "role_counts": tm.role_counts(players), "side_counts": tm.side_counts(players),
+            "no_data_players": [i for i in ids if by_id[i]["projection"] is None]}
+
+
+def _rules_view(rules: dict, max_per_side: int) -> dict:
+    return {"version": rules["version"], "label": rules_label(rules), "role_limits": rules["team"]["role_limits"],
+            "max_per_side": max_per_side, "multipliers": rules["multipliers"], "projection": PROJECTION_TEXT}
+
+
+def _public_players(pool: dict) -> list[dict]:
+    return [dict(p) for p in pool["players"]]
+
+
+def default_teams(fixture_id: int, max_per_side: int | None = None) -> dict:
+    rules = load_rules()
+    max_per_side = int(max_per_side or rules["team"]["max_per_side"])
+    pool = get_pool(fixture_id)
+    by_id = {p["player_id"]: p for p in pool["players"] if p["player_id"] is not None}
+    limits = rules["team"]["role_limits"]
+    proj = lambda p: p["projection"]  # noqa: E731
+    h2h_ids = tm.best_team(pool["players"], proj, limits, max_per_side)
+    gl_ids = tm.best_team(pool["players"], tm.gl_pick_score, limits, max_per_side)
+    notes = []
+    h2h = gl = None
+    if h2h_ids is None:
+        notes.append("Not enough players with data to make a team that keeps the team rules.")
+    else:
+        c, v = tm.captains([by_id[i] for i in h2h_ids], proj)
+        h2h = _team_view(by_id, h2h_ids, c, v, rules)
+        differ = len(set(gl_ids or []) - set(h2h_ids))
+        same = gl_ids is None or differ < 2
+        g_ids = h2h_ids if same else gl_ids
+        gc, gv = tm.captains([by_id[i] for i in g_ids], tm.gl_pick_score)
+        gl = {**_team_view(by_id, g_ids, gc, gv, rules), "same_as_h2h": same, "differs_by": 0 if same else differ,
+              "note": "GL team = H2H team (fewer than 2 players differ)." if same else None}
+    n_no_data = sum(1 for p in pool["players"] if p["projection"] is None)
+    if n_no_data:
+        notes.append(f"{n_no_data} of {len(pool['players'])} squad players have no data. They are not in the "
+                     "default team. You can swap them in.")
+    return {"fixture": pool["fixture"], "as_of": pool["as_of"], "data_to": pool["data_to"],
+            "data_version": pool["data_version"], "rules": _rules_view(rules, max_per_side),
+            "players": _public_players(pool), "h2h": h2h, "gl": gl, "notes": notes}
+
+
+def swap_team(fixture_id: int, team_ids: list[int], out_id: int, in_id: int, captain: int | None,
+              vice: int | None, max_per_side: int | None = None) -> dict:
+    """Raises team.SwapError (the rule and a message) when the swap breaks a rule."""
+    rules = load_rules()
+    max_per_side = int(max_per_side or rules["team"]["max_per_side"])
+    pool = get_pool(fixture_id)
+    by_id = {p["player_id"]: p for p in pool["players"] if p["player_id"] is not None}
+    done = tm.swap(by_id, team_ids, out_id, in_id, captain, vice, rules["team"]["role_limits"], max_per_side,
+                   _side_names(pool["fixture"]))
+    notes = []
+    if by_id[in_id]["projection"] is None:
+        notes.append(f"{by_id[in_id]['name']}: {by_id[in_id]['label'] or NO_DATA_FEW}. "
+                     "This player adds 0 to the projected points.")
+    return {"fixture_id": pool["fixture"]["fixture_id"], "rules": _rules_view(rules, max_per_side),
+            "swapped": {"out": out_id, "in": in_id},
+            "team": _team_view(by_id, done["ids"], done["captain"], done["vice_captain"], rules), "notes": notes}
+
+
+# ---------------------------------------------------------------- India pool (list only)
+
+INDIA_POOL_DATE = "2026-12-22"  # 1st T20I v Sri Lanka, Rajkot (ref_fixtures)
+
+
+@lru_cache(maxsize=4)
+def _india_cached(before: str, version: str) -> dict:
+    wh = page_warehouse()
+    rules = load_rules()
+    start = (dt.date.fromisoformat(before) - dt.timedelta(days=365)).isoformat()
+    rows = wh.query("""
+SELECT pm.player_id, p.scorecard_name AS name, COUNT(*) AS t20i_last_12_months, MAX(pm.match_date) AS last_t20i
+FROM core_player_match pm JOIN teams t ON t.team_id = pm.team_id JOIN core_player p ON p.player_id = pm.player_id
+WHERE t.name = 'India' AND t.is_international AND pm.competition_id = 1
+  AND pm.match_date >= :start AND pm.match_date < :before
+GROUP BY pm.player_id, p.scorecard_name""", {"start": start, "before": before}).dicts()
+    ids = [r["player_id"] for r in rows]
+    counts, roles, hist = _players_for(ids, before, rules, wh)
+    players = []
+    for r in rows:
+        p = _player({"player": r["name"], "player_id": r["player_id"], "is_captain": False, "label": None},
+                    "team1", "India", counts, roles, hist)
+        players.append({**p, "t20i_last_12_months": r["t20i_last_12_months"], "last_t20i": r["last_t20i"]})
+    players.sort(key=lambda p: (p["projection"] is None, -(p["projection"] or 0), p["name"] or ""))
+    return {"as_of": before, "window": f"T20I for India from {start} to the day before {before}",
+            "note": INDIA_POOL_NOTE, "players": players, "data_version": version}
+
+
+def india_pool(before: str = INDIA_POOL_DATE) -> dict:
+    return _india_cached(before, data_version())

@@ -37,6 +37,7 @@ test('a guest sees Sign in, and /admin asks for sign-in', async ({ page }) => {
 
 test('sign up shows the quota bar and the account page', async ({ page }) => {
   test.skip(test.info().project.name !== 'desktop', 'sign-up is limited to 5 an hour per IP')
+  test.skip(!process.env.E2E_INVITE_CODE, 'no invite_codes table in this database (run db/migrate.py)')
   const email = `e2e-new-${Date.now()}@crease.test`
   await page.goto('/signup')
   await page.getByLabel('Email').fill(email)
@@ -44,6 +45,12 @@ test('sign up shows the quota bar and the account page', async ({ page }) => {
   await page.getByRole('button', { name: 'Create account' }).click()
   await expect(page.getByRole('alert')).toContainText('at least 8 characters')
   await page.getByLabel('Password').fill(`e2e-${Date.now()}-pass`)
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await expect(page.getByRole('alert')).toHaveText('Enter your invite code.')
+  await page.getByLabel('Invite code').fill('ZZZZ-ZZZZ-ZZZZ')
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await expect(page.getByRole('alert')).toHaveText('This invite code is not valid.')
+  await page.getByLabel('Invite code').fill(process.env.E2E_INVITE_CODE!)
   await page.getByRole('button', { name: 'Create account' }).click()
   await expect(page.getByText('10 of 10 new questions left today')).toBeVisible()
   await page.getByRole('link', { name: 'My account' }).filter({ visible: true }).click()
@@ -91,4 +98,22 @@ test('an admin sees data health and the review queue', async ({ page, context })
   await expect(item.getByRole('alert')).toContainText("table 'player_sixes' is not allowed")
   await noSidewaysScroll(page)
   await shot(page, 'admin')
+})
+
+test('an admin makes an invite code, sees it once, and withdraws it', async ({ page, context }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough: each run adds a code')
+  test.skip(!process.env.E2E_INVITE_CODE, 'no invite_codes table in this database (run db/migrate.py)')
+  await useSession(context, process.env.E2E_ADMIN_SESSION!)
+  await page.goto('/admin')
+  const name = `e2e panel ${Date.now()}`
+  await page.getByLabel('Name of the person').fill(name)
+  await page.getByRole('button', { name: 'Make code' }).click()
+  await expect(page.getByRole('status')).toContainText(`Invite code made for ${name}`)
+  await expect(page.locator('code').filter({ hasText: /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/ })).toBeVisible()
+  const row = page.getByRole('row').filter({ hasText: name })
+  await expect(row).toContainText('Open')
+  await row.getByRole('button', { name: 'Withdraw' }).click()
+  await expect(page.getByRole('status')).toContainText(`The code for ${name} is withdrawn.`)
+  await expect(row).toContainText('Withdrawn')
+  await noSidewaysScroll(page)
 })

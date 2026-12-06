@@ -90,7 +90,8 @@ LIMITS = [
     "There are no Afghanistan matches (Cricsheet does not publish them). The Indian state leagues have facts "
     "and scorecards only, with no ball-by-ball data.",
     "About 35% of 2026 balls have no bowler style (1,622 players).",
-    "The 2027 auction pool is derived until the official list is out. Prices are ranges, not promises.",
+    "The 2027 auction pool is the official IPL list of 3 Dec 2026 (282 players). Players with no match in our data "
+    "are marked 'no match data in Crease'. Prices are ranges, not promises.",
     "Commentary tags are rule-based and have no gold set yet. The app says \"mentioned in commentary\", "
     "never \"measured\".",
     "Dew is estimated from reanalysis weather (ERA5 or NASA POWER), not measured at the ground.",

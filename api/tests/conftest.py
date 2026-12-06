@@ -6,6 +6,8 @@ is not used (tests swap in fakes). Set TEST_MODEL_PROVIDER=GEMINI (or ANTHROPIC)
 import os
 
 os.environ["MODEL_PROVIDER"] = os.environ.get("TEST_MODEL_PROVIDER", "OFF")
+# Sign-up needs an invite code in the app (W-24b). Most tests sign up freely; test_invites.py turns the rule on.
+os.environ.setdefault("INVITE_REQUIRED", "off")
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

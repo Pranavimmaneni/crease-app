@@ -84,6 +84,7 @@ export type QuotaMap = Record<QuotaRole, number | null>
 export interface SettingValues {
   quota_ask: QuotaMap
   quota_game_plan: QuotaMap
+  quota_auction_assistant: QuotaMap
   daily_cap_usd: number
   auction_require_review: boolean
   agent_gameplan_analyst: boolean
@@ -99,6 +100,37 @@ export interface AdminSettingsResponse {
   editable: boolean
   spend_today_usd: number
   timezone: string
+  /** Spend and held money against the daily cap (plan v3 W-60). alert = 50% or more, or no spend table. */
+  spend?: SpendStatus
+}
+
+export interface SpendStatus {
+  spent_usd: number
+  held_usd: number
+  cap_usd: number
+  share: number
+  alert: boolean
+  reason: string | null
+}
+
+/** One invite code (plan v3 W-24b). The list never has the code: it is shown once, when it is made. */
+export interface InviteRow {
+  invite_id: number
+  name: string
+  created_at: string
+  used_at: string | null
+  used_by_email: string | null
+  revoked_at: string | null
+  state: 'open' | 'used' | 'revoked'
+}
+
+export interface AdminInvitesResponse {
+  invites: InviteRow[]
+}
+
+export interface InviteMade {
+  invite_id: number
+  code: string
 }
 
 export interface SpendDay {

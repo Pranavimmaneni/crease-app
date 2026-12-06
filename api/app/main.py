@@ -3,10 +3,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Response
 
+from app import limits
 from app.ask.runner import close_ask_pool
 from app.data import warehouse
 from app.db import close_pool, connection
-from app.routers import admin, admin_ops, ask, auction, auth, gameplan, info, pages
+from app.routers import admin, admin_ops, ask, auction, auth, fantasy, gameplan, info, pages
 
 
 @asynccontextmanager
@@ -18,6 +19,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Crease API", lifespan=lifespan)
+app.add_middleware(limits.LimitsMiddleware)  # pure ASGI: 3 plans / 6 Ask at once, 30 POST a minute per user
 app.include_router(pages.router)
 app.include_router(ask.router)
 app.include_router(auth.router)
@@ -26,6 +28,7 @@ app.include_router(admin_ops.router)
 app.include_router(gameplan.router)
 app.include_router(auction.router)
 app.include_router(auction.admin)
+app.include_router(fantasy.router)
 app.include_router(info.router)
 
 

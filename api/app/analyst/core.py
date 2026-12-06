@@ -42,11 +42,13 @@ class Budget:
     usage: Usage = field(default_factory=Usage)
     models: list[str] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
+    slot: object | None = None  # app/llm/spend.RunSlot: counts planner turns and sub-questions (W-7b)
 
     def take(self, n: int) -> int:
-        """How many of n questions may still run."""
+        """How many of n questions may still run. With a slot, the money limit counts the planner's own turns too."""
         with self.lock:
-            free = max(0, min(n, self.max_questions - self.asked)) if self.usd < self.max_usd else 0
+            spent = self.slot.spent_usd if self.slot is not None else self.usd
+            free = max(0, min(n, self.max_questions - self.asked)) if spent < self.max_usd else 0
             self.asked += free
             return free
 

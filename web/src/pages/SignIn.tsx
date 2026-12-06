@@ -1,5 +1,6 @@
 // Sign in and create an account (F8). Look: docs/mockups/DesktopAdminSignIn.png, for everyone.
 // No email check and no password reset in Phase 1; an admin resets passwords.
+// Sign-up needs a single-use invite code from the admin (plan v3 W-24b). A link may carry it: /signup?code=...
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Logo } from '../components/Layout'
@@ -18,6 +19,7 @@ export default function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
   const next = safeNext(params.get('next'))
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [code, setCode] = useState(() => (params.get('code') ?? '').slice(0, 64))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const isSignUp = mode === 'signup'
@@ -28,9 +30,10 @@ export default function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
     setError('')
     // Checked here too, so a typo does not use one of the 5 sign-ups an hour.
     if (isSignUp && password.length < 8) return setError('Use at least 8 characters.')
+    if (isSignUp && !code.trim()) return setError('Enter your invite code.')
     setBusy(true)
     try {
-      if (isSignUp) await signUp(email, password)
+      if (isSignUp) await signUp(email, password, code.trim())
       else await signIn(email, password)
       navigate(next ?? '/', { replace: true })
     } catch (failure) {
@@ -48,7 +51,7 @@ export default function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
         <Logo />
         <main id="main" className="mt-14 max-w-[460px]">
           <span className="label inline-block -skew-x-12 bg-volt px-3 py-1.5 text-[12px] text-ink">
-            <span className="inline-block skew-x-12">{isSignUp ? 'Free account' : 'Welcome back'}</span>
+            <span className="inline-block skew-x-12">{isSignUp ? 'Free account, by invite' : 'Welcome back'}</span>
           </span>
           <h1 className="display mt-3 text-[64px] uppercase lg:text-[84px]">{isSignUp ? 'Sign up' : 'Sign in'}</h1>
           <p className="mt-3 text-[16px] leading-relaxed text-paper/85">
@@ -56,6 +59,27 @@ export default function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
             10 a day, free.
           </p>
           <form onSubmit={submit} className="mt-8 space-y-5" noValidate>
+            {isSignUp && (
+              <label className="block">
+                <span className="label block text-[12px]">Invite code</span>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  required
+                  maxLength={64}
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  placeholder="ABCD-EFGH-JKLM"
+                  aria-describedby="invite-rule"
+                  className="mt-2 h-14 w-full border-2 border-line-strong bg-surface px-4 text-[16px] tracking-widest text-paper uppercase focus:border-volt focus:outline-none"
+                />
+                <span id="invite-rule" className="mt-1 block text-xs text-muted">
+                  Crease is invite-only for now. Each code works for one account.
+                </span>
+              </label>
+            )}
             <label className="block">
               <span className="label block text-[12px]">Email</span>
               <input

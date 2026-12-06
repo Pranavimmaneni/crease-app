@@ -56,11 +56,11 @@ ANALYST_ASK_CALLS = 6  # ask calls (each 1-4 questions); the question budget is 
 TYPES = ("toss", "conditions", "phase", "weakness", "threat")
 REQUIRED = ("toss", "conditions")  # filled from the rules plan when the model has none that passes
 
-RULES = """You are the analyst of an IPL team. You write the pre-match T20 bowling and match plan against one
+RULES_TEMPLATE = """You are the analyst of {team}. You write the pre-match T20 bowling and match plan against one
 opponent at one ground, for Crease, a men's T20 cricket app. A coach reads it before the match.
 
 You get the data as JSON. Each group has an "id" (its evidence ID). The data covers the 3 seasons before the match
-date, all T20 competitions, plus IPL-only cells where the batter has enough IPL balls.
+date, all T20 competitions, plus IPL-only cells where the batter has enough IPL balls.{frame_line}
 - batters: their likely XI in batting order. "cells" = the batter against one bowler kind in one phase:
   sr_shrunk = strike rate pulled toward his own level with a 60-ball prior (call it "adjusted strike rate");
   expected_sr = the league rate for the same competition, season, bowler kind and phase; delta = sr_shrunk minus
@@ -69,7 +69,10 @@ date, all T20 competitions, plus IPL-only cells where the batter has enough IPL 
 - bowlers: their main bowlers, economy by phase against expected_economy, and by batting hand.
 - own_bowlers (only when the user picked their own team): your bowlers by phase.
 - venue: par first innings and phase averages, toss and chase results, dew in night matches (dew comes from
-  reanalysis weather: say "dew likely", never "measured dew").
+  reanalysis weather: say "dew likely", never "measured dew"). venue.past_reports (id venue:reports): ICC pitch
+  ratings and pitch-report tags from earlier matches here, not today's pitch.
+- field_templates: suggested fields (one per bowler group, batting hand and phase). They are templates, not this
+  captain's data.
 Phases: 1 = powerplay, 2 = middle overs, 3 = death overs. Write the phase as a word, never as a number.
 
 Write the whole plan. You decide what matters most and the order. A complete plan has:
@@ -90,12 +93,28 @@ Rules (code checks every item; an item that breaks a rule is thrown away)
   for a weakness, a cell where he is below expected (delta below 0, or outs above expected), unless the text says
   "no clear weakness"; for a threat, a phase cell where his economy is under expected.
 - Prefer cells with 30 or more balls. If you use a low-sample cell, say the sample is small.
-- No bowling speeds, injuries, team news, pitch reports or field settings: the data has none of these.
+- No bowling speeds, injuries or team news: the data has none of these.
+- A pitch fact cites venue:reports and the text says "past reports at this venue". Never say it is today's pitch.
+- A field suggestion cites its field template ID (field:...) and the text says "field template".
 - Plain English, short sentences, active voice. Each item text at most 600 characters.
 
 Call submit_plan once with the whole plan. If code finds problems, it sends them back: fix them and call
 submit_plan again with the whole plan (one more time only). Do not write anything else.
 """
+
+T20I_LINE = """
+This match is a T20 International. The match competition is T20I. Cells with scope ipl hold IPL balls only: use
+them only as a second view, and do not frame either side as a franchise side."""
+
+
+def rules_text(competition: str = "IPL", own_team: str | None = None) -> str:
+    """The system rules for one match. A T20I plan has no IPL frame (plan v3 W-16, CA-10)."""
+    if competition == "T20I":
+        return RULES_TEMPLATE.format(team=own_team or "the national side that plays them", frame_line=T20I_LINE)
+    return RULES_TEMPLATE.format(team=own_team or "an IPL team", frame_line="")
+
+
+RULES = rules_text("IPL")  # the IPL frame (old name, kept for readers)
 
 ANALYST_RULES = """You can also ask questions (tool `ask`) before you write the plan. Work like an analyst:
 1. Read the data. Pick the batters and bowlers who matter most: in form, high strike rate, wicket takers.
@@ -131,6 +150,7 @@ SUBMIT_SCHEMA = {
 
 _SPEED = re.compile(r"\b(\d{2,3}\s?(kph|km/h|kmph|mph)|speed|pace of \d+)\b", re.I)
 _MEASURED_DEW = re.compile(r"\bmeasured (dew|moisture)\b|\bdew (was|is) measured\b", re.I)
+_IPL_FRAME = re.compile(r"\bIPL\s+(team|side|franchise)s?\b", re.I)
 _NO_WEAKNESS = re.compile(r"\bno (clear |obvious |real )?weak(ness|nesses|\s+spot|\s+point)\b", re.I)
 
 # Keys the model and the cards do not need: old names of the same values, IDs and dates.
@@ -197,11 +217,22 @@ def model_payload(inputs: dict, labels: dict | None = None) -> dict:
              "window": {k: (v.get("window") or {}).get(k) for k in ("seasons", "innings", "widened")},
              "first_innings": _cell(v.get("first_innings")), "toss": _cell(v.get("toss_chase")),
              "dew": {**(_cell(v.get("dew_night")) or {}), "note": (v.get("dew_night") or {}).get("note")}}
+    pr = v.get("past_reports")
+    if pr:
+        venue["past_reports"] = {"id": pr["evidence_id"], "label": pr["label"], "icc_ratings": pr["icc_ratings"],
+                                 "pitch_tags": pr["pitch_tags"]}
     out = {"match": {"opponent": labels.get("opponent"), "venue": labels.get("venue") or v.get("name"),
                      "own_team": labels.get("own_team")},
            "likely_xi": {"id": xi["evidence_id"], "label": xi.get("label"), "squad_source": xi.get("squad_source"),
                          "bench": [p.get("name") for p in xi.get("bench", [])]},
-           "batters": batters, "bowlers": [_bowler(w) for w in inputs.get("bowlers", [])], "venue": venue}
+           "batters": batters, "bowlers": [_bowler(w) for w in inputs.get("bowlers", [])], "venue": venue,
+           "field_templates": [{"id": f["evidence_id"], **{k: f[k] for k in ("label", "plan_name", "bowler_group",
+                                                                              "batter_hand", "phase", "line", "length",
+                                                                              "positions")}}
+                               for f in inputs.get("field_templates", [])]}
+    competition = labels.get("competition") or (inputs.get("frame") or {}).get("competition")
+    if competition:
+        out["match"]["competition"] = competition
     if inputs.get("own"):
         out["own_bowlers"] = [_bowler(w) for w in inputs["own"].get("bowlers", [])]
     return out
@@ -236,6 +267,7 @@ class Checker:
         self.batter_ids = {b["player_id"] for b in inputs.get("batters", [])}
         self.bowler_ids = {w["player_id"] for w in inputs.get("bowlers", [])}
         self.kinds = _kinds(inputs)
+        self.competition = (inputs.get("frame") or {}).get("competition") or "IPL"
 
     def evidence(self, ids) -> tuple[list[dict], list[str]]:
         if not isinstance(ids, list) or not ids:
@@ -268,6 +300,14 @@ class Checker:
             problems.append("no bowling speeds: the data has none")
         if _MEASURED_DEW.search(text):
             problems.append("dew comes from reanalysis weather: say 'dew likely', not measured")
+        cited = [e["cell_id"] for e in card.get("evidence", [])]
+        low = text.lower()
+        if any(c.endswith("reports") for c in cited) and "past report" not in low:
+            problems.append('a pitch fact needs the label "past reports at this venue"')
+        if any(c.startswith("field:") for c in cited) and "field template" not in low:
+            problems.append('a field suggestion needs the label "field template"')
+        if self.competition == "T20I" and _IPL_FRAME.search(text):
+            problems.append("this is a T20 International: no IPL team frame")
         return problems
 
     def item(self, raw: dict, n: int) -> tuple[dict | None, list[str]]:
@@ -507,7 +547,7 @@ def call_log(ctx: ToolContext) -> list[dict]:
 def make_plan(opponent_team_id: int, venue_id: int, match_date: str, provider: Provider | None, *,
               own_team_id: int | None = None, inputs: dict | None = None, ctx: ToolContext | None = None,
               deadline_s: float | None = MODEL_DEADLINE_S, labels: dict | None = None, analyst_mode: bool = False,
-              emit=None, budget: analyst.Budget | None = None) -> PlanResult:
+              emit=None, budget: analyst.Budget | None = None, slot=None) -> PlanResult:
     started = time.monotonic()
     inputs = inputs or get_gameplan_inputs(opponent_team_id, venue_id, match_date, own_team_id=own_team_id)
     rules = build_rules_plan(inputs)
@@ -523,9 +563,10 @@ def make_plan(opponent_team_id: int, venue_id: int, match_date: str, provider: P
     state: dict = {}
     cancel = threading.Event()
     sources = analyst.Sources() if analyst_mode else None
-    budget = budget or analyst.Budget()
+    budget = budget or analyst.Budget(slot=slot)
     tools = [submit_tool(inputs, rules, state, sources, emit)]
-    system = [RULES]
+    competition = (labels or {}).get("competition") or (inputs.get("frame") or {}).get("competition") or "IPL"
+    system = [rules_text(competition, (labels or {}).get("own_team"))]
     if analyst_mode:
         as_of = match_date if match_date <= _data_end() else None
         tools.insert(0, analyst.ask_tool(provider, sources, budget, emit, as_of=as_of, cancel=cancel))

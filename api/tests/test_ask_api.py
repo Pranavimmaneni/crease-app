@@ -53,3 +53,16 @@ def test_flag_only_your_own_answer(client, made):
         other_browser.cookies.set("crease_visitor", "someone-else-entirely-0000")
         other = other_browser.post(f"/api/ask/{body['query_id']}/flag", headers=HEADERS)
     assert other.status_code == 404
+
+
+def test_phase1_gemini_path_is_gone(monkeypatch):
+    """W-18: ASK_ENGINE=phase1 no longer reaches the October Gemini text-to-SQL path."""
+    import inspect
+
+    from app.config import settings
+    from app.llm import LazyProvider
+    from app.routers import ask as ask_router
+
+    monkeypatch.setitem(settings(), "ASK_ENGINE", "phase1")
+    assert isinstance(ask_router.get_model(), LazyProvider)
+    assert "Gemini" not in inspect.getsource(ask_router)
