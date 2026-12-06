@@ -46,6 +46,7 @@ LAYER_TRIGGERS = [
 _DATE = re.compile(r"\b(19|20)\d\d-\d\d-\d\d\b")
 _SEASON = re.compile(r"\b(19|20)\d\d[-/](\d\d)\b")
 _OVERS = re.compile(r"\bovers?\s+\d{1,2}(\s*(-|to|–)\s*\d{1,2})?\b", re.I)
+_PCT_AFTER = re.compile(r"\s?(%|per ?cent\b|percent\b)", re.I)
 _NUM = re.compile(r"(?<![A-Za-z0-9_.])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?![A-Za-z0-9_]|\.\d)")
 
 
@@ -76,16 +77,18 @@ def _without_sql_limits(text: str, sql: str) -> str:
         lambda m: " " if float((m.group(1) or m.group(2)).replace(",", "")) in limits else m.group(0), text)
 
 
-def numbers_in_text(text: str) -> list[tuple[float, int, str]]:
+def numbers_in_text(text: str, *, with_pct: bool = False) -> list[tuple]:
     """(value, decimals, as written) for each number a reader would see. Dates, seasons, 'overs 16-20'
-    and numbers glued to letters (T20, SA20, 4s) are left out."""
+    and numbers glued to letters (T20, SA20, 4s) are left out. with_pct=True adds a 4th value: True when the text
+    writes the number as a percent (29.5%, 29.5 per cent, 29.5 percent). F2: only such a number may match a share x100."""
     clean = _DATE.sub(" ", text or "")
     clean = _SEASON.sub(" ", clean)
     clean = _OVERS.sub(" ", clean)
     out = []
     for m in _NUM.finditer(clean):
         whole, frac = m.group(1).replace(",", ""), m.group(2) or ""
-        out.append((float(whole + frac), len(frac) - 1 if frac else 0, m.group(0)))
+        item = (float(whole + frac), len(frac) - 1 if frac else 0, m.group(0))
+        out.append((*item, _PCT_AFTER.match(clean, m.end()) is not None) if with_pct else item)
     return out
 
 
@@ -120,10 +123,12 @@ def known_numbers(ctx: ToolContext, question: str) -> set[float]:
     return nums
 
 
-def number_supported(value: float, decimals: int, known: Iterable[float]) -> bool:
+def number_supported(value: float, decimals: int, known: Iterable[float], pct: bool = False) -> bool:
+    """The value is a known number, rounded to the decimals the text shows. pct=True (the text writes a percent):
+    a share x100 matches too (0.295 written as 29.5%). F2: without pct, 400 runs no longer passes on a known 4."""
     step = 10 ** -decimals
     for k in known:
-        for v in (k, k * 100.0):  # a share 0.295 written as 29.5%
+        for v in ((k, k * 100.0) if pct else (k,)):
             if abs(v - value) <= step / 2 + 1e-9:
                 return True
     return False
@@ -131,7 +136,8 @@ def number_supported(value: float, decimals: int, known: Iterable[float]) -> boo
 
 def unsupported_numbers(text: str, ctx: ToolContext, question: str) -> list[str]:
     known = known_numbers(ctx, question)
-    return [raw for value, dec, raw in numbers_in_text(text) if not number_supported(value, dec, known)]
+    return [raw for value, dec, raw, pct in numbers_in_text(text, with_pct=True)
+            if not number_supported(value, dec, known, pct)]
 
 
 _SUPERLATIVE = re.compile(r"\b(biggest|largest|greatest|highest|longest|most|smallest|lowest|fewest|shortest|least)\b", re.I)

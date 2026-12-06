@@ -224,12 +224,12 @@ def _default_main_query(ctx: ToolContext, answer: dict) -> None:
     run_sql_ids = [qid for qid, q in ctx.queries.items() if not q.get("balls_sql")]
     if not run_sql_ids:
         return
-    stated = answer_check.numbers_in_text(answer.get("answer") or "")
+    stated = answer_check.numbers_in_text(answer.get("answer") or "", with_pct=True)
 
     def held(qid: int) -> int:
         nums: set[float] = set()
         answer_check._walk(ctx.queries[qid].get("rows"), nums, [])
-        return sum(answer_check.number_supported(v, d, nums) for v, d, _ in stated)
+        return sum(answer_check.number_supported(v, d, nums, pct) for v, d, _, pct in stated)
 
     answer["main_query_id"] = max(run_sql_ids, key=lambda qid: (held(qid), qid))
 
