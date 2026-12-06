@@ -210,19 +210,25 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
             return
         labels = {"opponent": opp_name, "venue": venue_name, "own_team": own_name,
                   "competition": frame["competition"]}
+        cancel = threading.Event()
+        provider = CancelProvider(slot.wrap(LazyProvider()), cancel)  # W-44a: no new turn after the client left
         try:
             if analyst_on:
                 held: dict = {}
                 yield from stream_events(lambda emit: held.__setitem__("r", make_plan(
-                    opp_id, venue_id, date, slot.wrap(LazyProvider()), own_team_id=own_id, inputs=inputs,
-                    deadline_s=ANALYST_DEADLINE_S, labels=labels, analyst_mode=True, emit=emit, slot=slot)))
+                    opp_id, venue_id, date, provider, own_team_id=own_id, inputs=inputs,
+                    deadline_s=ANALYST_DEADLINE_S, labels=labels, analyst_mode=True, emit=emit, slot=slot)),
+                    cancel)
                 r = held["r"]
             else:  # also in a thread, so the stream sends a heartbeat line while the model writes (AE-Q2)
                 held = {}
                 yield from stream_events(lambda emit: held.__setitem__("r", make_plan(
-                    opp_id, venue_id, date, slot.wrap(LazyProvider()), own_team_id=own_id, inputs=inputs,
-                    deadline_s=MODEL_DEADLINE_S, labels=labels, slot=slot)))
+                    opp_id, venue_id, date, provider, own_team_id=own_id, inputs=inputs,
+                    deadline_s=MODEL_DEADLINE_S, labels=labels, slot=slot)), cancel)
                 r = held["r"]
+        except GeneratorExit:
+            _client_left(query_id, started, "game_plan_run", "game_plan")
+            raise
         except Exception as error:  # noqa: BLE001 - a fault in our code: show the rules plan, do not count it
             reason = error.kind if isinstance(error, ModelError) else "error"
             r = PlanResult("model_error", error_kind=reason, error=f"{type(error).__name__}: {error}"[:500])
@@ -372,14 +378,18 @@ def player_plan(body: PlayerPlanBody, request: Request, response: Response, visi
                         record=[{**head, "status": off_reason, "counted": False, "reason": off_reason}])
             return
         held: dict = {}
+        cancel = threading.Event()
 
         def work(emit):
             emit({"stage": "writing"})
-            held["w"] = write_section6(pack, slot.wrap(LazyProvider()), field_templates=templates,
-                                       competition=frame["competition"])
+            held["w"] = write_section6(pack, CancelProvider(slot.wrap(LazyProvider()), cancel),
+                                       field_templates=templates, competition=frame["competition"])
         try:
-            yield from stream_events(work)  # heartbeat lines while the model writes
+            yield from stream_events(work, cancel)  # heartbeat lines while the model writes
             w = held["w"]
+        except GeneratorExit:
+            _client_left(query_id, started, "player_plan_run", "player_plan")
+            raise
         except Exception as error:  # noqa: BLE001 - a fault in our code: the pack stands, not counted
             w = WriteResult("model_error", error_kind=error.kind if isinstance(error, ModelError) else "error",
                             error=f"{type(error).__name__}: {error}"[:500])
@@ -410,11 +420,14 @@ def player_plan(body: PlayerPlanBody, request: Request, response: Response, visi
 HEARTBEAT_S = 15.0  # a line at least this often, so no proxy closes a quiet stream
 
 
-def stream_events(work):
-    """Run work(emit) in a thread and yield each event it emits as an NDJSON line, with a heartbeat line while it is
-    quiet. Re-raises an error from work."""
+def stream_events(work, cancel: threading.Event | None = None):
+    """Run work(emit) in a thread and yield each event it emits as an NDJSON line, with a heartbeat line at least
+    every HEARTBEAT_S while it is quiet. Re-raises an error from work.
+    W-44a: when the client leaves (the server closes this generator before work ends), `cancel` is set. Give the
+    work a CancelProvider(provider, cancel): it then starts no new model turn, so the spend stops."""
     events: queue.Queue = queue.Queue()
     failed: list[BaseException] = []
+    ended = False
 
     def run():
         try:
@@ -425,17 +438,76 @@ def stream_events(work):
             events.put(None)
 
     threading.Thread(target=run, name="gameplan-analyst", daemon=True).start()
-    while True:
-        try:
-            ev = events.get(timeout=HEARTBEAT_S)
-        except queue.Empty:
-            yield json.dumps({"stage": "wait"}) + "\n"
-            continue
-        if ev is None:
-            break
-        yield json.dumps(ev, default=str) + "\n"
+    try:
+        while True:
+            try:
+                ev = events.get(timeout=HEARTBEAT_S)
+            except queue.Empty:
+                yield json.dumps({"stage": "wait"}) + "\n"
+                continue
+            if ev is None:
+                break
+            yield json.dumps(ev, default=str) + "\n"
+        ended = True
+    finally:
+        if not ended and cancel is not None:
+            cancel.set()  # the client left: no new model turn
     if failed:
         raise failed[0]
+
+
+CLIENT_LEFT = "client_left"
+
+
+class CancelProvider:
+    """W-44a: a provider that starts no new model turn (chat step or structured call) after `cancel` is set.
+    A turn that is already running ends normally; the spend slot counts it."""
+
+    def __init__(self, inner, cancel: threading.Event):
+        self._inner, self._cancel = inner, cancel
+
+    def __getattr__(self, attr):
+        return getattr(self._inner, attr)
+
+    def check(self) -> None:
+        if self._cancel.is_set():
+            raise ModelError("the client closed the stream: no new model turn", kind="cancelled")
+
+    def chat(self, role: str, **kw):
+        return _CancelChat(self._inner.chat(role, **kw), self)
+
+    def structured(self, role: str, **kw):
+        self.check()
+        return self._inner.structured(role, **kw)
+
+
+class _CancelChat:
+    def __init__(self, inner, owner: CancelProvider):
+        object.__setattr__(self, "_inner", inner)
+        object.__setattr__(self, "_owner", owner)
+
+    def __getattr__(self, attr):
+        return getattr(self._inner, attr)
+
+    def __setattr__(self, name, value):  # the plan agent sets deadline and allow_restart on the chat
+        setattr(self._inner, name, value)
+
+    def step(self):
+        self._owner.check()
+        return self._inner.step()
+
+
+def _client_left(query_id: int | None, started: float, record: str, agent: str) -> None:
+    """The client closed the stream before the plan came: the run is not counted. The spend slot writes the cost
+    of any turn that was still running when it settles (stop_reason 'late_turns')."""
+    if not query_id:
+        return
+    try:
+        _finish(query_id, "failed", f"{pipeline.NOT_COUNTED}{CLIENT_LEFT}: the page was closed", started, None,
+                record=[{"record": record, "status": CLIENT_LEFT, "counted": False, "reason": CLIENT_LEFT}],
+                agent=agent)
+    except Exception:  # noqa: BLE001 - the stream is gone; the log must not raise here
+        pass
 
 
 def fail_reason(r: PlanResult) -> str | None:
