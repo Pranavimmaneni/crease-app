@@ -95,6 +95,10 @@ def _source_lines(w: aa.World, reg: aa.Registry, questions: dict, text: str, ids
                 if hit:
                     found = (sid, hit[0], hit[1])
                     break
+        team = reg.get("TEAM") if found is None else None
+        if team is not None:  # the plan check always knows the TEAM numbers (the retained squad too)
+            hit = next(_paths(team["data"], value, dec), None)
+            found = ("TEAM", hit[0], hit[1]) if hit else None
         if found is None:
             hit = next(_paths(bids, value, dec), None)
             found = ("PLAN", hit[0], hit[1]) if hit else ("fixed", "a counting word, year or the 2-year window", raw)
