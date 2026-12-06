@@ -16,12 +16,17 @@ const ROUTE_LABEL: Record<AskResult['route'], string> = {
   none: 'New question',
 }
 
+/** The URL that asks a question now. A link with only ?q= fills the box and waits for the Ask button. */
+function askUrl(question: string, mode?: string): string {
+  return `/ask?q=${encodeURIComponent(question)}${mode ? `&mode=${mode}` : ''}&go=1`
+}
+
 export function AskForm({ initial = '', compact = false }: { initial?: string; compact?: boolean }) {
   const navigate = useNavigate()
   const [text, setText] = useState(initial)
   useEffect(() => setText(initial), [initial])
   const go = (question: string) => {
-    if (question.trim().length >= 3) navigate(`/ask?q=${encodeURIComponent(question.trim())}`)
+    if (question.trim().length >= 3) navigate(askUrl(question.trim()))
   }
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -156,7 +161,7 @@ function ModeChips({ result }: { result: AskResult }) {
         {chips.map((c) => (
           <button
             key={c}
-            onClick={() => navigate(`/ask?q=${encodeURIComponent(result.question)}&mode=${c}`)}
+            onClick={() => navigate(askUrl(result.question, c))}
             className="min-h-11 border border-line-strong px-3 text-[13px] font-semibold hover:border-paper"
           >
             {MODE_LABEL[c]}
@@ -316,13 +321,16 @@ export default function Ask() {
   const question = params.get('q') ?? ''
   const mode = (params.get('mode') as 'stats' | 'text' | null) ?? undefined
   const draft = params.get('draft') ?? '' // "Ask about him": fill the box, do not ask yet
+  // ?q= alone only fills the box (links from other pages must not spend a question). go=1 asks at once.
+  const go = params.get('go') === '1'
+  const asking = go && question.trim().length >= 3
   const [result, setResult] = useState<AskResult | null>(null)
   const [error, setError] = useState('')
   const asked = useRef('')
   const { refresh } = useAuth()
   useEffect(() => {
     const key = `${mode ?? ''}:${question}`
-    if (question.trim().length < 3 || asked.current === key) return
+    if (!asking || asked.current === key) return
     asked.current = key // React dev mode runs effects twice; ask once
     setResult(null)
     setError('')
@@ -337,26 +345,30 @@ export default function Ask() {
         asked.current = '' // so that the same question can be tried again
         setError(e.message)
       })
-  }, [question, mode, refresh, visit])
+  }, [asking, question, mode, refresh, visit])
   return (
     <>
       <Page className="py-4">
-        {!result && <h1 className="sr-only">Ask a cricket question</h1>}
+        {!(asking && result) && <h1 className="sr-only">Ask a cricket question</h1>}
         <AskForm initial={question || draft} compact />
       </Page>
-      {question.trim().length < 3 && (
+      {!asking && (
         <Page>
-          <Empty>Type a question about men's T20 cricket, then press Ask.</Empty>
+          <Empty>
+            {question.trim().length >= 3 || draft.trim()
+              ? 'Check the question, then press Ask.'
+              : "Type a question about men's T20 cricket, then press Ask."}
+          </Empty>
         </Page>
       )}
-      {question.trim().length >= 3 && !result && !error && <Loading label="Asking" />}
-      {error && (
+      {asking && !result && !error && <Loading label="Asking" />}
+      {asking && error && (
         <Page>
           <div role="alert" className="border border-orange p-4 text-sm text-orange">Ask is not answering right now ({error}). Try again soon.</div>
         </Page>
       )}
-      {result && (result.status === 'ok' || result.status === 'no_rows') && <Answer result={result} />}
-      {result && !['ok', 'no_rows'].includes(result.status) && (
+      {asking && result && (result.status === 'ok' || result.status === 'no_rows') && <Answer result={result} />}
+      {asking && result && !['ok', 'no_rows'].includes(result.status) && (
         <Page className="py-6">
           <div role="status" className="bg-surface p-5">
             <p className="label text-[11px] text-volt">

@@ -77,7 +77,7 @@ export default function Account() {
           {history.map((item) => (
             <li key={item.query_id}>
               <Link
-                to={`/ask?q=${encodeURIComponent(item.question)}`}
+                to={`/ask?q=${encodeURIComponent(item.question)}&go=1`}
                 className="flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 hover:text-volt"
               >
                 <span className="text-[15px]">{item.question}</span>

@@ -203,10 +203,23 @@ def derived_pool() -> dict:
 
 # ---------------------------------------------------------------- active pool and uploads
 
+def official_exists(conn: Connection | None) -> bool:
+    """True when the table holds a pool that is not the derived one (an upload of the official register)."""
+    return bool(conn is not None and appsettings.table_exists(conn, "auction_pools") and conn.execute(
+        "SELECT 1 FROM auction_pools WHERE source <> 'derived' LIMIT 1").fetchone())
+
+
 def active_pool(conn: Connection | None) -> dict:
+    """The active pool. When an official pool exists, the derived pool is never served (W-10): if the active row
+    is the derived one, or no row is active, the newest official pool is used."""
     if conn is not None and appsettings.table_exists(conn, "auction_pools"):
-        row = conn.execute("SELECT pool_version, label, source, players, model_card FROM auction_pools "
-                           "WHERE is_active").fetchone()
+        cols = "SELECT pool_version, label, source, players, model_card FROM auction_pools "
+        row = conn.execute(cols + "WHERE is_active").fetchone()
+        if row and row["source"] != "derived":
+            return dict(row)
+        official = conn.execute(cols + "WHERE source <> 'derived' ORDER BY pool_version DESC LIMIT 1").fetchone()
+        if official:
+            return dict(official)
         if row:
             return dict(row)
     return derived_pool()

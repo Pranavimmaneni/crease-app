@@ -42,25 +42,24 @@ def _checks(log_text: str | None) -> list[dict]:
 
 
 def _data_counts(conn: Connection) -> dict:
+    # No `commentary` count (plan v3, W-12a): ESPN text never stays in Postgres, so the table is dropped on the
+    # app branch and the Ask role loses its read right on main. This page must work without the table.
     by_comp = conn.execute(
         """
         WITH balls AS (SELECT competition_id, COUNT(*) AS balls FROM deliveries GROUP BY competition_id),
              located AS (SELECT d.competition_id, COUNT(*) AS n FROM ball_locations l
                          JOIN deliveries d ON d.delivery_id = l.delivery_id GROUP BY d.competition_id),
-             described AS (SELECT d.competition_id, COUNT(*) AS n FROM commentary c
-                           JOIN deliveries d ON d.delivery_id = c.delivery_id GROUP BY d.competition_id),
              games AS (SELECT competition_id, COUNT(*) AS matches FROM matches GROUP BY competition_id)
         SELECT c.short_name AS comp, c.name, COALESCE(g.matches, 0) AS matches, COALESCE(b.balls, 0) AS balls,
-               COALESCE(l.n, 0) AS with_location, COALESCE(x.n, 0) AS with_commentary
+               COALESCE(l.n, 0) AS with_location
         FROM competitions c
         LEFT JOIN games g ON g.competition_id = c.competition_id
         LEFT JOIN balls b ON b.competition_id = c.competition_id
         LEFT JOIN located l ON l.competition_id = c.competition_id
-        LEFT JOIN described x ON x.competition_id = c.competition_id
         ORDER BY c.competition_id
         """
     ).fetchall()
-    total = {key: sum(r[key] for r in by_comp) for key in ("matches", "balls", "with_location", "with_commentary")}
+    total = {key: sum(r[key] for r in by_comp) for key in ("matches", "balls", "with_location")}
     return {"by_competition": by_comp, "total": total, "competitions": len(by_comp)}
 
 

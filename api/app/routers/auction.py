@@ -1,7 +1,7 @@
 """Mock IPL 2027 auction (PRD v2 4.5). The bidding runs in the browser (web/src/auction/engine.ts) with no
 model call. The API serves the state once: pool, price bands, team state, reviewed team plans and rules.
 
-GET  /api/auction/state           anyone (guests too; it works after the daily spend cap)
+GET  /api/auction/state           anyone (guests too, with no salary fields; it works after the daily spend cap)
 GET  /api/auction/runs            signed-in: my saved runs
 POST /api/auction/runs            signed-in: save a finished run
 POST /api/auction/assistant       signed-in, switch agent_auction_assistant: the AI plans one team's auction
@@ -49,8 +49,19 @@ def _plans_for(conn: Connection | None, pool: dict) -> dict[str, dict]:
         return _generated[pool["pool_version"]]
 
 
+GUEST_HIDDEN = ("salary_cr", "last_price_cr")  # salaries are not sent to guests (W-10, Q8 of 3 Dec)
+
+
+def _guest_view(players: list[dict], teams: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Copies with no salary fields. The engine does not read them; the price bar shows no last-price mark."""
+    players = [{k: v for k, v in p.items() if k not in GUEST_HIDDEN} for p in players]
+    teams = [{**t, "retained": [{k: v for k, v in r.items() if k not in GUEST_HIDDEN} for r in t["retained"]]}
+             for t in teams]
+    return players, teams
+
+
 @router.get("/state")
-def state(conn: Connection = Depends(get_conn)) -> dict:
+def state(conn: Connection = Depends(get_conn), user: User | None = Depends(current_user)) -> dict:
     pool = pool_mod.active_pool(conn)
     plans = _plans_for(conn, pool)
     require_review = bool(appsettings.get(conn, "auction_require_review"))
@@ -64,9 +75,12 @@ def state(conn: Connection = Depends(get_conn)) -> dict:
         if live:  # this page is public: no admin email
             live = {k: v for k, v in live.items() if k not in ("reviewed_by", "reviewed_at")}
         teams.append({**t, "plan": live, "plan_status": "reviewed" if reviewed else "draft" if plan else "none"})
+    players = pool["players"]
+    if user is None:
+        players, teams = _guest_view(players, teams)
     return {"pool": {"version": pool["pool_version"], "label": pool["label"], "source": pool["source"],
                      "derived": pool["source"] == "derived", "model_card": pool.get("model_card")},
-            "players": pool["players"], "teams": teams, "rules": pool_mod.rules(),
+            "players": players, "teams": teams, "rules": pool_mod.rules(),
             "plans_live": sum(1 for t in teams if t["plan"]), "require_review": require_review}
 
 
@@ -189,8 +203,12 @@ def upload_pool(body: PoolUpload, user: User = Depends(require_admin), conn: Con
 def activate_pool(version: int, conn: Connection = Depends(get_conn)) -> dict:
     _need_tables(conn)
     with conn.transaction():
-        if not conn.execute("SELECT 1 FROM auction_pools WHERE pool_version = %(v)s", {"v": version}).fetchone():
+        row = conn.execute("SELECT source FROM auction_pools WHERE pool_version = %(v)s", {"v": version}).fetchone()
+        if not row:
             raise HTTPException(status_code=404, detail="No such pool version.")
+        if row["source"] == "derived" and pool_mod.official_exists(conn):
+            raise HTTPException(status_code=409, detail="An official pool exists, so the derived pool cannot be "
+                                                        "active again.")
         conn.execute("UPDATE auction_pools SET is_active = false WHERE is_active")
         conn.execute("UPDATE auction_pools SET is_active = true WHERE pool_version = %(v)s", {"v": version})
     return {"active": version}
