@@ -126,7 +126,8 @@ def run_question(question: str, provider: Provider, as_of: str | None = None) ->
                     "cost_usd": 0.0, "usage": None, "models": ["template"],
                     "ms": int((time.monotonic() - started) * 1000)}
     try:
-        a = stats_agent.answer(q + _as_of_note(as_of), provider, ctx=ToolContext())
+        # W-46: the tools cut every table at as_of (app/tools/asof.py); the note also tells the model
+        a = stats_agent.answer(q + _as_of_note(as_of), provider, ctx=ToolContext(as_of=as_of))
     except Exception as error:  # noqa: BLE001 - one failed question must not stop the plan
         spent = getattr(error, "spent", None)
         return {"status": "failed", "text": "", "reason": f"{type(error).__name__}: {str(error)[:200]}",

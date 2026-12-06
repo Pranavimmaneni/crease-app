@@ -38,9 +38,20 @@ function bowlText(balls: number, wickets: number, economy: number | null | undef
   return `econ ${economy.toFixed(2)} · ${counts}`
 }
 
-function Low({ balls }: { balls: number }) {
-  if (balls >= MIN_BALLS || balls === 0) return null
-  return <span className="ml-2 text-[11px] text-amber">under {MIN_BALLS} balls: counts only</span>
+/** W-28 sample label: H 120+ balls, M 60-119, L 30-59; under 30 balls the line shows counts only. */
+function Sample({ balls }: { balls: number }) {
+  if (balls === 0) return null
+  if (balls < MIN_BALLS) return <span className="ml-2 text-[11px] text-amber">under {MIN_BALLS} balls: counts only</span>
+  const [lab, range] = balls >= 120 ? ['H', '120+ balls'] : balls >= 60 ? ['M', '60-119 balls'] : ['L', '30-59 balls']
+  return (
+    <span
+      title={`sample ${lab}: ${range}`}
+      aria-label={`sample ${lab}, ${range}`}
+      className="ml-2 border border-line-strong px-1 text-[10px] text-muted"
+    >
+      {lab}
+    </span>
+  )
 }
 
 function Section({ id, n, title, note, children }: { id: string; n: string; title: string; note?: ReactNode; children: ReactNode }) {
@@ -85,22 +96,22 @@ function Snapshot1({ e }: { e: PackEvent }) {
           {countText(t)}
           {t.balls >= MIN_BALLS && t.average != null && t.outs > 0 ? ` · avg ${n1(t.average)}` : ''} ·{' '}
           {`${t.matches} match${t.matches === 1 ? '' : 'es'}`}
-          <Low balls={t.balls} />
+          <Sample balls={t.balls} />
         </Row>
         <Row label="Last 12 months">
           {countText(s.last_12_months)}
-          <Low balls={s.last_12_months.balls} />
+          <Sample balls={s.last_12_months.balls} />
         </Row>
         {s.by_competition.map((c) => (
           <Row key={c.competition} label={c.competition}>
             {countText(c)} · {`${c.matches} match${c.matches === 1 ? '' : 'es'}`}
-            <Low balls={c.balls} />
+            <Sample balls={c.balls} />
           </Row>
         ))}
         {s.by_phase.map((p) => (
           <Row key={p.phase} label={PHASE_SHORT[p.phase] ?? p.phase_name}>
             {countText(p)}
-            <Low balls={p.balls} />
+            <Sample balls={p.balls} />
           </Row>
         ))}
         <Row label="First 10 balls of an innings">
@@ -130,7 +141,7 @@ function Matchups2({ e }: { e: PackEvent }) {
       id="pp-2"
       n="2"
       title="Bowler kinds by phase"
-      note="All T20 balls in the window. Expected SR = the league rate for the same competition, season, kind and phase."
+      note={`${m.columns?.all ?? 'All T20 balls in the window'}, and the last 12 months. Expected SR = the league rate for the same competition, season, kind and phase. Sample: H 120+ balls, M 60-119, L 30-59.`}
     >
       <ul className="space-y-3">
         {m.rows
@@ -140,8 +151,14 @@ function Matchups2({ e }: { e: PackEvent }) {
               <p className="font-semibold">
                 <span className="capitalize">{r.kind}</span>
                 <span className="ml-2 text-sm font-normal normal-case text-muted">{countText(r.total)}</span>
-                <Low balls={r.total.balls} />
+                <Sample balls={r.total.balls} />
               </p>
+              {r.total_12m && (
+                <p className="text-xs text-muted">
+                  Last 12 months: {countText(r.total_12m)}
+                  <Sample balls={r.total_12m.balls} />
+                </p>
+              )}
               <ul className="mt-1 space-y-0.5 text-sm">
                 {r.phases
                   .filter((p) => p.all.balls > 0)
@@ -149,7 +166,13 @@ function Matchups2({ e }: { e: PackEvent }) {
                     <li key={p.phase}>
                       <span className="text-muted">{PHASE_SHORT[p.phase]}:</span> {countText(p.all)}
                       {p.all.balls >= MIN_BALLS && p.all.expected_sr != null ? ` · expected ${n1(p.all.expected_sr)}` : ''}
-                      <Low balls={p.all.balls} />
+                      <Sample balls={p.all.balls} />
+                      {p.last_12m && p.last_12m.balls > 0 && (
+                        <span className="block pl-4 text-xs text-muted">
+                          last 12 months: {countText(p.last_12m)}
+                          <Sample balls={p.last_12m.balls} />
+                        </span>
+                      )}
                     </li>
                   ))}
               </ul>
@@ -236,7 +259,7 @@ function LengthList({ title, rows, label }: { title: string; rows: LengthRow[]; 
               <span className="capitalize">{words(r.length ?? r.line ?? '')}</span>: {plural(r.runs, 'run')} off {plural(r.balls, 'ball')},{' '}
               {plural(r.dots, 'dot')}
               {r.balls >= MIN_BALLS && r.sr != null ? ` · SR ${n1(r.sr)}` : ''}
-              <Low balls={r.balls} />
+              <Sample balls={r.balls} />
             </li>
           ))}
         </ul>
@@ -364,26 +387,24 @@ function Plan6({ e, plan, writing, templates }: { e: PackEvent; plan: PlayerPlan
 
 function Venue7({ e }: { e: PackEvent }) {
   const v = e.pack.sections['7_venue']
-  const par = (p: typeof v.par_t20i) =>
-    p.innings ? `${p.average != null ? `average ${n1(p.average)} ` : ''}from ${plural(p.innings, 'innings')}` : 'no innings'
   const ps = v.pace_spin
+  const par = (label: string, p: typeof v.par_t20i) => {
+    const comps = Object.entries(p.competitions)
+    return (
+      <Row label={label}>
+        {p.innings
+          ? `${p.average != null ? `average ${n1(p.average)} ` : ''}from ${plural(p.innings, 'innings')}${p.window_from ? ` since ${p.window_from}` : ''}`
+          : 'no innings'}
+        {comps.length > 1 && <span className="text-muted"> (mixed competitions: {comps.map(([k, c]) => `${k} ${c}`).join(', ')})</span>}
+        {p.gap_note && <span className="block text-xs text-muted">{p.gap_note}</span>}
+      </Row>
+    )
+  }
   return (
     <Section id="pp-7" n="7" title={v.name ?? e.venue} note={v.city ? `${v.city}${v.country ? `, ${v.country}` : ''}` : undefined}>
       <ul>
-        <Row label="First innings, T20I">{par(v.par_t20i)}</Row>
-        <Row label="First innings, last 5 years">
-          {par(v.par_recent)}
-          {Object.keys(v.par_recent.competitions).length > 0 && (
-            <span className="text-muted">
-              {' '}
-              (
-              {Object.entries(v.par_recent.competitions)
-                .map(([k, c]) => `${k} ${c}`)
-                .join(', ')}
-              )
-            </span>
-          )}
-        </Row>
+        {par('First innings, T20I', v.par_t20i)}
+        {par('First innings, last 5 years', v.par_recent)}
         <Row label="Chasing side won">
           {v.chase.chase_wins} of {plural(v.chase.results, 'result')} since {v.chase.window_from}
         </Row>

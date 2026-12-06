@@ -418,9 +418,9 @@ def text_problems(text: str, item: dict, banned: set[float] | frozenset = frozen
     if _ISO_DATE.search(text or "") or _DAY_MONTH.search(text or ""):
         problems.append("the text has a date")
     known = item_numbers(item)
-    for value, decimals, raw in numbers_in_text(_UNIT_PHRASES.sub(" ", text or "")):
+    for value, decimals, raw, pct in numbers_in_text(_UNIT_PHRASES.sub(" ", text or ""), with_pct=True):
         if decimals == 0 and value in banned and value not in known:
             problems.append(f"{raw} is an ID or a date part")
-        elif not number_supported(value, decimals, known):
+        elif not number_supported(value, decimals, known, pct):
             problems.append(f"{raw} is not in this item's evidence")
     return problems

@@ -47,6 +47,14 @@ ZONES_RIGHT_HANDER = {1: "fine leg", 2: "square leg", 3: "midwicket", 4: "long-o
                       7: "point", 8: "third man"}
 VENUE_YEARS = 5
 PATTERN_MIN = 3  # a dismissal pattern line needs 3 or more outs that agree
+SAMPLE_LABELS = ((120, "H"), (60, "M"), (LOW_SAMPLE, "L"))  # W-28: H 120+, M 60-119, L 30-59 balls
+COUNTS_ONLY = "counts only"  # under 30 balls
+GAP_YEARS = 3  # W-28: a venue window never runs across a gap of more than 3 years between matches
+
+
+def sample_label(balls: int) -> str:
+    """H 120+ balls, M 60-119, L 30-59, 'counts only' under 30."""
+    return next((lab for low, lab in SAMPLE_LABELS if (balls or 0) >= low), COUNTS_ONLY)
 
 
 def rate(num: float, balls: int, per: float = 100.0, digits: int = 1):
@@ -70,6 +78,7 @@ def _years_back(day: str, years: int) -> str:
 def _line(balls: int, runs: int, outs: int, **extra) -> dict:
     """One count line. sr is None under 30 balls."""
     return {"balls": balls, "runs": runs, "outs": outs, "sr": rate(runs, balls), "low_sample": balls < LOW_SAMPLE,
+            "sample": sample_label(balls),
             **extra}
 
 
@@ -274,6 +283,7 @@ def _matchups(pid, balls, outs, lg, before, start) -> dict:
     srows = list(season_rows.values())
     total = gi._bat_totals(srows, lg)
     sr_index, out_index = gi._index(total, "runs"), gi._index(total, "outs")
+    y1 = _years_back(before, 1)
 
     def cell(kind, phase, scope_id, rows, outs_n, scope):
         line = _line(len(rows), sum(r["runs_batter"] or 0 for r in rows), outs_n)
@@ -299,11 +309,19 @@ def _matchups(pid, balls, outs, lg, before, start) -> dict:
                 n_out = sum(1 for o in outs if o["bowl_kind"] == kind and o["phase"] == phase and o["bowler_wickets"]
                             and o["batter_id"] == pid and (cid is None or o["competition_id"] == cid))
                 cols[scope] = cell(kind, phase, cid, sr_rows, n_out, scope)
+            recent = [r for r in pr if str(r["match_date"]) >= y1]
+            n_recent = sum(1 for o in outs if o["bowl_kind"] == kind and o["phase"] == phase and o["bowler_wickets"]
+                           and o["batter_id"] == pid and str(o["match_date"]) >= y1)
+            cols["last_12m"] = cell(kind, phase, None, recent, n_recent, "12m")
             row["phases"].append({"phase": phase, "phase_name": PHASES[phase], **cols})
         all_rows = kr
         row["total"] = _line(len(all_rows), sum(r["runs_batter"] or 0 for r in all_rows),
                              sum(1 for o in outs if o["bowl_kind"] == kind and o["bowler_wickets"]
                                  and o["batter_id"] == pid))
+        last12 = [r for r in kr if str(r["match_date"]) >= y1]
+        row["total_12m"] = _line(len(last12), sum(r["runs_batter"] or 0 for r in last12),
+                                 sum(1 for o in outs if o["bowl_kind"] == kind and o["bowler_wickets"]
+                                     and o["batter_id"] == pid and str(o["match_date"]) >= y1))
         if kind == UNKNOWN:
             row["note"] = "bowler kind not known for these balls: not in the split"
         table.append(row)
@@ -312,10 +330,12 @@ def _matchups(pid, balls, outs, lg, before, start) -> dict:
     return {"evidence_id": "pp:matchups", "rows": table,
             "kind_known_pct": round(100.0 * known / len(faced), 1) if faced else None,
             "unknown_kind_balls": len(faced) - known,
+            "columns": {"all": f"All T20 from {start}", "t20i": "T20I, same window",
+                        "ipl": "IPL, same window", "last_12m": f"all T20, last 12 months (from {y1})"},
             "sr_index": round(sr_index, 3),
             "note": "expected SR = league SR for the same competition, season, bowler kind and phase in the "
                     "window; sr_shrunk = 60-ball prior toward expected SR x his SR index. Outs = bowler-credited "
-                    "outs. Under 30 balls: counts only.",
+                    "outs. Sample: H 120+ balls, M 60-119, L 30-59; under 30 balls: counts only.",
             "t20i_balls": len(t20i)}
 
 
@@ -398,7 +418,7 @@ def _zones(balls: list[dict], hand: str | None) -> dict:
                          "runs": sum(r["runs_batter"] or 0 for r in vr),
                          "dots": sum(1 for r in vr if r["is_batter_dot"]),
                          "sr": rate(sum(r["runs_batter"] or 0 for r in vr), len(vr)),
-                         "low_sample": len(vr) < LOW_SAMPLE})
+                         "low_sample": len(vr) < LOW_SAMPLE, "sample": sample_label(len(vr))})
         out[key] = {"balls": len(known), "rows": rows, "label": f"from {len(known)} balls with location data"}
     return out
 
@@ -441,7 +461,7 @@ FROM core_ball b WHERE b.batter_id = :t AND b.bowler_id IN ({pl}) AND NOT b.is_s
         bowlers.append({
             "evidence_id": f"pp:opt:{pid}", "player_id": pid, "name": r["player"],
             "kind": info.get("bowl_kind"), "balls": b["balls"], "wickets": b["wickets"],
-            "economy": b["economy"] if b["balls"] >= LOW_SAMPLE else None,
+            "sample": sample_label(b["balls"]), "economy": b["economy"] if b["balls"] >= LOW_SAMPLE else None,
             "v_hand": None if not hand_row else {
                 "hand": hand, "balls": hand_row["balls"], "wickets": hand_row["wickets"],
                 "economy": hand_row["economy"] if hand_row["balls"] >= LOW_SAMPLE else None},
@@ -460,6 +480,17 @@ FROM core_ball b WHERE b.batter_id = :t AND b.bowler_id IN ({pl}) AND NOT b.is_s
 
 # ---------------------------------------------------------------- section 7: venue
 
+def since_last_gap(rows: list[dict], years: int = GAP_YEARS) -> tuple[list[dict], int]:
+    """The rows (in date order) after the last gap of more than `years` years between two matches, and how many
+    earlier rows were left out. A venue window never runs across such a gap (W-28)."""
+    for i in range(len(rows) - 1, 0, -1):
+        d1 = datetime.date.fromisoformat(str(rows[i - 1]["match_date"])[:10])
+        d2 = datetime.date.fromisoformat(str(rows[i]["match_date"])[:10])
+        if (d2 - d1).days > years * 365.25:
+            return rows[i:], i
+    return rows, 0
+
+
 def _venue(wh, venue_id, before) -> dict:
     v5 = _years_back(before, VENUE_YEARS)
     info = wh.query("SELECT name, city, country, boundary_straight_m, boundary_square_m, boundary_basis "
@@ -473,13 +504,25 @@ WHERE m.venue_id = :v AND s.innings_no = 1 AND NOT s.is_super_over AND m.result 
 ORDER BY m.match_date, m.match_id""", {"v": venue_id, "before": before}).dicts()
 
     def par(rows, eid, label):
-        return {"evidence_id": eid, "label": label, "innings": len(rows),
-                "average": round(sum(r["runs"] for r in rows) / len(rows), 1) if rows else None,
-                "years": sorted({str(r["match_date"])[:4] for r in rows}),
-                "competitions": dict(Counter(r["competition"] for r in rows))}
+        rows, dropped = since_last_gap(rows)
+        comps = dict(Counter(r["competition"] for r in rows))
+        if dropped:  # the date itself is in window_from (the model gets no dates)
+            label += f", after the last gap of more than {GAP_YEARS} years"
+        if len(comps) > 1:  # W-28: a mixed window always says so
+            label += " (mixed competitions: " + ", ".join(f"{k} {n}" for k, n in comps.items()) + ")"
+        out = {"evidence_id": eid, "label": label, "innings": len(rows),
+               "average": round(sum(r["runs"] for r in rows) / len(rows), 1) if rows else None,
+               "years": sorted({str(r["match_date"])[:4] for r in rows}),
+               "competitions": comps, "window_from": str(rows[0]["match_date"])[:10] if rows else None}
+        if dropped:
+            out["gap_note"] = f"{dropped} earlier innings left out (before a gap of more than {GAP_YEARS} years)"
+        return out
 
     t20i = [r for r in first if r["competition_id"] == T20I]
     recent = [r for r in first if str(r["match_date"]) >= v5]
+    kept, dropped = since_last_gap(recent)
+    if dropped:  # the 5-year window starts after the gap: chase, pace and spin, dew use the same start
+        v5 = str(kept[0]["match_date"])[:10]
     chase = wh.query("""
 SELECT COUNT(*) AS results, SUM(CASE WHEN c.chase_won THEN 1 ELSE 0 END) AS chase_wins
 FROM core_match_context c WHERE c.venue_id = :v AND c.chase_won IS NOT NULL AND c.match_date < :before
@@ -500,7 +543,7 @@ FROM mart_dew_match d WHERE d.venue_id = :v AND d.day_night = 'night' AND d.dew_
     return {
         "evidence_id": "pp:venue", "venue_id": venue_id, **v,
         "last_match_here": str(first[-1]["match_date"]) if first else None,
-        "par_t20i": par(t20i, "pp:venue:par_t20i", "first innings, T20I only, all years before the date"),
+        "par_t20i": par(t20i, "pp:venue:par_t20i", "first innings, T20I only"),
         "par_recent": par(recent, "pp:venue:par_5y",
                           f"first innings, all T20 competitions, last {VENUE_YEARS} years"),
         "chase": {"evidence_id": "pp:venue:chase", "results": chase["results"] or 0,

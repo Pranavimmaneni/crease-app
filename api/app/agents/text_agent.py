@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass, field
 
 from app.agents import text_check
+from app.ask import guard
 from app.llm.base import Provider, Usage
 from app.llm.loop import run_tool_loop
 from app.tools.base import Tool, ToolContext
@@ -107,9 +108,11 @@ def answer(question: str, provider: Provider, *, ctx: ToolContext | None = None,
     else:
         out.problems = a["problems"]
         out.status = a["status"] if a["checked"] else "unchecked"
-        out.reason = a.get("reason")
+        out.reason = guard.clip(a.get("reason"), guard.REASON_MAX)
         if out.status == "answered":
-            out.text, out.citations = text_check.render(a.get("answer") or "", ctx.texts)
+            text, citations = text_check.render(a.get("answer") or "", ctx.texts)
+            out.text = guard.clip(text, guard.ANSWER_MAX)  # W-45; whole sentences, so a cut drops the last marks only
+            out.citations = [c for c in citations if f"[{c['n']}]" in out.text]
             out.chunk_ids = [ctx.texts[c["ref"]]["chunk_id"] for c in out.citations]
     out.ms = int((time.monotonic() - started) * 1000)
     return out

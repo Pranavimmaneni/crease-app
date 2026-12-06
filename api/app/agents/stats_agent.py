@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 
 from app.agents import answer_check
+from app.ask import guard
 from app.llm.base import Provider, Usage
 from app.llm.loop import run_tool_loop
 from app.tools.base import Tool, ToolContext, run_tool
@@ -223,12 +224,12 @@ def _default_main_query(ctx: ToolContext, answer: dict) -> None:
     run_sql_ids = [qid for qid, q in ctx.queries.items() if not q.get("balls_sql")]
     if not run_sql_ids:
         return
-    stated = answer_check.numbers_in_text(answer.get("answer") or "")
+    stated = answer_check.numbers_in_text(answer.get("answer") or "", with_pct=True)
 
     def held(qid: int) -> int:
         nums: set[float] = set()
         answer_check._walk(ctx.queries[qid].get("rows"), nums, [])
-        return sum(answer_check.number_supported(v, d, nums) for v, d, _ in stated)
+        return sum(answer_check.number_supported(v, d, nums, pct) for v, d, _, pct in stated)
 
     answer["main_query_id"] = max(run_sql_ids, key=lambda qid: (held(qid), qid))
 
@@ -324,8 +325,10 @@ def answer(question: str, provider: Provider, *, ctx: ToolContext | None = None,
     ctx = ctx or ToolContext()
     tools = STATS_TOOLS + [submit_tool(question)]
     resolved = resolved_in_code(question)
+    data_to = (f"The data has only matches before {ctx.as_of}: every table you query is cut at that date"
+               if ctx.as_of else f"The data runs to {data_end_date()}")  # W-46
     user = (f"Question: {question.strip()}\n\nToday is {(today or datetime.date.today()).isoformat()}. "
-            f"The data runs to {data_end_date()}." + (f"\n\n{resolved}" if resolved else ""))
+            f"{data_to}." + (f"\n\n{resolved}" if resolved else ""))
     chat = provider.chat("stats", system=system_blocks(), tools=[t.spec() for t in tools], user=user)
     loop = run_tool_loop(chat, tools, ctx, max_tool_calls=MAX_DATA_TOOL_CALLS, free=frozenset({"submit_answer"}),
                          done=lambda: ctx.answer is not None)
@@ -338,7 +341,8 @@ def answer(question: str, provider: Provider, *, ctx: ToolContext | None = None,
         return out
     out.problems = a["problems"]
     out.status = a["status"] if a["checked"] else "unchecked"
-    out.text, out.reason = a.get("answer") or "", a.get("reason")
+    # W-45: answer 400 characters or fewer, reason 200 or fewer (whole sentences; the numbers were checked above)
+    out.text, out.reason = guard.clip(a.get("answer") or "", guard.ANSWER_MAX), guard.clip(a.get("reason"), guard.REASON_MAX)
     out.coverage_note = a.get("coverage_note") or None
     main = ctx.queries.get(a.get("main_query_id")) if a.get("main_query_id") is not None else None
     if main and not main.get("balls_sql"):

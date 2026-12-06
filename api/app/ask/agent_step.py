@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 
 from app.agents import router as router_mod
 from app.agents import stats_agent
+from app.ask import guard
 from app.llm.base import ModelError, Usage
 
 STATUS_FOR_LOG = {"answered": "ok", "no_rows": "no_rows", "refused": "refused", "clarify": "refused",
@@ -23,6 +24,10 @@ MODE_MESSAGES = {
     "gameplan": "Use the Game plan page for a plan against an opponent.",
     "auction": "Use the Mock auction page for auction questions.",
     "none": "Ask answers men's T20 cricket stats questions.",
+    # W-45 guard stops (app/ask/guard.py)
+    "betting": guard.BETTING_MESSAGE,
+    "out_of_data": guard.OUT_OF_DATA_MESSAGE,
+    "off_topic": guard.OFF_TOPIC_MESSAGE,
 }
 
 
