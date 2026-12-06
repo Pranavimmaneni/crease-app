@@ -325,8 +325,10 @@ def answer(question: str, provider: Provider, *, ctx: ToolContext | None = None,
     ctx = ctx or ToolContext()
     tools = STATS_TOOLS + [submit_tool(question)]
     resolved = resolved_in_code(question)
+    data_to = (f"The data has only matches before {ctx.as_of}: every table you query is cut at that date"
+               if ctx.as_of else f"The data runs to {data_end_date()}")  # W-46
     user = (f"Question: {question.strip()}\n\nToday is {(today or datetime.date.today()).isoformat()}. "
-            f"The data runs to {data_end_date()}." + (f"\n\n{resolved}" if resolved else ""))
+            f"{data_to}." + (f"\n\n{resolved}" if resolved else ""))
     chat = provider.chat("stats", system=system_blocks(), tools=[t.spec() for t in tools], user=user)
     loop = run_tool_loop(chat, tools, ctx, max_tool_calls=MAX_DATA_TOOL_CALLS, free=frozenset({"submit_answer"}),
                          done=lambda: ctx.answer is not None)

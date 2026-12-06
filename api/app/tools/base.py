@@ -50,7 +50,7 @@ class ToolContext:
     warehouse: Warehouse = field(default_factory=ask_warehouse)
     pages: Warehouse = field(default_factory=page_warehouse)
     allowed: frozenset[str] | None = None
-    as_of: str | None = None  # game plan: no data on or after this date (not used by the stats agent yet)
+    as_of: str | None = None  # W-46: no data from a match on or after this date (app/tools/asof.py)
     calls: list[ToolCall] = field(default_factory=list)
     queries: dict[int, dict] = field(default_factory=dict)
     answer: dict | None = None  # set by submit_answer when the answer check passes (or gives up)
