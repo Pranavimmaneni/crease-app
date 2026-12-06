@@ -85,6 +85,8 @@ docs/
 - Ask gate questions: `eval/gate_30.csv` (made by `eval/make_gate_30.py`, seed 20261125). Never put a held_out question in a prompt or an example.
 - Gate answers: `api/.venv/Scripts/python.exe eval/fill_gate_30.py` fills expected_value, expected_sql and checked_against (two SQL paths). checked_by and checked_on are for the teammate who checks by hand.
 - Ask v1: router `api/app/agents/router.py` (rules, then Haiku), stats agent `api/app/agents/stats_agent.py` (tools + submit_answer), answer check `api/app/agents/answer_check.py`, glue `api/app/ask/agent_step.py`.
+- Ask guard (off-topic, betting, length limits): `api/app/ask/guard.py`, tests `api/tests/test_ask_guard.py`.
+- Real as_of for agent SQL: `api/app/tools/asof.py` (set `ToolContext.as_of`), tests `api/tests/test_stats_asof.py`.
 - Ask templates on the warehouse: `api/app/ask/templates_v2.py` (no model; used first). `eval/run_gate.py --templates-only` scores them with no model call.
 - Benchmark: `eval/bench_300.csv` (made by `eval/make_bench_300.py`), run `eval/run_bench.py` (model; resumable).
 - Gate run (calls the model, costs money; ask first): `api/.venv/Scripts/python.exe eval/run_gate.py --split dev`. Results in `eval/results/`.
