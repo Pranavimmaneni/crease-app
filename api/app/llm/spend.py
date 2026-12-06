@@ -22,6 +22,10 @@ The slot holds its money until the request is done (release) AND no model turn i
 can be cut at a deadline while its last turn still runs: that "late" turn is counted when it ends. When the slot
 settles, a cost that the caller did not log (late turns, or a crash before the log) is written to
 app_agent_runs as one row with stop_reason 'late_turns'. After the slot settles, a new turn is refused.
+The slot also takes the request's "runs at once" ticket (app/limits.py) and frees it when it settles.
+
+Spend alert (plan v3 W-60): when spend today + held money reaches ALERT_SHARE (50%) of the cap, the app writes one
+WARNING log line a day, and spend_status() gives the admin page its banner flag.
 """
 from __future__ import annotations
 
@@ -43,6 +47,7 @@ RESERVE_USD = {
 }
 DEFAULT_RESERVE_USD = max(RESERVE_USD.values())
 STALE_S = 900.0  # a slot that is open for longer is dropped (with a warning), so a lost release cannot block all runs
+ALERT_SHARE = 0.5  # plan v3 W-60
 
 
 class CapRefused(Exception):
@@ -83,6 +88,7 @@ class RunSlot:
         self.turns = 0
         self.released = False
         self.settled = False
+        self.ticket = None  # app/limits.Ticket of the request that started the run
 
     # ---- money
     def held(self) -> float:
@@ -146,6 +152,8 @@ class RunSlot:
             log.exception("run %s: could not write the late cost %.5f USD", self.kind, late)
         finally:
             self.ledger._remove(self)
+            if self.ticket is not None:
+                self.ticket.release()
 
 
 class SlotProvider:
@@ -219,6 +227,8 @@ class Ledger:
         for s in [s for s in self._slots if now - s.started > STALE_S]:
             log.warning("run %s: slot open for %.0f s; dropped", s.kind, now - s.started)
             self._slots.discard(s)
+            if s.ticket is not None:
+                s.ticket.release()
 
     def start(self, conn, kind: str, tz: str, *, user_id: int | None = None, writer=None) -> RunSlot:
         """Take a slot for one model run, or raise CapRefused."""
@@ -232,14 +242,61 @@ class Ledger:
             cap = float(appsettings.get(conn, "daily_cap_usd"))
             spent = appsettings.spend_today(conn, tz)
             held = sum(s.held() for s in self._slots)
+            check_alert(spent + held, cap, tz)
             if spent + held + reserve > cap + 1e-9:
                 raise CapRefused("cap")
             slot = RunSlot(self, kind, reserve, writer or write_late_row, user_id)
+            from app.limits import current_ticket
+
+            ticket = current_ticket()
+            if ticket is not None:  # the run keeps the request's "at once" ticket until its model thread ends
+                ticket.hand_to_run()
+                slot.ticket = ticket
             self._slots.add(slot)
             return slot
 
 
 LEDGER = Ledger()
+_alerted: set[str] = set()  # days (in the quota time zone) with an alert already logged
+_alert_lock = threading.Lock()
+
+
+def _today(tz: str) -> str:
+    import datetime
+    from zoneinfo import ZoneInfo
+
+    try:
+        return datetime.datetime.now(ZoneInfo(tz)).date().isoformat()
+    except Exception:  # noqa: BLE001 - an unknown time zone name
+        return datetime.date.today().isoformat()
+
+
+def check_alert(used_usd: float, cap_usd: float, tz: str) -> bool:
+    """True at or above ALERT_SHARE of the cap. Logs one WARNING line a day."""
+    alert = cap_usd <= 0 or used_usd >= ALERT_SHARE * cap_usd
+    if alert:
+        day = _today(tz)
+        with _alert_lock:
+            first = day not in _alerted
+            _alerted.add(day)
+        if first:
+            log.warning("SPEND ALERT: %.2f USD of the %.2f USD daily cap is spent or held (%.0f%%)", used_usd,
+                        cap_usd, 100 * used_usd / cap_usd if cap_usd else 100)
+    return alert
+
+
+def spend_status(conn, tz: str) -> dict:
+    """For the admin page (banner) and the health view. No table: the cap fails closed, so the banner shows."""
+    from app import appsettings
+
+    cap = float(appsettings.get(conn, "daily_cap_usd"))
+    if not appsettings.table_exists(conn, "app_agent_runs"):
+        return {"spent_usd": 0.0, "held_usd": held_usd(), "cap_usd": cap, "share": 1.0, "alert": True,
+                "reason": "no_table"}
+    spent, held = appsettings.spend_today(conn, tz), held_usd()
+    used = spent + held
+    return {"spent_usd": round(spent, 4), "held_usd": round(held, 4), "cap_usd": cap,
+            "share": round(used / cap, 4) if cap else 1.0, "alert": check_alert(used, cap, tz), "reason": None}
 
 
 def start_run(conn, kind: str, tz: str, *, user_id: int | None = None, writer=None) -> RunSlot:
