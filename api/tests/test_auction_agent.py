@@ -296,6 +296,7 @@ def test_assistant_endpoint_streams_the_work_and_counts_a_good_plan(assistant_ap
     assert events[0]["team"] == "SRH" and events[0]["purse_cr"] == 40.15 and events[0]["model"] is True
     plan = events[-1]
     assert plan["model_used"] and plan["counted"] and plan["plan"]["agent"]["needs"]
+    assert plan["plan"]["data_limits"][0].startswith("Venue fit is not in the data yet")  # code, not the model
     # W-32 (P's W-23 lines): the assistant has its own daily quota, not the game plans
     assert api.reserved == ["auction_assistant"]
     assert api.pipeline.quota_used(api.conn, 7, kind="auction_assistant") == 1
@@ -332,6 +333,7 @@ def test_assistant_endpoint_off_and_failed_runs_are_not_counted(assistant_api, m
     plan = events[-1]
     assert plan["stage"] == "plan" and not plan["counted"] and plan["reason"] == "no_submit"
     assert plan["plan"]["source"] == "rules" and "data-only plan" in plan["message"]
+    assert any("Venue fit" in t for t in plan["plan"]["data_limits"])
     assert api.pipeline.quota_used(api.conn, 7, kind="auction_assistant") == 0
     r, events = _post(api, {"team": "SRH"})  # a failed run is never saved
     assert not events[0]["cached"] and events[-1]["reason"] == "no_submit"

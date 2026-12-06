@@ -203,6 +203,11 @@ FACTS_NOTE = (f"bat2y / bowl2y: all T20 matches in our data in the {FACT_YEARS} 
               "later; by_comp = the same 2 years by competition (full rows only). price_band_cr = the price model's "
               "P10 / P50 / P90 in crore. p_sell = chance the player is sold. has_data = false: the player is not "
               "linked to our match data, so there are no numbers for him.")
+# What the data cannot say yet (W-32). Code adds these lines to every assistant plan; the model does not write them.
+DATA_LIMITS = (
+    "Venue fit is not in the data yet: the plan does not use the home ground or its pitch.",
+    "Fitness, injuries and availability are not in the data: check them before the auction.",
+)
 
 
 # ---------------------------------------------------------------- the world the agent sees
@@ -862,7 +867,8 @@ def make_auction_plan(team_code: str, pool: dict, provider: Provider | None, *, 
     started = time.monotonic()
     teams = teams or pool_mod.team_state()
     w = load_world(team_code, pool, teams)
-    rules = plans_mod.make_plan(w.team, pool["players"], (hist or {}).get(team_code, {}), w.pool_version)
+    rules = {**plans_mod.make_plan(w.team, pool["players"], (hist or {}).get(team_code, {}), w.pool_version),
+             "data_limits": list(DATA_LIMITS)}
     out = AuctionResult("rules", team_code, plan=rules, rules_plan=rules)
     if provider is None:
         out.ms = int((time.monotonic() - started) * 1000)

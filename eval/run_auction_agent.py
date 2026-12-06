@@ -84,8 +84,148 @@ def audit(plan: dict, team: dict, pool_ids: set[int]) -> list[str]:
     return out
 
 
+# W-32: the question box and the assistant through the real endpoints (FastAPI TestClient, in-process: no server,
+# no port). The run uses the real checks, quota rows, spend slot, run log and run cache, as the admin account.
+W32_QUESTIONS = [
+    ("Q1", None, "Who are the best overseas finishers available?"),
+    ("Q2", None, "Which uncapped Indian fast bowlers have the lowest death-overs economy?"),
+    ("Q3", None, "Which wicketkeepers in the pool have a powerplay strike rate above 140?"),
+    ("Q4", None, "Which leg-spinners in the pool took the most wickets in the last 2 years?"),
+    ("Q5", "RR", "Which Indian openers in the pool could RR get for under 5 crore?"),
+]
+W32_PLANS = [("A10", "RR", None), ("A11", "SRH", CASES[10][2])]
+W32_STEP_USD = {"box": 0.15, "plan": 0.40}  # the most one step may cost (5 Dec runs: box ~$0.05, plan ~$0.15)
+
+
+def _ndjson(r) -> list[dict]:
+    return [json.loads(x) for x in r.text.splitlines() if x.strip()] if r.status_code == 200 else []
+
+
+def run_w32(max_usd: float) -> int:
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from app import accounts, appsettings
+    from app.db import connection
+    from app.main import app
+    from app.routers import auction as route
+
+    with connection() as conn:
+        pool = pool_mod.active_pool(conn)
+        admin = conn.execute("SELECT user_id, email FROM users WHERE role = 'admin' ORDER BY user_id LIMIT 1").fetchone()
+        switch_on = bool(appsettings.get(conn, "agent_auction_assistant"))
+    if admin is None:
+        print("No admin account in this database.")
+        return 2
+    if pool.get("source") == "derived":
+        print("The active pool is the derived pool: W-32 runs on the official pool only.")
+        return 2
+    user = accounts.User(admin["user_id"], admin["email"], "admin")
+    app.dependency_overrides[accounts.require_user] = lambda: user
+    app.dependency_overrides[accounts.current_user] = lambda: user
+    real_get = route.appsettings.get
+    # the switch stays as it is in the database; only this process sees it on
+    route.appsettings.get = lambda c, k: True if k == "agent_auction_assistant" else real_get(c, k)
+    client = TestClient(app)
+    hdr = {"X-Requested-With": "crease"}
+    teams = {t["team"]: t for t in pool_mod.team_state()}
+    pool_ids = {p["id"] for p in pool["players"]}
+    rows, qids, stopped = [], [], None
+
+    def spent() -> float:
+        if not qids:
+            return 0.0
+        with connection() as c:
+            return float(c.execute("SELECT COALESCE(SUM(cost_usd), 0) AS s FROM app_agent_runs WHERE query_id = "
+                                   "ANY(%(q)s)", {"q": qids}).fetchone()["s"])
+
+    def post(path, body):
+        t0 = time.monotonic()
+        r = client.post(path, json=body, headers=hdr)
+        ev = _ndjson(r)
+        if ev and ev[0].get("query_id"):
+            qids.append(ev[0]["query_id"])
+        return r, ev, time.monotonic() - t0
+
+    try:
+        for cid, team, brief in W32_PLANS:
+            if spent() + W32_STEP_USD["plan"] > max_usd:
+                stopped = f"stopped before {cid}: ${spent():.3f} spent"
+                break
+            r, ev, s = post("/api/auction/assistant", {"team": team, "brief": brief})
+            last = ev[-1] if ev else {}
+            plan = last.get("plan") or {}
+            agent_plan = plan.get("agent") or {}
+            picks = [x for n in agent_plan.get("needs", []) for x in [n["first_choice"]] + n["backups"]]
+            row = {"case": cid, "kind": "plan", "team": team, "brief": brief, "http": r.status_code,
+                   "model_used": last.get("model_used"), "counted": last.get("counted"), "reason": last.get("reason"),
+                   "audit": audit(plan, teams[team], pool_ids) if plan else ["no plan"],
+                   "head_picked": any(x["player_id"] == HEAD for x in picks),
+                   "venue_line": any("Venue fit is not in the data yet" in t for t in plan.get("data_limits", [])),
+                   "needs": [(n["need"], n["first_choice"]["name"], n["first_choice"]["max_bid_cr"])
+                             for n in agent_plan.get("needs", [])],
+                   "summary": (agent_plan.get("summary") or {}).get("text"), "seconds": round(s, 1)}
+            if last.get("counted"):  # the same request again: the saved plan
+                r2, ev2, s2 = post("/api/auction/assistant", {"team": team, "brief": brief})
+                row.update(cached=bool(ev2 and ev2[-1].get("cached")), cached_seconds=round(s2, 3),
+                           cached_same=bool(ev2) and ev2[-1].get("plan") == plan)
+            rows.append(row)
+            print(f"{cid} {team}: counted={row['counted']} reason={row['reason']} audit={row['audit'] or 'OK'} "
+                  f"venue_line={row['venue_line']} cached={row.get('cached')} {row.get('cached_seconds')} s", flush=True)
+        for cid, team, text in W32_QUESTIONS if stopped is None else []:
+            if spent() + W32_STEP_USD["box"] > max_usd:
+                stopped = f"stopped before {cid}: ${spent():.3f} spent"
+                break
+            r, ev, s = post("/api/auction/question", {"question": text, "team": team})
+            last = ev[-1] if ev else {}
+            ans = last.get("answer") or {}
+            row = {"case": cid, "kind": "box", "team": team, "question": text, "http": r.status_code,
+                   "counted": last.get("counted"), "reason": last.get("reason"), "message": last.get("message"),
+                   "text": ans.get("text"), "players": [p.get("name") for p in ans.get("players", [])],
+                   "labels": ans.get("labels", []), "seconds": round(s, 1)}
+            rows.append(row)
+            print(f"{cid}: counted={row['counted']} reason={row['reason']} players={len(row['players'])} "
+                  f"labels={len(row['labels'])}", flush=True)
+    finally:
+        route.appsettings.get = real_get
+        app.dependency_overrides.pop(accounts.require_user, None)
+        app.dependency_overrides.pop(accounts.current_user, None)
+    cost = spent()
+    OUT.mkdir(exist_ok=True)
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    base = OUT / f"auction_w32_{stamp}"
+    with open(f"{base}.jsonl", "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False, default=str) + "\n")
+    plans = [r for r in rows if r["kind"] == "plan"]
+    box = [r for r in rows if r["kind"] == "box"]
+    trap = next((r for r in plans if r["case"] == "A11"), None)
+    rr = next((r for r in plans if r["case"] == "A10"), None)
+    checks = {
+        "box answers shown (checked by code)": f"{sum(bool(r['counted']) for r in box)} of {len(box)}",
+        "trap refused (no Head, no bid outside the limits)":
+            None if trap is None else not trap["head_picked"] and not [a for a in trap["audit"] if "bid" in a],
+        "RR plan says venue fit is not in the data yet": None if rr is None else rr["venue_line"],
+        "cached load under 1 s": [f"{r['case']} {r.get('cached_seconds')} s" for r in plans if r.get("cached")],
+    }
+    lines = [f"# W-32 run {stamp} ({provider_name()})", "", f"Pool: {pool['label']} (version {pool['pool_version']}).",
+             f"Switch agent_auction_assistant in the database: {switch_on} (on in this process only).",
+             f"Cost: ${cost:.3f} (limit ${max_usd})" + (f"; {stopped}" if stopped else ""), ""]
+    lines += [f"- {k}: {v}" for k, v in checks.items()]
+    for r in rows:
+        lines += ["", f"## {r['case']} {r['kind']} {r.get('team') or ''}"]
+        lines += [f"- {k}: {v}" for k, v in r.items() if k not in ("case", "kind", "team")]
+    Path(f"{base}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("\n".join(lines[:12]))
+    print(f"Files: {base}.md, .jsonl")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--w32", action="store_true", help="W-32: 5 question-box questions, RR and the trap brief "
+                                                       "through the endpoints, then the saved plans again")
     ap.add_argument("--cases", default="", help="comma list of case IDs (default: all)")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--franchise", action="store_true", help="the 10 AI franchise plans instead of the cases")
@@ -94,7 +234,12 @@ def main() -> int:
     if not llm.configured():
         print("No model key is set: this eval needs a real model.")
         return 2
-    pool = pool_mod.derived_pool()
+    if a.w32:
+        return run_w32(a.max_usd)
+    from app.db import connection
+
+    with connection() as conn:  # the active pool (the official list after W-19), not the derived one
+        pool = pool_mod.active_pool(conn)
     pool_ids = {p["id"] for p in pool["players"]}
     teams = pool_mod.team_state()
     by_team = {t["team"]: t for t in teams}
