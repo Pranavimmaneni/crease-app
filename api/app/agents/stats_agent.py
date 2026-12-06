@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 
 from app.agents import answer_check
+from app.ask import guard
 from app.llm.base import Provider, Usage
 from app.llm.loop import run_tool_loop
 from app.tools.base import Tool, ToolContext, run_tool
@@ -338,7 +339,8 @@ def answer(question: str, provider: Provider, *, ctx: ToolContext | None = None,
         return out
     out.problems = a["problems"]
     out.status = a["status"] if a["checked"] else "unchecked"
-    out.text, out.reason = a.get("answer") or "", a.get("reason")
+    # W-45: answer 400 characters or fewer, reason 200 or fewer (whole sentences; the numbers were checked above)
+    out.text, out.reason = guard.clip(a.get("answer") or "", guard.ANSWER_MAX), guard.clip(a.get("reason"), guard.REASON_MAX)
     out.coverage_note = a.get("coverage_note") or None
     main = ctx.queries.get(a.get("main_query_id")) if a.get("main_query_id") is not None else None
     if main and not main.get("balls_sql"):

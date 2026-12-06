@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from app.ask import guard
 from app.llm.base import ModelError, Provider
 
 INTENTS = ["stats", "text", "rules", "conditions", "auction", "gameplan", "fixtures", "out_of_scope"]
@@ -26,10 +27,11 @@ class Route:
     model: str | None = None
     cost_usd: float = 0.0
     usage: object = None
+    guard: str | None = None  # W-45: the guard stopped it (betting, out_of_data or off_topic)
 
     @property
     def mode(self) -> str:
-        return MODE_OF.get(self.intent, "none")
+        return self.guard or MODE_OF.get(self.intent, "none")
 
 
 _RULES = re.compile(r"\b(law\s*\d+(\.\d+)*|laws? of cricket|playing conditions?|according to the (law|rules?)|"
@@ -45,8 +47,6 @@ _STATS = re.compile(r"\b(most|highest|lowest|best|worst|fastest|average|avg|econ
                     r"dot ball|yorker|powerplay|death overs|middle overs|matchup|against|versus|vs\.?|"
                     r"player of the match|toss|chase|first innings|venue|top \d+|wagon wheel|zones?|"
                     r"line and length|length|shot types?|beaten|struggle|spin|pace|scored|took)\b", re.I)
-_OFF_TOPIC = re.compile(r"\b(women'?s|odi|test match(es)?|one[- ]day|first[- ]class|football|soccer|tennis|"
-                        r"password|email address|phone number|home address)\b", re.I)
 
 
 _REPORT = re.compile(r"\b(report of|preview of|match (report|preview)|what is said about|what does the (report|"
@@ -81,10 +81,16 @@ def is_text_question(q: str) -> bool:
     return bool(_DEFINE.search(q)) and not _YEAR.search(q) and not _has_entities(q)
 
 
+def guarded(question: str) -> Route | None:
+    """W-45: off-topic and betting questions stop here, before every other rule and the router model."""
+    stop = guard.check(question)
+    return Route("out_of_scope", 0.95, "rules", guard=stop.kind) if stop else None
+
+
 def route_by_rules(question: str) -> Route | None:
     q = question.strip()
-    if _OFF_TOPIC.search(q):
-        return Route("out_of_scope", 0.9, "rules")
+    if (stopped := guarded(q)) is not None:
+        return stopped
     if _RULES.search(q):
         return Route("rules", 0.95, "rules")
     if _GAMEPLAN.search(q):
@@ -144,7 +150,9 @@ def route_by_model(question: str, provider: Provider) -> Route:
 
 
 def route(question: str, provider: Provider | None = None, *, mode: str | None = None) -> Route:
-    """mode = the user's own choice (a chip); it always wins."""
+    """mode = the user's own choice (a chip); it wins over everything except the guard (W-45)."""
+    if (stopped := guarded(question)) is not None:
+        return stopped
     if mode in ("stats", "text", "gameplan", "auction"):
         return Route(mode, 1.0, "user")
     by_rules = route_by_rules(question)
