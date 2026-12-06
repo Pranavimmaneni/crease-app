@@ -21,7 +21,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from app import appsettings, llm
+from app import appsettings, llm, runcache
 from app.accounts import User, current_user, require_admin, require_csrf_header, require_user
 from app.analyst import auction as auction_agent
 from app.ask import pipeline
@@ -224,10 +224,12 @@ class AssistantBody(BaseModel):
 
 ASSISTANT_OFF = {
     "no_model": "The AI is not on now, so this is the data-only plan: code made it from the price model and the "
-                "squad gaps. It did not use your daily plans.",
+                "squad gaps. It did not use your daily auction assistant run.",
     "spend_cap": "The AI has reached today's spend limit for the app, so this is the data-only plan: code made it "
-                 "from the price model and the squad gaps. It did not use your daily plans.",
+                 "from the price model and the squad gaps. It did not use your daily auction assistant run.",
 }
+ASSISTANT_CACHED = ("This plan was made earlier for the same team, the same brief, the same pool and the same data. "
+                    "It did not use your daily auction assistant run.")
 ASSISTANT_FAIL = {
     "timeout": f"The AI did not finish within {auction_agent.DEADLINE_S} s, so the run was stopped.",
     "rejected": "The AI's plan did not pass the budget and number checks, so it is not used. It is saved for an "
@@ -235,7 +237,7 @@ ASSISTANT_FAIL = {
     "no_submit": "The AI stopped before it sent its plan. The run is saved for an admin.",
 }
 ASSISTANT_DATA_NOTE = (" Below is the data-only plan: code made it from the price model and the squad gaps. This run "
-                       "was not counted against your daily plans.")
+                       "was not counted against your daily auction assistant run.")
 
 
 def _assistant_record(r: auction_agent.AuctionResult | None, brief: str | None, error: str | None = None) -> list:
@@ -281,8 +283,9 @@ def assistant_info(conn: Connection = Depends(get_conn)) -> dict:
 def assistant(body: AssistantBody, visitor: str = Depends(visitor_id), user: User = Depends(require_user),
               conn: Connection = Depends(get_conn)):
     """The AI plans the user's team's auction (switch agent_auction_assistant). Streams NDJSON: inputs, then the
-    agent's questions and answers, then {"stage": "plan"}. It uses one of the user's daily game plans, and only
-    when the AI's plan passes the checks."""
+    agent's questions and answers, then {"stage": "plan"}. It uses the user's daily auction assistant run (its own
+    quota, kind 'auction_assistant'), and only when the AI's plan passes the checks. A checked plan is saved
+    (runcache); the same team, brief, pool and data then get the saved plan: $0, no quota, no spend slot."""
     if not appsettings.get(conn, "agent_auction_assistant"):
         raise HTTPException(status_code=404, detail="The auction assistant is not on.")
     pool = pool_mod.active_pool(conn)
@@ -293,8 +296,12 @@ def assistant(body: AssistantBody, visitor: str = Depends(visitor_id), user: Use
         raise HTTPException(status_code=400, detail=f"Unknown team: {body.team}")
     brief = (body.brief or "").strip() or None
     slot = None  # the spend slot (app/llm/spend.py) holds money for this run until it ends
+    cache_req = {"team": team, "brief": brief, "pool_version": pool["pool_version"]}
+    cached = runcache.get("auction_assistant", cache_req) if llm.configured() else None
     if not llm.configured():
         model_ready, off_reason = False, "no_model"
+    elif cached is not None:
+        model_ready, off_reason = False, "cached"
     else:
         try:
             slot = spend.start_run(conn, "auction_assistant", pipeline.quota_timezone(), user_id=user.user_id)
@@ -307,14 +314,14 @@ def assistant(body: AssistantBody, visitor: str = Depends(visitor_id), user: Use
         try:
             qt_id = pipeline._question_text_id(conn, question)
             query_id, left = pipeline.reserve(conn, user.user_id, qt_id, pipeline.visitor_hash(visitor),
-                                              role=user.role, kind="game_plan")
+                                              role=user.role, kind="auction_assistant")
         except BaseException:
             slot.release()
             raise
         if query_id is None:
             slot.release()
-            raise HTTPException(status_code=429, detail="You have used today's game plans.")
-        set_mode(conn, query_id, "game_plan")
+            raise HTTPException(status_code=429, detail="You have used today's auction assistant run.")
+        set_mode(conn, query_id, "auction")  # reserve sets it too on the Phase 3 schema
 
     def stream():
         try:
@@ -329,7 +336,12 @@ def assistant(body: AssistantBody, visitor: str = Depends(visitor_id), user: Use
                           "name": t["name"], "purse_cr": t["purse_cr"], "slots": t["slots"],
                           "overseas_slots": t["overseas_slots"], "retained": [r["name"] for r in t["retained"]],
                           "pool_version": pool["pool_version"], "pool_label": pool["label"], "model": model_ready,
-                          "brief": brief}) + "\n"
+                          "brief": brief, "cached": off_reason == "cached"}) + "\n"
+        if off_reason == "cached":
+            yield json.dumps({"stage": "plan", **cached, "model_used": True, "counted": False, "cached": True,
+                              "reason": "cached", "message": ASSISTANT_CACHED,
+                              "ms": int((time.monotonic() - started) * 1000)}, default=str) + "\n"
+            return
         if not model_ready:
             r = auction_agent.make_auction_plan(team, pool, None, teams=teams)
             yield _assistant_event(r, started, off_reason, ASSISTANT_OFF[off_reason])
@@ -348,6 +360,8 @@ def assistant(body: AssistantBody, visitor: str = Depends(visitor_id), user: Use
                 r.plan = None
         if r.status == "ok":
             _assistant_finish(query_id, "ok", None, started, r, _assistant_record(r, brief), slot=slot)
+            runcache.put("auction_assistant", cache_req, {"plan": r.plan, "models": r.models,
+                                                          "questions": r.questions, "dropped": len(r.dropped)})
             yield _assistant_event(r, started)
             return
         reason = r.error_kind if r.status == "model_error" else r.status

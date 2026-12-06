@@ -214,7 +214,7 @@ def test_switch_off_gives_the_engine_the_rules_targets():
 # ---------------------------------------------------------------- the endpoint
 
 @pytest.fixture
-def assistant_api(monkeypatch):
+def assistant_api(monkeypatch, tmp_path):
     import contextlib
 
     from fastapi.testclient import TestClient
@@ -250,8 +250,17 @@ def assistant_api(monkeypatch):
     monkeypatch.setattr(route.pool_mod, "active_pool", lambda c: pool_mod.derived_pool())
     monkeypatch.setattr(route.pipeline, "_question_text_id", lambda *a, **k: 1)
     monkeypatch.setattr(route, "set_mode", lambda *a, **k: None)
-    monkeypatch.setattr(route.pipeline, "reserve",
-                        lambda c, user_id, *a, **k: (conn.add("failed", "in progress", user=user_id), 1))
+    reserved = []
+
+    def fake_reserve(c, user_id, *a, kind="ask", **k):  # the row gets the mode of its quota kind, as reserve() does
+        reserved.append(kind)
+        return conn.add("failed", "in progress", mode=pipeline.KIND_MODES.get(kind, "stats"), user=user_id), 1
+    monkeypatch.setattr(route.pipeline, "reserve", fake_reserve)
+    from app import runcache
+    from app.config import settings
+    monkeypatch.setitem(settings(), "RUNCACHE_DIR", str(tmp_path))
+    monkeypatch.delitem(settings(), "RUNCACHE", raising=False)
+    runcache.clear_memory()
     monkeypatch.setattr(route, "connection", lambda: contextlib.nullcontext(conn))
     monkeypatch.setattr(route, "log_agent_run", lambda c, q, agent, model, usage, cost, calls, stop, ms:
                         runs.append({"agent": agent, "model": model, "calls": calls, "stop": stop}))
@@ -259,12 +268,13 @@ def assistant_api(monkeypatch):
     app.dependency_overrides[accounts.require_user] = lambda: accounts.User(7, "planner@crease.test", "user")
     client = TestClient(app)
     client.conn, client.runs, client.route, client.pipeline, client.switches = conn, runs, route, pipeline, switches
-    client.slots = slots
+    client.slots, client.reserved = slots, reserved
     try:
         yield client
     finally:
         app.dependency_overrides.pop(get_conn, None)
         app.dependency_overrides.pop(accounts.require_user, None)
+        runcache.clear_memory()
 
 
 def _post(api, body):
@@ -286,8 +296,25 @@ def test_assistant_endpoint_streams_the_work_and_counts_a_good_plan(assistant_ap
     assert events[0]["team"] == "SRH" and events[0]["purse_cr"] == 40.15 and events[0]["model"] is True
     plan = events[-1]
     assert plan["model_used"] and plan["counted"] and plan["plan"]["agent"]["needs"]
-    assert api.pipeline.quota_used(api.conn, 7, kind="game_plan") == 1
+    # W-32 (P's W-23 lines): the assistant has its own daily quota, not the game plans
+    assert api.reserved == ["auction_assistant"]
+    assert api.pipeline.quota_used(api.conn, 7, kind="auction_assistant") == 1
+    assert api.pipeline.quota_used(api.conn, 7, kind="game_plan") == 0
     assert api.runs[0]["agent"] == "auction_plan" and api.runs[0]["calls"][0]["record"] == "auction_plan_run"
+    # the same team, brief and pool again: the saved plan, $0, no quota, no spend slot, no model
+    monkeypatch.setattr(api.route, "LazyProvider", lambda: (_ for _ in ()).throw(AssertionError("no model")))
+    slots, runs = len(api.slots), len(api.runs)
+    r, events = _post(api, {"team": "SRH", "brief": "overseas opener"})
+    assert [e["stage"] for e in events] == ["inputs", "plan"] and events[0]["cached"] and events[0]["query_id"] is None
+    again = events[-1]
+    assert again["cached"] and not again["counted"] and again["model_used"] and "did not use" in again["message"]
+    assert again["plan"] == plan["plan"] and again["questions"] == plan["questions"]
+    assert len(api.slots) == slots and len(api.runs) == runs and api.reserved == ["auction_assistant"]
+    assert api.pipeline.quota_used(api.conn, 7, kind="auction_assistant") == 1
+    # another brief is a new run (the fake quota stub still lets it in)
+    monkeypatch.setattr(api.route, "LazyProvider", lambda: FakeProvider([]))
+    r, events = _post(api, {"team": "SRH", "brief": "a wrist spinner"})
+    assert not events[0]["cached"] and events[-1]["reason"] == "no_submit"
 
 
 def test_assistant_endpoint_off_and_failed_runs_are_not_counted(assistant_api, monkeypatch):
@@ -305,7 +332,9 @@ def test_assistant_endpoint_off_and_failed_runs_are_not_counted(assistant_api, m
     plan = events[-1]
     assert plan["stage"] == "plan" and not plan["counted"] and plan["reason"] == "no_submit"
     assert plan["plan"]["source"] == "rules" and "data-only plan" in plan["message"]
-    assert api.pipeline.quota_used(api.conn, 7, kind="game_plan") == 0
+    assert api.pipeline.quota_used(api.conn, 7, kind="auction_assistant") == 0
+    r, events = _post(api, {"team": "SRH"})  # a failed run is never saved
+    assert not events[0]["cached"] and events[-1]["reason"] == "no_submit"
 
 
 # ---------------------------------------------------------------- W-20: question box fields, labels, "best" rule
@@ -506,5 +535,5 @@ def test_assistant_and_question_box_hold_and_release_a_spend_slot(assistant_api,
     monkeypatch.setattr(api.route.spend, "start_run", refuse)
     r, _ = _ask_box(api, {"question": "best overseas finisher available"})
     assert r.status_code == 503 and "spend limit" in r.json()["detail"]
-    r, events = _post(api, {"team": "SRH"})
+    r, events = _post(api, {"team": "SRH", "brief": "not saved yet"})  # {"team": "SRH"} alone is saved now
     assert events[0]["model"] is False and events[-1]["reason"] == "spend_cap"
