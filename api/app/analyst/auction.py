@@ -633,8 +633,9 @@ class Checker:
         for sid in ids:
             known |= self.reg.numbers(sid)
         out = [f"unknown or unusable source {i}" for i in bad_ids]
-        out += [f"the number {raw} is not in the cited sources" for v, d, raw in numbers_in_text(text)
-                if not number_supported(v, d, known)]
+        # F2: a share x100 matches only a number written as a percent (85% of the purse, not 85 runs)
+        out += [f"the number {raw} is not in the cited sources"
+                for v, d, raw, pct in numbers_in_text(text, with_pct=True) if not number_supported(v, d, known, pct)]
         # W-53 F3: a retained player's salary is in the TEAM facts (so the number check passes it), but the plan
         # page is public: the plan text must not say it.
         if leakcheck is not None:

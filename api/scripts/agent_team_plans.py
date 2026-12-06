@@ -56,51 +56,51 @@ def auto_check(pool: dict, teams: list[dict], plans: dict[str, dict]) -> list[st
     return out
 
 
-def _paths(data, value: float, decimals: int, path: str = ""):
-    """Field paths in a source that hold this number (as the plan check reads it)."""
+def _paths(data, value: float, decimals: int, path: str = "", pct: bool = False):
+    """Field paths in a source that hold this number (as the plan check reads it; F2: a share x100 only for a percent)."""
     if isinstance(data, bool) or data is None:
         return
     if isinstance(data, (int, float)):
-        if number_supported(value, decimals, [float(data)]):
+        if number_supported(value, decimals, [float(data)], pct):
             yield path, data
     elif isinstance(data, dict):
         for k, v in data.items():
-            yield from _paths(v, value, decimals, f"{path}.{k}" if path else str(k))
+            yield from _paths(v, value, decimals, f"{path}.{k}" if path else str(k), pct)
     elif isinstance(data, (list, tuple)):
         for i, v in enumerate(data):
-            yield from _paths(v, value, decimals, f"{path}[{i}]")
+            yield from _paths(v, value, decimals, f"{path}[{i}]", pct)
 
 
 def _source_lines(w: aa.World, reg: aa.Registry, questions: dict, text: str, ids: list[str], pick: dict | None,
                   bids: dict) -> list[dict]:
     """One row per number in the text: the source and field that hold it."""
     rows = []
-    for value, dec, raw in numbers_in_text(text):
+    for value, dec, raw, pct in numbers_in_text(text, with_pct=True):
         found = None
         if pick is not None:
             for path, v in _paths({k: pick.get(k) for k in ("base_cr", "price_band_cr", "p_sell", "age", "bat2y",
-                                                            "bowl2y", "max_bid_cr")}, value, dec):
+                                                            "bowl2y", "max_bid_cr")}, value, dec, pct=pct):
                 found = (f"P{pick['player_id']}", path, v)
                 break
         for sid in ids if found is None else []:
             if sid in questions:
                 q = questions[sid]
-                if any(number_supported(value, dec, [n]) for n, _, _ in numbers_in_text(q.get("text") or "")):
+                if any(number_supported(value, dec, [n], pct) for n, _, _ in numbers_in_text(q.get("text") or "")):
                     found = (sid, f"answer to: {q['question']}", raw)
                     break
                 continue
             s = reg.get(sid)
             if s is not None:
-                hit = next(_paths(s["data"], value, dec), None)
+                hit = next(_paths(s["data"], value, dec, pct=pct), None)
                 if hit:
                     found = (sid, hit[0], hit[1])
                     break
         team = reg.get("TEAM") if found is None else None
         if team is not None:  # the plan check always knows the TEAM numbers (the retained squad too)
-            hit = next(_paths(team["data"], value, dec), None)
+            hit = next(_paths(team["data"], value, dec, pct=pct), None)
             found = ("TEAM", hit[0], hit[1]) if hit else None
         if found is None:
-            hit = next(_paths(bids, value, dec), None)
+            hit = next(_paths(bids, value, dec, pct=pct), None)
             found = ("PLAN", hit[0], hit[1]) if hit else ("fixed", "a counting word, year or the 2-year window", raw)
         rows.append({"number": raw, "source_id": found[0], "field": found[1], "source_value": found[2]})
     return rows
@@ -133,7 +133,10 @@ def review_pack(results: list[dict], pool: dict, teams: list[dict], day: str) ->
         w = aa.load_world(team, pool, teams)
         reg = aa.Registry(w, None)
         questions = {q["id"]: q for q in res.get("questions") or []}
-        bids = {"budget": agent.get("budget")}
+        # the plan check allows the budget and every pick's max bid in any text of the plan
+        bids = {"budget": agent.get("budget"),
+                "max_bid_cr": {x["name"]: x["max_bid_cr"] for n in agent.get("needs", [])
+                               for x in [n["first_choice"]] + n.get("backups", [])}}
         lines += [f"**Summary.** {agent['summary']['text']}", ""]
         items = [("summary", agent["summary"]["text"], [e["id"] for e in agent["summary"]["evidence"]], None)]
         lines += ["| # | Need | Player | Max bid (cr) | Price band P10/P50/P90 | Reason |", "|---|---|---|---|---|---|"]

@@ -608,3 +608,11 @@ def test_f2_purse_share_made_by_code(pool):
     assert not any("93" in p for p in ok), ok
     loose = ck.text_problems("The first choices use more than 85% of the purse.", [], extra)
     assert any("85" in p for p in loose), loose
+
+
+def test_f2_a_share_matches_only_a_percent(pool):
+    """F2: with the purse share 0.931 known, '93%' passes but '93 runs' does not (no x100 match without a percent)."""
+    w = aa.load_world("GT", pool)
+    ck = _checker(w)
+    assert not any("93" in p for p in ck.text_problems("The picks use 93 per cent of the purse.", [], {0.931}))
+    assert any("93" in p for p in ck.text_problems("He made 93 runs.", [], {0.931}))
