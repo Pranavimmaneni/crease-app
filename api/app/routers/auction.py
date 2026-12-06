@@ -6,6 +6,7 @@ GET  /api/auction/runs            signed-in: my saved runs
 POST /api/auction/runs            signed-in: save a finished run
 POST /api/auction/assistant       signed-in, switch agent_auction_assistant: the AI plans one team's auction
                                   (app/analyst/auction.py; streams NDJSON; uses a daily game plan when it works)
+POST /api/auction/question        signed-in: one question about the pool (W-20; one Ask question when it works)
 Admin: pool versions, CSV upload, team plans (generate, review) under /api/admin/auction.
 """
 from __future__ import annotations
@@ -342,6 +343,74 @@ def assistant(body: AssistantBody, visitor: str = Depends(visitor_id), user: Use
             return
         msg = ASSISTANT_FAIL.get(reason) or gameplan_router.failure_message(reason)
         yield _assistant_event(r, started, reason, msg + ASSISTANT_DATA_NOTE)
+
+    return StreamingResponse(stream(), media_type="application/x-ndjson")
+
+
+QUESTION_FAIL = {
+    "rejected": "The AI could not give an answer that passed the player and number checks.",
+    "no_submit": "The AI stopped before it sent an answer.",
+    "timeout": f"The AI did not finish within {auction_agent.QUESTION_DEADLINE_S} s.",
+}
+
+
+class QuestionBody(BaseModel):
+    question: str = Field(min_length=3, max_length=auction_agent.QUESTION_MAX_CHARS)
+    team: str | None = Field(default=None, min_length=2, max_length=5)
+
+
+@router.post("/question", dependencies=[Depends(require_csrf_header)])
+def question_box(body: QuestionBody, visitor: str = Depends(visitor_id), user: User = Depends(require_user),
+                 conn: Connection = Depends(get_conn)):
+    """The question box on /auction/plan (W-20): one question about the pool. Signed-in users, one Ask question
+    from the daily quota, counted only when the checked answer is shown. Streams NDJSON: inputs, then the work,
+    then {"stage": "answer"}. Every number is checked against a cited source; code adds the no-data lines."""
+    team = body.team.upper() if body.team else None
+    if team is not None and team not in pool_mod.TEAM_IDS:
+        raise HTTPException(status_code=400, detail=f"Unknown team: {body.team}")
+    if not llm.configured():
+        raise HTTPException(status_code=503, detail="The question box needs the AI, and the AI is not on now.")
+    if appsettings.cap_reached(conn, pipeline.quota_timezone()):
+        raise HTTPException(status_code=503, detail="The AI has reached today's spend limit for the app. Try again "
+                                                    "tomorrow.")
+    pool = pool_mod.active_pool(conn)
+    text = body.question.strip()
+    qt_id = pipeline._question_text_id(conn, f"Auction question: {text}")
+    query_id, left = pipeline.reserve(conn, user.user_id, qt_id, pipeline.visitor_hash(visitor), role=user.role,
+                                      kind="ask")
+    if query_id is None:
+        raise HTTPException(status_code=429, detail="You have used today's questions.")
+    set_mode(conn, query_id, "auction")
+
+    def stream():
+        started = time.monotonic()
+        yield json.dumps({"stage": "inputs", "query_id": query_id, "quota_left": left, "question": text,
+                          "team": team, "pool_version": pool["pool_version"], "pool_label": pool["label"]}) + "\n"
+        held: dict = {}
+        try:
+            yield from gameplan_router.stream_events(lambda emit: held.__setitem__("r", auction_agent.answer_question(
+                text, pool, LazyProvider(), team=team, emit=emit)))
+            r = held["r"]
+        except Exception as error:  # noqa: BLE001 - a fault in our code: not counted
+            r = auction_agent.QuestionResult("model_error", text, error_kind="error",
+                                             error=f"{type(error).__name__}: {error}"[:500])
+        ok = r.status == "ok"
+        reason = r.error_kind if r.status == "model_error" else r.status
+        error = None if ok else f"{pipeline.NOT_COUNTED}{reason}: {r.error or '; '.join(r.problems[:10])}"[:500]
+        ms = int((time.monotonic() - started) * 1000)
+        record = [{"record": "auction_question", "status": r.status, "question": text, "team": team,
+                   "problems": r.problems, "answer": r.answer, "turns": r.turns, "submits": r.submits}] + r.tool_calls
+        while len(record) > 1 and len(json.dumps(record, default=str)) > gameplan_router.RUN_LOG_MAX_CHARS:
+            record.pop()
+        with connection() as c:
+            pipeline._finish(c, query_id, "ok" if ok else "time_limit" if reason == "timeout" else "failed", None,
+                             error, None, ms)
+            log_agent_run(c, query_id, "auction_question", ", ".join(r.models) or "none", r.usage, r.cost_usd,
+                          record, r.status if r.status != "model_error" else f"model_error:{r.error_kind}", ms)
+        message = None if ok else QUESTION_FAIL.get(reason, f"The AI failed on our side ({reason}).") + \
+            " This question was not counted against your daily questions."
+        yield json.dumps({"stage": "answer", "answer": r.answer, "counted": ok, "reason": None if ok else reason,
+                          "message": message, "models": r.models, "ms": ms}, default=str) + "\n"
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")
 

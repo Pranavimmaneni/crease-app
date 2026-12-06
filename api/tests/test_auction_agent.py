@@ -161,7 +161,7 @@ def test_fake_model_run_asks_compares_and_writes_engine_targets(monkeypatch, poo
     def submit(results):
         rows = results["list_pool"][-1]["players"]
         plan = _plan(w)
-        plan["needs"][0]["first_choice"] = _pick(rows[0], text=f"Best powerplay numbers; strike rate 171.4 in the IPL.",
+        plan["needs"][0]["first_choice"] = _pick(rows[0], text=f"Fast starter; strike rate 171.4 in the IPL.",
                                                  ids=["A1", rows[0]["source_id"]])
         return [("submit_auction_plan", plan)]
 
@@ -288,3 +288,183 @@ def test_assistant_endpoint_off_and_failed_runs_are_not_counted(assistant_api, m
     assert plan["stage"] == "plan" and not plan["counted"] and plan["reason"] == "no_submit"
     assert plan["plan"]["source"] == "rules" and "data-only plan" in plan["message"]
     assert api.pipeline.quota_used(api.conn, 7, kind="game_plan") == 0
+
+
+# ---------------------------------------------------------------- W-20: question box fields, labels, "best" rule
+
+def test_finisher_and_entry_over_follow_the_rule_and_hand_sql(world):
+    from app.data.warehouse import page_warehouse
+
+    fin = [(pid, f["bat"]) for pid, f in world.facts.items() if f.get("bat")]
+    for pid, b in fin:
+        assert b["finisher"] == (b["death_balls"] >= 60 and (b.get("entry_over_median") or 0) >= 12), pid
+    pid, b = max((x for x in fin if x[1]["finisher"]), key=lambda x: x[1]["death_balls"])
+    since = f"{int(aa.val.AUCTION_2027[:4]) - 2}{aa.val.AUCTION_2027[4:]}"
+    p = {"pid": pid, "since": since, "until": aa.val.AUCTION_2027}
+    wh = page_warehouse()
+    death = wh.query("SELECT COUNT(*) FROM core_ball WHERE batter_id = :pid AND phase = 3 AND is_ball_faced "
+                     "AND NOT is_super_over AND match_date >= :since AND match_date < :until", p).rows[0][0]
+    assert death == b["death_balls"]
+    entries = sorted(r[1] + 1 for r in wh.query(
+        "SELECT innings_id, MIN(over_no) FROM core_ball WHERE (batter_id = :pid OR non_striker_id = :pid) "
+        "AND NOT is_super_over AND match_date >= :since AND match_date < :until GROUP BY 1", p).rows)
+    mid = len(entries) // 2
+    median = entries[mid] if len(entries) % 2 else (entries[mid - 1] + entries[mid]) / 2
+    assert b["entry_over_median"] == round(float(median), 1)
+    comp = b["by_comp"]
+    assert sum(c["balls"] for c in comp.values()) == b["balls"] and sum(c["runs"] for c in comp.values()) == b["runs"]
+
+
+@pytest.fixture(scope="module")
+def gap_pool(pool):
+    """The derived pool with 3 overseas players unlinked, like the official list's names with no match data."""
+    players = [dict(p) for p in pool["players"]]
+    cut = sorted((p for p in players if p["overseas"] and p["player_id"]), key=lambda p: p["p50"])[:3]
+    for p in cut:
+        p["player_id"] = None
+    return {**pool, "pool_version": 99, "source": "upload", "players": players}
+
+
+def test_lists_say_how_many_players_have_no_data(gap_pool):
+    w = aa.load_world(None, gap_pool)
+    lists = {}
+    out = {t.name: t for t in aa.fact_tools(w, lists)}["list_pool"].fn(None, overseas=True, finisher=True,
+                                                                         sort="death_sr")
+    n = sum(1 for p in gap_pool["players"] if p["overseas"] and p["player_id"] is None)
+    m = sum(1 for p in gap_pool["players"] if p["overseas"])
+    assert n >= 3 and out["label"] == f"{n} of {m} players have no match data in Crease" and "warning" in out
+    assert out["source_id"] == "L1" and "L1" in lists and all(r["bat2y"]["finisher"] for r in out["players"])
+    assert all("by_comp" not in r["bat2y"] for r in out["players"])  # list rows are compact
+    full = {t.name: t for t in aa.fact_tools(w)}["get_players"].fn(None, ids=[out["players"][0]["source_id"]])
+    assert "by_comp" in full["players"][0]["bat2y"]
+    keepers = {t.name: t for t in aa.fact_tools(w)}["list_pool"].fn(None, role="keeper", limit=25)["players"]
+    assert keepers and all(r["role"] == "keeper" for r in keepers)
+    capped = {t.name: t for t in aa.fact_tools(w)}["list_pool"].fn(None, capped=False, limit=25)["players"]
+    assert capped and all(r["capped"] is False for r in capped)
+
+
+def _box_script(best_first=True, number=None):
+    def answer(text):
+        def step(results):
+            top = results["list_pool"][-1]["players"][0]
+            return [("submit_answer", {"text": text(top), "player_ids": [top["id"]], "evidence_ids": ["L1"]})]
+        return step
+    bad = (lambda t: f"{t['name']} is the best overseas finisher: death-overs strike rate {t['bat2y']['death_sr']}.") \
+        if number is None else (lambda t: f"{t['name']} has a death-overs strike rate of {number}.")
+    good = lambda t: (f"{t['name']} has the highest death-overs strike rate in our data among overseas finishers: "  # noqa: E731
+                      f"{t['bat2y']['death_sr']} from {t['bat2y']['death_balls']} balls.")
+    first = [("list_pool", {"overseas": True, "finisher": True, "sort": "death_sr", "limit": 5})]
+    return [first, answer(bad), answer(good if number is None else bad)]
+
+
+def test_question_box_best_overseas_finisher_uses_fields_checks_numbers_and_labels(gap_pool):
+    events = []
+    p = FakeProvider(_box_script())
+    r = aa.answer_question("Who is the best overseas finisher available?", gap_pool, p, emit=events.append,
+                           deadline_s=30)
+    assert r.status == "ok" and r.submits == 2, r.problems
+    assert p.chats[0]["role"] in ("auction_question", "auction_team")
+    assert [t["name"] for t in p.chats[0]["tools"]] == ["list_pool", "get_players", "find_player", "get_role_market",
+                                                          "submit_answer"]
+    a = r.answer
+    top = a["players"][0]
+    assert top["bat2y"]["finisher"] and top["overseas"] and top["has_data"]
+    assert str(top["bat2y"]["death_sr"]) in a["text"] and "best" not in a["text"].lower()
+    n = sum(1 for x in gap_pool["players"] if x["overseas"] and x["player_id"] is None)
+    m = sum(1 for x in gap_pool["players"] if x["overseas"])
+    assert f"Overseas players: {n} of {m} players have no match data in Crease" in a["labels"]
+    assert a["evidence"][0]["id"] == "L1"
+    # the first submit said "best" and was refused with the reason
+    first = [c for c in r.tool_calls if c.get("tool") == "submit_answer" or c.get("name") == "submit_answer"]
+    assert first and "do not call a player the best" in json.dumps(first[0], default=str)
+
+
+def test_question_box_refuses_an_invented_number_and_a_player_outside_the_pool(gap_pool):
+    r = aa.answer_question("Best overseas finisher?", gap_pool, FakeProvider(_box_script(number=999.9)),
+                           deadline_s=30)
+    assert r.status == "rejected" and r.answer is None
+    assert any("999.9 is not in the cited sources" in x for x in r.problems)
+    w = aa.load_world(None, gap_pool)
+    ck = aa.Checker(w, aa.Registry(w, None, {}))
+    ans, probs = aa.review_answer({"text": "Travis Head.", "player_ids": [HEAD], "evidence_ids": []}, w, ck, {})
+    assert ans is None and any("not in the auction pool" in x for x in probs)
+
+
+def test_best_is_allowed_when_every_player_of_the_group_has_data(gap_pool, pool):
+    w_full = aa.load_world(None, {**pool, "players": [p for p in pool["players"] if p["player_id"] is not None]})
+    assert aa.superlative_problems(w_full, "the best keeper", {("keeper", None)}) == []
+    w_gap = aa.load_world(None, gap_pool)
+    assert aa.superlative_problems(w_gap, "The best overseas option", {(None, True)})
+    assert aa.superlative_problems(w_gap, "a good overseas option", {(None, True)}) == []
+
+
+def _ask_box(api, body):
+    r = api.post("/api/auction/question", json=body, headers={"X-Requested-With": "crease"})
+    return r, [json.loads(line) for line in r.text.splitlines() if line.strip()] if r.status_code == 200 else []
+
+
+def test_question_box_endpoint_counts_only_a_checked_answer(assistant_api, monkeypatch, gap_pool):
+    api = assistant_api
+    monkeypatch.setattr(api.route.pool_mod, "active_pool", lambda c: gap_pool)
+    kinds = []
+    monkeypatch.setattr(api.route.pipeline, "reserve", lambda c, user_id, *a, kind, **k: (
+        kinds.append(kind), api.conn.add("failed", "in progress", mode="auction", user=user_id), 1)[1:])
+    monkeypatch.setattr(api.route, "LazyProvider", lambda: FakeProvider(_box_script()))
+    r, events = _ask_box(api, {"question": "best overseas finisher available"})
+    assert r.status_code == 200
+    assert [e["stage"] for e in events] == ["inputs", "checking", "checking", "answer"], events
+    last = events[-1]
+    assert last["counted"] and last["answer"]["players"] and last["answer"]["labels"]
+    assert kinds == ["ask"] and api.pipeline.quota_used(api.conn, 7, kind="ask") == 1
+    assert api.runs[-1]["agent"] == "auction_question" and api.runs[-1]["calls"][0]["record"] == "auction_question"
+    monkeypatch.setattr(api.route, "LazyProvider", lambda: FakeProvider(_box_script(number=999.9)))
+    r, events = _ask_box(api, {"question": "best overseas finisher available"})
+    assert not events[-1]["counted"] and events[-1]["answer"] is None and "not counted" in events[-1]["message"]
+    assert api.pipeline.quota_used(api.conn, 7, kind="ask") == 1
+    r, _ = _ask_box(api, {"question": "x"})
+    assert r.status_code == 422
+    r, _ = _ask_box(api, {"question": "best keeper", "team": "XYZ"})
+    assert r.status_code == 400
+
+
+# ---------------------------------------------------------------- W-21: auto check and review pack (no model)
+
+def _team_plans_script():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "agent_team_plans.py"
+    spec = importlib.util.spec_from_file_location("agent_team_plans", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_franchise_plans_auto_check_and_review_pack(pool, tmp_path, monkeypatch):
+    s = _team_plans_script()
+    teams = pool_mod.team_state()
+    w = aa.load_world("SRH", pool, teams)
+    r = aa.make_auction_plan("SRH", pool, FakeProvider([[("submit_auction_plan", _plan(w))]]), teams=teams,
+                             deadline_s=30)
+    assert r.status == "ok"
+    assert s.auto_check(pool, teams, {"SRH": r.plan}) == []
+    kept = next(x for x in teams[0]["retained"] if x["player_id"] is not None)
+    bad = {"SRH": {"targets": [{"player_id": 123456789, "name": "Nobody"}]},
+           "CSK": {"targets": [{"player_id": kept["player_id"], "name": kept["name"]}]}}
+    problems = s.auto_check({**pool, "players": pool["players"] + [{"id": kept["player_id"],
+                                                                     "player_id": kept["player_id"]}]}, teams, bad)
+    assert any("not in the pool" in p for p in problems) and any("retained player" in p for p in problems)
+    monkeypatch.setattr(s, "REVIEW_DIR", tmp_path)
+    res = {"team": "SRH", "status": "ok", "cost_usd": 0.2, "submits": r.submits, "questions": r.questions,
+           "agent": r.plan["agent"], "targets": r.plan["targets"], "problems": []}
+    fail = {"team": "MI", "status": "rejected", "cost_usd": 0.1, "submits": 2, "questions": [], "agent": {},
+            "targets": [], "problems": ["the number 999.9 is not in the cited sources"]}
+    md, sc = s.review_pack([res, fail], pool, teams, "2026-12-06")
+    text = md.read_text(encoding="utf-8")
+    assert "## SRH" in text and "## MI" in text and "No AI plan (status rejected)" in text
+    rows = list(__import__("csv").DictReader(open(sc, encoding="utf-8")))
+    assert rows and all(r["team"] == "SRH" and r["checked_by"] == "" for r in rows)
+    # each number in the texts is found in a source, with its field
+    assert all(r["source_id"] != "fixed" or r["number"] in ("2",) for r in rows), rows
+    head = next(r for r in rows if r["where"] == "summary" and r["source_id"] == f"W{HEAD}")
+    assert head["field"] == "bat2y.pp_sr" and head["source_value"] == "159.3"
