@@ -16,7 +16,8 @@ questions or answers to the prompt or the examples.
 Usage (repo root): api/.venv/Scripts/python.exe eval/run_gate.py [--split dev|held_out|all] [--qids Q007,Q012]
     [--max-usd 5]  (stop before the next question once the estimated cost reaches this)
 --qids runs the questions in the order given.
-Writes eval/results/gate_<split>_<UTC time>.jsonl and .md (answers and SQL; no secrets, no ESPN text).
+Writes <data>/eval_results/gate_<split>_<UTC time>.jsonl and .md (Downloads/crease-data; answers, SQL and every
+tool call; no secrets, no ESPN text).
 A busy or failed model call (503 after retries and the fallback model) is written as an error for that
 question and the run goes on; a daily quota, a key or a config error stops the run. MAX_BUSY model errors of
 kind 'server' in a row also stop it: the model is down, and more tries only use the daily quota.
@@ -40,7 +41,9 @@ from app.llm.base import ModelError  # noqa: E402
 from app.tools.base import ToolContext  # noqa: E402
 
 GATE = ROOT / "eval" / "gate_30.csv"
-OUT = ROOT / "eval" / "results"
+# Results go to the data folder (outside git and outside the worktree, so a removed worktree keeps them).
+DATA_OUT = Path.home() / "Downloads" / "crease-data" / "eval_results"
+OUT = DATA_OUT if DATA_OUT.parent.is_dir() else ROOT / "eval" / "results"
 MAX_BUSY = 2
 
 
@@ -139,7 +142,7 @@ def main() -> int:
 
     provider = LazyProvider()  # no model call until a question needs the router model or the agent
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    OUT.mkdir(exist_ok=True)
+    OUT.mkdir(parents=True, exist_ok=True)
     jl = OUT / f"gate_{a.split if not a.qids else 'qids'}_{stamp}.jsonl"
     results, cost, stopped, busy = [], 0.0, None, 0
     with open(jl, "w", encoding="utf-8") as f:
