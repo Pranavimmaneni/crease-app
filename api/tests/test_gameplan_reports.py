@@ -39,6 +39,11 @@ def test_the_quote_names_him_has_no_digit_and_is_short():
     assert reports.pick_quote("Sooryavanshi hit the spinners hard and often in the chase tonight.",
                               {"suryavanshi"}).startswith("Sooryavanshi")
     assert reports.pick_quote("The match was washed out without a ball bowled.", {"suryavanshi"}) is None
+    # a heading is its own sentence: the quote never runs from a heading into the next line (story text has no
+    # line breaks, so "through In" marks the join)
+    q = reports.pick_quote("Young Suryavanshi finds a way through In hard conditions the rest of the side failed.",
+                           {"suryavanshi"})
+    assert q == "Young Suryavanshi finds a way through"
 
 
 def test_no_index_gives_a_label(monkeypatch):

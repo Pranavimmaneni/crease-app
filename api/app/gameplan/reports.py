@@ -27,7 +27,11 @@ NO_INDEX = "match reports are not available on this server"
 SOURCE = "ESPNcricinfo"
 
 _WORD = re.compile(r"[a-z0-9']+")  # the same word rule as app.agents.text_check
-_SENTENCE = re.compile(r"(?<=[.!?])\s+")
+_SENTENCE = re.compile(r"(?<=[.!?])\s+|\s*\n+\s*")
+# Story text has no line breaks: a heading runs into the next line ("... finds a way In hard conditions ...").
+# A capital function word after a word with no stop mark starts a new sentence.
+_HEADING_JOIN = re.compile(r"(?<=[a-z0-9'’])\s+(?=(?:In|The|A|An|With|But|And|After|As|At|On|For|It|He|His|She|"
+                           r"They|This|That|When|While|By|From|Then|There|Their|Our|We|I)\s)")
 _KIND_TAIL = re.compile(r"\s*\((report|preview)\).*$", re.I)
 
 
@@ -50,8 +54,8 @@ def quote_problems(quote: str, source_text: str) -> list[str]:
     return out
 
 
-def _body(text: str) -> str:
-    return text.split("\n", 1)[1] if "\n" in text and len(text.split("\n", 1)[0]) < 200 else text
+def sentences(text: str) -> list[str]:
+    return [x for part in _SENTENCE.split(text or "") for x in _HEADING_JOIN.split(part) if x.strip()]
 
 
 def _is_name(token: str, names: set[str]) -> bool:
@@ -63,7 +67,7 @@ def _is_name(token: str, names: set[str]) -> bool:
 
 def pick_quote(text: str, names: set[str]) -> str | None:
     """A sentence (or a window of a sentence) that names the player, 14 words or fewer, with no digit."""
-    for sentence in _SENTENCE.split(_body(text)):
+    for sentence in sentences(text):
         toks = sentence.split()
         hits = [i for i, t in enumerate(toks) if _is_name(t, names)]
         for i in hits:

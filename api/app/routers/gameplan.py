@@ -292,8 +292,8 @@ def _player(name: str) -> tuple[int, str]:
 @router.post("/player", dependencies=[Depends(require_csrf_header)])
 def player_plan(body: PlayerPlanBody, request: Request, response: Response, visitor: str = Depends(visitor_id),
                 user: User = Depends(require_user), conn: Connection = Depends(get_conn)):
-    """Streams NDJSON: {"stage": "pack", ...} (sections 1-5, 7, 8 from SQL and section 9 match reports from the text index, about 1 s), then {"stage": "plan",
-    "section6", ...}: section 6 from one model call, checked by code; None when the model is off or fails (the pack
+    """Streams NDJSON: {"stage": "pack", ...} (sections 1-5, 7, 8 from SQL and section 9 match reports from the text
+    index, about 1 s), then {"stage": "plan", "section6", ...}: section 6 from one model call, checked by code; None when the model is off or fails (the pack
     is the fallback). Quota: only a section 6 with model text uses one of the user's game plans."""
     pid, player_name = _player(body.player)
     opp_id, opp_name = _resolve(body.opponent, "team")
