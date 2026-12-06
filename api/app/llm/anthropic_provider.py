@@ -9,8 +9,12 @@ Rules that matter for these models:
 - Haiku 4.5 (older router): no effort parameter and no adaptive thinking.
 - Strict tool schemas do not accept min/max/length/item-count limits. They are removed from the schema
   sent to the API; app/tools/base.validate() still checks them before a tool runs.
-- Prompt caching: tools, then the system blocks; the last system block carries cache_control. The
-  question goes in the first user message, after the cached prefix. Nothing volatile in the prefix.
+- Prompt caching (plan v3 W-30): tools, then the system blocks; the last system block carries an explicit
+  cache_control, so the shared prefix always has a read point. A chat (tool loop) also sends the top-level
+  automatic cache_control: the API puts a breakpoint on the last block and moves it as the chat grows, so turn 2
+  and later read the earlier turns from the cache. A structured call (one turn) does not send it: its tail is the
+  one-off question, which is never read again. ANTHROPIC_AUTO_CACHE=off turns the automatic part off.
+  The question goes in the first user message, after the cached prefix. Nothing volatile in the prefix.
 - The assistant content goes back unchanged (thinking blocks, fallback blocks).
 The API key comes from ANTHROPIC_API_KEY in the environment (the SDK reads it). It is never logged.
 """
@@ -26,6 +30,8 @@ DEFAULT_MODELS = {
     # Haiku 5.5 for the router and the plan fallbacks (plan v3 D7, W-8). max_tokens includes the thinking tokens.
     "router": ("claude-haiku-5-5", "low", 4096),
     "stats": ("claude-sonnet-5-5", "medium", 16000),
+    # Ask ladder rung 1 (plan v3 D7, W-31; flag ASK_LADDER, default off): Haiku first, Sonnet if the checks fail
+    "stats_haiku": ("claude-haiku-5-5", "medium", 16000),
     "rag": ("claude-sonnet-5-5", "low", 16000),
     # Plans: Sonnet writes, Haiku is the fallback; no Opus (Pranav, 5 Dec 2026)
     "gameplan": ("claude-sonnet-5-5", "high", 16000),
@@ -73,10 +79,17 @@ def system_blocks(system: list[str]) -> list[dict]:
     return blocks
 
 
+def auto_cache_on() -> bool:
+    return (settings().get("ANTHROPIC_AUTO_CACHE") or "on").strip().lower() not in ("off", "0", "false", "no")
+
+
 def build_request(cfg: RoleConfig, *, system: list[str], tools: list[dict], messages: list,
-                  output_schema: dict | None = None) -> tuple[dict, bool]:
-    """The keyword arguments for messages.create, and whether to use the beta endpoint (fallbacks)."""
+                  output_schema: dict | None = None, auto_cache: bool = False) -> tuple[dict, bool]:
+    """The keyword arguments for messages.create, and whether to use the beta endpoint (fallbacks).
+    auto_cache: send the top-level automatic cache_control (multi-turn chats only)."""
     req: dict = {"model": cfg.model, "max_tokens": cfg.max_tokens, "messages": messages}
+    if auto_cache:
+        req["cache_control"] = {"type": "ephemeral"}
     if system:
         req["system"] = system_blocks(system)
     if tools:
@@ -130,9 +143,11 @@ class AnthropicChat:
     def __init__(self, client, cfg: RoleConfig, system: list[str], tools: list[dict], user: str):
         self._client, self.cfg, self._system, self._tools = client, cfg, system, tools
         self.messages: list = [{"role": "user", "content": user}]
+        self.auto_cache = auto_cache_on()
 
     def step(self) -> ModelReply:
-        req, beta = build_request(self.cfg, system=self._system, tools=self._tools, messages=self.messages)
+        req, beta = build_request(self.cfg, system=self._system, tools=self._tools, messages=self.messages,
+                                  auto_cache=self.auto_cache)
         response = _call(self._client, req, beta)
         self.messages.append({"role": "assistant", "content": response.content})  # unchanged, thinking included
         return parse_reply(response)

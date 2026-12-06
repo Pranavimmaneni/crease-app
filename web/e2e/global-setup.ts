@@ -16,4 +16,5 @@ export default function globalSetup() {
   process.env.E2E_USER_PASSWORD = users.user.password
   process.env.E2E_ADMIN_SESSION = users.admin.session
   process.env.E2E_USER_SESSION = users.user.session
+  process.env.E2E_INVITE_CODE = users.invite_code ?? ''
 }

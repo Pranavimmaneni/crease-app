@@ -15,6 +15,7 @@ DEFAULTS: dict = {
     # model questions a day; None = no quota (admins still count toward the cap)
     "quota_ask": {"user": 10, "analyst": 50, "admin": None},
     "quota_game_plan": {"user": 2, "analyst": 10, "admin": None},
+    "quota_auction_assistant": {"user": 1, "analyst": 1, "admin": None},  # plan v3 W-23: 1 assistant run a day
     "daily_cap_usd": 3.0,  # plan v3 D6: $3 a day ($5 on 9, 16, 17 Dec, set by an admin); maximum CAP_MAX_USD
     "auction_require_review": True,  # an unreviewed AI team plan cannot go live
     # Analyst agents (collab/SPEC_agentic_analyst.md, 5 Dec 2026). Off until their paid test passes.
@@ -64,7 +65,7 @@ def validate(key: str, value):
     """Returns the clean value, or raises ValueError with a short reason."""
     if key not in DEFAULTS:
         raise ValueError(f"Unknown setting: {key}")
-    if key in ("quota_ask", "quota_game_plan"):
+    if key in ("quota_ask", "quota_game_plan", "quota_auction_assistant"):
         if isinstance(value, dict) and value.get("guest"):
             raise ValueError("Guests cannot use the model.")
         value = {k: v for k, v in value.items() if k != "guest"} if isinstance(value, dict) else value
