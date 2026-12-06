@@ -678,6 +678,8 @@ def budget_view(w: World, needs: list[dict]) -> dict:
     reserve = round(RESERVE_CR * max(t["slots"] - len(needs), 0), 2)
     return {"purse_cr": t["purse_cr"], "open_slots": t["slots"], "overseas_slots": t["overseas_slots"],
             "first_choice_total_cr": first, "reserve_other_slots_cr": reserve,
+            # F2: the share of the purse the first choices use, made by code, so a true percent has its own cell
+            "first_choice_share_of_purse": round(first / t["purse_cr"], 3) if t["purse_cr"] else None,
             "left_after_cr": round(t["purse_cr"] - first - reserve, 2), "max_single_bid_cr": w.cap_cr}
 
 

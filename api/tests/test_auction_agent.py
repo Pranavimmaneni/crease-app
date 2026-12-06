@@ -593,3 +593,18 @@ def test_w53_f3_plan_text_with_a_retained_salary_is_rejected(world):
     assert any("do not write a salary" in p for p in leak), leak
     clean = ck.text_problems(f"{surname} stays in the squad, so the plan buys pace.", [], set())
     assert not any("salary" in p for p in clean), clean
+
+
+def test_f2_purse_share_made_by_code(pool):
+    """F2 (A's 3128ff6): a percent passes only on a share made by code. GT: first choices 8.15 of 8.75 cr = 93%."""
+    w = aa.load_world("GT", pool)
+    w.team = {**w.team, "purse_cr": 8.75, "slots": 3}
+    needs = [{"first_choice": {"max_bid_cr": b}} for b in (6.6, 0.8, 0.75)]
+    b = aa.budget_view(w, needs)
+    assert b["first_choice_total_cr"] == 8.15 and b["first_choice_share_of_purse"] == round(8.15 / 8.75, 3)
+    ck = _checker(w)
+    extra = aa._numbers(b, set())
+    ok = ck.text_problems("The first choices use 93% of the purse.", [], extra)
+    assert not any("93" in p for p in ok), ok
+    loose = ck.text_problems("The first choices use more than 85% of the purse.", [], extra)
+    assert any("85" in p for p in loose), loose
