@@ -68,6 +68,20 @@ def swap(team: str = Query(..., max_length=200, description="11 player ids, with
         raise HTTPException(503, str(error)) from error
 
 
+@router.get("/player/{player_id}")
+def player(player_id: int, fixture_id: int | None = Query(None, ge=1)) -> dict:
+    """The "Last 10 matches" panel for one squad player: counts and points of each match (SQL, before the match)."""
+    fid = _fixture_id(fixture_id)
+    try:
+        return fp.player_last10(fid, player_id)
+    except KeyError as error:
+        raise HTTPException(404, "This player is not in the two squads of this fixture.") from error
+    except fp.FixtureError as error:
+        raise HTTPException(404, str(error)) from error
+    except SquadFileMissing as error:
+        raise HTTPException(503, str(error)) from error
+
+
 @router.get("/india-pool")
 def india_pool() -> dict:
     """India T20I players of the last 12 months before the 1st T20I v Sri Lanka. A list, not a team."""

@@ -246,7 +246,8 @@ def guest():
 
 def test_routes_use_no_user_no_database_no_quota():
     routes = [r for r in fantasy_router.router.routes if r.path.startswith("/api/fantasy")]
-    assert {r.path for r in routes} == {"/api/fantasy/default", "/api/fantasy/swap", "/api/fantasy/india-pool"}
+    assert {r.path for r in routes} == {"/api/fantasy/default", "/api/fantasy/swap", "/api/fantasy/india-pool",
+                                        "/api/fantasy/player/{player_id}"}
     assert all(r.methods == {"GET"} for r in routes)
     for r in routes:
         assert r.dependant.dependencies == [], r.path  # no current_user, no get_conn, no quota check

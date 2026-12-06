@@ -1,0 +1,130 @@
+// Shapes of /api/fantasy/* (api/app/fantasy/pool.py). Every number comes from SQL on the server.
+export type Role = 'WK' | 'BAT' | 'AR' | 'BOWL'
+export type Side = 'team1' | 'team2'
+
+export interface FantasyPlayer {
+  player_id: number | null
+  name: string
+  side: Side
+  team: string
+  is_captain: boolean
+  role: Role | null
+  n_matches: number
+  last_match_date: string | null
+  last_competition: string | null
+  last5: number[]
+  projection: number | null
+  floor: number | null
+  ceiling: number | null
+  gl_score: number | null
+  label: string | null
+}
+
+export interface FantasyTeam {
+  player_ids: number[]
+  captain: number | null
+  vice_captain: number | null
+  projected_points: number | null
+  gl_points: number | null
+  role_counts: Record<Role, number>
+  side_counts: Record<Side, number>
+  no_data_players: number[]
+  same_as_h2h?: boolean
+  differs_by?: number
+  note?: string | null
+}
+
+export interface FantasyRules {
+  version: string
+  label: string
+  role_limits: Record<Role, [number, number]>
+  max_per_side: number
+  max_per_side_allowed: number
+  multipliers: { captain: number; vice_captain: number }
+  projection: string
+  role_rule: string
+}
+
+export interface FantasyFixture {
+  fixture_id: number
+  league: string
+  competition_id: number
+  season_key: string
+  match_date: string
+  local_start_time: string | null
+  match_no: string | null
+  team1_name: string
+  team2_name: string
+  venue_name: string | null
+  venue_id: number | null
+  source_url: string | null
+}
+
+export interface FantasyDefault {
+  fixture: FantasyFixture
+  start: { ground_time: string | null; ground_tz: string | null; utc: string | null }
+  venue: {
+    venue_id: number
+    name: string
+    city: string | null
+    matches_before: { competition: string; matches: number }[]
+    note: string | null
+  } | null
+  as_of: string
+  data_to: string | null
+  data_version: string
+  rules: FantasyRules
+  players: FantasyPlayer[]
+  h2h: FantasyTeam | null
+  gl: FantasyTeam | null
+  notes: string[]
+  texts: { credits: string; disclaimer: string; squads: string }
+}
+
+export interface SwapResult {
+  fixture_id: number
+  swapped: { out: number; in: number }
+  team: FantasyTeam
+  notes: string[]
+}
+
+export interface Last10Match {
+  match_id: number
+  match_date: string
+  competition: string | null
+  team: string | null
+  opponent: string | null
+  venue: string | null
+  role: Role
+  bat_runs: number
+  bat_balls: number
+  bat_fours: number
+  bat_sixes: number
+  outs: number
+  bowl_balls: number
+  bowl_runs: number
+  wkts: number
+  maidens: number
+  catches: number
+  stumpings: number
+  ro_direct: number
+  ro_other: number
+  total: number
+}
+
+export interface Last10 {
+  fixture_id: number
+  as_of: string
+  player: FantasyPlayer
+  opponent: string
+  matches: Last10Match[]
+  n_shown: number
+  note: string | null
+}
+
+export interface IndiaPool {
+  as_of: string
+  window: string
+  note: string
+  players: (FantasyPlayer & { t20i_last_12_months: number; last_t20i: string })[]
+}

@@ -294,7 +294,8 @@ def match_counts(player_ids, before: str, *, wh: Warehouse | None = None) -> dic
     wh = wh or page_warehouse()
     ids_sql, ids_prm = in_list("p", player_ids)
     rows = wh.query(f"""
-SELECT x.player_id, x.n_matches, x.last_match_date, c.name AS last_competition FROM (
+SELECT x.player_id, x.n_matches, x.last_match_date, x.competition_id AS last_competition_id,
+       c.name AS last_competition FROM (
   SELECT pm.player_id, pm.competition_id, pm.match_date AS last_match_date,
          COUNT(*) OVER (PARTITION BY pm.player_id) AS n_matches,
          ROW_NUMBER() OVER (PARTITION BY pm.player_id ORDER BY pm.match_date DESC, pm.match_id DESC) AS rn
