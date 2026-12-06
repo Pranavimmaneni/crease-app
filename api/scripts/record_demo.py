@@ -139,6 +139,9 @@ def main() -> int:
                 print(f"{step}: http {row['http']}, {row['seconds']} s, stages {row['stages']}, model_used "
                       f"{row['model_used']}, counted {row['counted']}, reason {row['reason']}; spent ${spent():.4f}",
                       flush=True)
+            if not CHECK and (row["reason"] == "cached" or row["route"] == "saved"):
+                print(f"  {step}: NOT recorded: served from the run cache or a saved answer. To record it again, "
+                      f"run with RUNCACHE=off (the saved Ask answer stays)", flush=True)
             OUT.mkdir(parents=True, exist_ok=True)
             (OUT / f"{step}_last_event.json").write_text(json.dumps(last, indent=1, default=str), encoding="utf-8")
     finally:
