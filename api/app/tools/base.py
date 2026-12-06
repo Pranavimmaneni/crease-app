@@ -9,14 +9,13 @@ from __future__ import annotations
 
 import itertools
 import json
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 from app.data import allowlist
 from app.data.warehouse import Warehouse, ask_warehouse, page_warehouse
-
-_query_ids = itertools.count(1)
 
 
 class ToolInputError(ValueError):
@@ -56,6 +55,11 @@ class ToolContext:
     answer: dict | None = None  # set by submit_answer when the answer check passes (or gives up)
     texts: dict[str, dict] = field(default_factory=dict)  # text search hits by ref (T1, T2 ...): model-only text
     submits: int = 0
+    # W-39 replay drift: query ids count per agent run (1, 2, 3 ...), not per process. A process-wide counter gave
+    # other ids when 2 agents ran in parallel threads, so a recorded submit cited an id that the replay did not have.
+    # The ids are only used inside this context (ctx.queries); nothing joins ids of 2 contexts.
+    _query_ids: Iterator[int] = field(default_factory=lambda: itertools.count(1), repr=False, compare=False)
+    _id_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def __post_init__(self):
         if self.allowed is None:
@@ -66,7 +70,8 @@ class ToolContext:
         return self.warehouse.backend
 
     def new_query_id(self) -> int:
-        return next(_query_ids)
+        with self._id_lock:
+            return next(self._query_ids)
 
 
 # ---------------------------------------------------------------- input checks (a small JSON Schema subset)
