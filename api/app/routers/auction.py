@@ -29,7 +29,7 @@ from app.ask.agent_step import log_agent_run, set_mode
 from app.auction import plans as plans_mod
 from app.auction import pool as pool_mod
 from app.db import connection, get_conn
-from app.llm import LazyProvider
+from app.llm import LazyProvider, spend
 from app.routers import gameplan as gameplan_router
 from app.routers.ask import visitor_id
 
@@ -253,7 +253,7 @@ def _assistant_record(r: auction_agent.AuctionResult | None, brief: str | None, 
 
 
 def _assistant_finish(query_id: int | None, status: str, error: str | None, started: float,
-                      r: auction_agent.AuctionResult | None, record: list) -> None:
+                      r: auction_agent.AuctionResult | None, record: list, slot=None) -> None:
     if query_id is None:
         return
     ms = int((time.monotonic() - started) * 1000)
@@ -264,6 +264,8 @@ def _assistant_finish(query_id: int | None, status: str, error: str | None, star
             stop = f"model_error:{r.error_kind}"
         log_agent_run(conn, query_id, "auction_plan", (", ".join(r.models) if r else "") or "none",
                       r.usage if r else None, r.cost_usd if r else 0.0, record, stop, ms)
+    if slot is not None and r is not None:
+        slot.logged(r.cost_usd)
 
 
 @router.get("/assistant")
@@ -290,23 +292,38 @@ def assistant(body: AssistantBody, visitor: str = Depends(visitor_id), user: Use
     if t is None:
         raise HTTPException(status_code=400, detail=f"Unknown team: {body.team}")
     brief = (body.brief or "").strip() or None
+    slot = None  # the spend slot (app/llm/spend.py) holds money for this run until it ends
     if not llm.configured():
         model_ready, off_reason = False, "no_model"
-    elif appsettings.cap_reached(conn, pipeline.quota_timezone()):
-        model_ready, off_reason = False, "spend_cap"
     else:
-        model_ready, off_reason = True, None
+        try:
+            slot = spend.start_run(conn, "auction_assistant", pipeline.quota_timezone(), user_id=user.user_id)
+            model_ready, off_reason = True, None
+        except spend.CapRefused:
+            model_ready, off_reason = False, "spend_cap"
     question = f"Auction plan for {team}" + (f": {brief}" if brief else "")
     query_id, left = None, None
     if model_ready:
-        qt_id = pipeline._question_text_id(conn, question)
-        query_id, left = pipeline.reserve(conn, user.user_id, qt_id, pipeline.visitor_hash(visitor), role=user.role,
-                                          kind="game_plan")
+        try:
+            qt_id = pipeline._question_text_id(conn, question)
+            query_id, left = pipeline.reserve(conn, user.user_id, qt_id, pipeline.visitor_hash(visitor),
+                                              role=user.role, kind="game_plan")
+        except BaseException:
+            slot.release()
+            raise
         if query_id is None:
+            slot.release()
             raise HTTPException(status_code=429, detail="You have used today's game plans.")
         set_mode(conn, query_id, "game_plan")
 
     def stream():
+        try:
+            yield from _assistant_stream()
+        finally:
+            if slot is not None:
+                slot.release()
+
+    def _assistant_stream():
         started = time.monotonic()
         yield json.dumps({"stage": "inputs", "query_id": query_id, "quota_left": left, "team": team,
                           "name": t["name"], "purse_cr": t["purse_cr"], "slots": t["slots"],
@@ -320,7 +337,7 @@ def assistant(body: AssistantBody, visitor: str = Depends(visitor_id), user: Use
         held: dict = {}
         try:
             yield from gameplan_router.stream_events(lambda emit: held.__setitem__("r", auction_agent.make_auction_plan(
-                team, pool, LazyProvider(), brief=brief, teams=teams, emit=emit)))
+                team, pool, slot.wrap(LazyProvider()), brief=brief, teams=teams, emit=emit)))
             r = held["r"]
         except Exception as error:  # noqa: BLE001 - a fault in our code: the rules plan, not counted
             r = auction_agent.AuctionResult("model_error", team, error_kind="error",
@@ -330,13 +347,14 @@ def assistant(body: AssistantBody, visitor: str = Depends(visitor_id), user: Use
             except Exception:  # noqa: BLE001
                 r.plan = None
         if r.status == "ok":
-            _assistant_finish(query_id, "ok", None, started, r, _assistant_record(r, brief))
+            _assistant_finish(query_id, "ok", None, started, r, _assistant_record(r, brief), slot=slot)
             yield _assistant_event(r, started)
             return
         reason = r.error_kind if r.status == "model_error" else r.status
         detail = r.error if r.status == "model_error" else "; ".join(r.problems[:10])
         _assistant_finish(query_id, "time_limit" if reason == "timeout" else "failed",
-                          f"{pipeline.NOT_COUNTED}{reason}: {detail}"[:500], started, r, _assistant_record(r, brief))
+                          f"{pipeline.NOT_COUNTED}{reason}: {detail}"[:500], started, r, _assistant_record(r, brief),
+                          slot=slot)
         if r.plan is None:
             yield json.dumps({"stage": "error", "reason": reason, "counted": False,
                               "message": "Could not make the plan." + gameplan_router.NOT_COUNTED_NOTE}) + "\n"
@@ -370,26 +388,38 @@ def question_box(body: QuestionBody, visitor: str = Depends(visitor_id), user: U
         raise HTTPException(status_code=400, detail=f"Unknown team: {body.team}")
     if not llm.configured():
         raise HTTPException(status_code=503, detail="The question box needs the AI, and the AI is not on now.")
-    if appsettings.cap_reached(conn, pipeline.quota_timezone()):
+    try:  # the spend slot holds money for this question until it ends
+        slot = spend.start_run(conn, "ask", pipeline.quota_timezone(), user_id=user.user_id)
+    except spend.CapRefused:
         raise HTTPException(status_code=503, detail="The AI has reached today's spend limit for the app. Try again "
-                                                    "tomorrow.")
-    pool = pool_mod.active_pool(conn)
-    text = body.question.strip()
-    qt_id = pipeline._question_text_id(conn, f"Auction question: {text}")
-    query_id, left = pipeline.reserve(conn, user.user_id, qt_id, pipeline.visitor_hash(visitor), role=user.role,
-                                      kind="ask")
-    if query_id is None:
-        raise HTTPException(status_code=429, detail="You have used today's questions.")
-    set_mode(conn, query_id, "auction")
+                                                    "tomorrow.") from None
+    try:
+        pool = pool_mod.active_pool(conn)
+        text = body.question.strip()
+        qt_id = pipeline._question_text_id(conn, f"Auction question: {text}")
+        query_id, left = pipeline.reserve(conn, user.user_id, qt_id, pipeline.visitor_hash(visitor), role=user.role,
+                                          kind="ask")
+        if query_id is None:
+            raise HTTPException(status_code=429, detail="You have used today's questions.")
+        set_mode(conn, query_id, "auction")
+    except BaseException:
+        slot.release()
+        raise
 
     def stream():
+        try:
+            yield from _question_stream()
+        finally:
+            slot.release()
+
+    def _question_stream():
         started = time.monotonic()
         yield json.dumps({"stage": "inputs", "query_id": query_id, "quota_left": left, "question": text,
                           "team": team, "pool_version": pool["pool_version"], "pool_label": pool["label"]}) + "\n"
         held: dict = {}
         try:
             yield from gameplan_router.stream_events(lambda emit: held.__setitem__("r", auction_agent.answer_question(
-                text, pool, LazyProvider(), team=team, emit=emit)))
+                text, pool, slot.wrap(LazyProvider()), team=team, emit=emit)))
             r = held["r"]
         except Exception as error:  # noqa: BLE001 - a fault in our code: not counted
             r = auction_agent.QuestionResult("model_error", text, error_kind="error",
@@ -407,6 +437,7 @@ def question_box(body: QuestionBody, visitor: str = Depends(visitor_id), user: U
                              error, None, ms)
             log_agent_run(c, query_id, "auction_question", ", ".join(r.models) or "none", r.usage, r.cost_usd,
                           record, r.status if r.status != "model_error" else f"model_error:{r.error_kind}", ms)
+        slot.logged(r.cost_usd)
         message = None if ok else QUESTION_FAIL.get(reason, f"The AI failed on our side ({reason}).") + \
             " This question was not counted against your daily questions."
         yield json.dumps({"stage": "answer", "answer": r.answer, "counted": ok, "reason": None if ok else reason,

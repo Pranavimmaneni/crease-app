@@ -229,6 +229,23 @@ def assistant_api(monkeypatch):
     conn, runs, switches = DuckConn(), [], {"agent_auction_assistant": True}
     monkeypatch.setattr(route.llm, "configured", lambda: True)
     monkeypatch.setattr(route.appsettings, "cap_reached", lambda *a, **k: False)
+    slots = []
+
+    class FakeSlot:  # app/llm/spend.py RunSlot: the tests check that every slot is released
+        def __init__(self, kind):
+            self.kind, self.released, self.logged_usd = kind, False, None
+            slots.append(self)
+
+        def wrap(self, provider):
+            return provider
+
+        def logged(self, usd):
+            self.logged_usd = usd
+
+        def release(self):
+            self.released = True
+
+    monkeypatch.setattr(route.spend, "start_run", lambda c, kind, tz, **k: FakeSlot(kind))
     monkeypatch.setattr(route.appsettings, "get", lambda c, k: switches.get(k, False))
     monkeypatch.setattr(route.pool_mod, "active_pool", lambda c: pool_mod.derived_pool())
     monkeypatch.setattr(route.pipeline, "_question_text_id", lambda *a, **k: 1)
@@ -242,6 +259,7 @@ def assistant_api(monkeypatch):
     app.dependency_overrides[accounts.require_user] = lambda: accounts.User(7, "planner@crease.test", "user")
     client = TestClient(app)
     client.conn, client.runs, client.route, client.pipeline, client.switches = conn, runs, route, pipeline, switches
+    client.slots = slots
     try:
         yield client
     finally:
@@ -468,3 +486,24 @@ def test_franchise_plans_auto_check_and_review_pack(pool, tmp_path, monkeypatch)
     assert all(r["source_id"] != "fixed" or r["number"] in ("2",) for r in rows), rows
     head = next(r for r in rows if r["where"] == "summary" and r["source_id"] == f"W{HEAD}")
     assert head["field"] == "bat2y.pp_sr" and head["source_value"] == "159.3"
+
+
+def test_assistant_and_question_box_hold_and_release_a_spend_slot(assistant_api, monkeypatch, gap_pool, pool):
+    api = assistant_api
+    w = aa.load_world("SRH", pool_mod.derived_pool())
+    monkeypatch.setattr(api.route, "LazyProvider", lambda: FakeProvider([[("submit_auction_plan", _plan(w))]]))
+    _post(api, {"team": "SRH"})
+    monkeypatch.setattr(api.route.pool_mod, "active_pool", lambda c: gap_pool)
+    monkeypatch.setattr(api.route, "LazyProvider", lambda: FakeProvider(_box_script()))
+    _ask_box(api, {"question": "best overseas finisher available"})
+    assert [s.kind for s in api.slots] == ["auction_assistant", "ask"]
+    assert all(s.released for s in api.slots) and all(s.logged_usd is not None for s in api.slots)
+    from app.llm import spend
+
+    def refuse(*a, **k):
+        raise spend.CapRefused("cap")
+    monkeypatch.setattr(api.route.spend, "start_run", refuse)
+    r, _ = _ask_box(api, {"question": "best overseas finisher available"})
+    assert r.status_code == 503 and "spend limit" in r.json()["detail"]
+    r, events = _post(api, {"team": "SRH"})
+    assert events[0]["model"] is False and events[-1]["reason"] == "spend_cap"
