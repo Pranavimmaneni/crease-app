@@ -11,11 +11,16 @@ and _review.csv: one row per plan item, for people to score.
 
 Usage (repo root): api/.venv/Scripts/python.exe eval/run_gameplan.py [--limit 10] [--max-usd 5] [--analyst]
 --analyst: the model first asks its own questions through Ask (switch agent_gameplan_analyst; 240 s, 12 questions).
+--player: W-29, the 4 player plans in PLAYER_CASES (pack by SQL, section 6 by 1 model call, checked by code).
+  Pass = section 6 ok; also p90 time under 60 s and no date on or after as_of anywhere in the pack.
+Results go to <data>/eval_results/ (Downloads/crease-data), with the full pack, the model's raw submit and the
+check results, so every output is kept.
 """
 import argparse
 import csv
 import datetime
 import json
+import re
 import statistics
 import sys
 from pathlib import Path
@@ -28,7 +33,17 @@ from app.data.warehouse import ask_warehouse  # noqa: E402
 from app.gameplan.agent import ANALYST_DEADLINE_S, MODEL_DEADLINE_S, make_plan  # noqa: E402
 from app.llm import LazyProvider, provider_name  # noqa: E402
 
-OUT = ROOT / "eval" / "results"
+# Results go to the data folder (outside git and outside the worktree, so a removed worktree keeps them).
+DATA_OUT = Path.home() / "Downloads" / "crease-data" / "eval_results"
+OUT = DATA_OUT if DATA_OUT.parent.is_dir() else ROOT / "eval" / "results"
+
+# W-29 player plans: (player_id, opponent team_id, venue_id, as_of, label). Ids from the warehouse (v3).
+PLAYER_CASES = [
+    (1566, 168, 77, "2026-12-22", "Suryavanshi v Sri Lanka, Rajkot (the demo fixture)"),
+    (1566, 32, 70, "2026-05-24", "Suryavanshi v Mumbai Indians, Wankhede (past IPL, match 5644)"),
+    (1566, 161, 131, "2026-10-24", "Suryavanshi v New Zealand, Hagley Oval (past T20I, match 5765)"),
+    (4196, 27, 44, "2026-05-31", "Kohli v Gujarat Titans, Ahmedabad (past IPL, match 5649)"),
+]
 
 
 def matches(n: int) -> list[tuple]:
@@ -48,11 +63,14 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=10)
     ap.add_argument("--max-usd", type=float, default=5.0, help="stop before the next plan at this cost")
     ap.add_argument("--analyst", action="store_true", help="analyst mode: the model asks its own questions")
+    ap.add_argument("--player", action="store_true", help="W-29: the player plans in PLAYER_CASES")
     a = ap.parse_args()
     if not llm.configured():
         print("No model key is set: this eval needs a real model.")
         return 2
-    OUT.mkdir(exist_ok=True)
+    OUT.mkdir(parents=True, exist_ok=True)
+    if a.player:
+        return player_main(a)
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     rows, cost, stopped = [], 0.0, None
     provider = LazyProvider()
@@ -107,6 +125,90 @@ def main() -> int:
               f"{r['submits']} | ${r['cost_usd']:.3f} | {r['ms'] / 1000:.1f} s |" for r in rows]
     (OUT / f"gameplan_{stamp}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines[:7]))
+    return 0
+
+
+_ISO = re.compile(r"\b(19|20)\d\d-\d\d-\d\d\b")
+_PLAIN_DATE_KEYS = {"as_of", "date", "before", "before_date", "to_before"}  # the cut-off itself, not data
+
+
+def date_leaks(obj, as_of: str, path: str = "") -> list[str]:
+    """Every ISO date on or after as_of in the pack, except the fields that only state the cut-off."""
+    out = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in _PLAIN_DATE_KEYS and isinstance(v, str):
+                continue
+            out += date_leaks(v, as_of, f"{path}.{k}")
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            out += date_leaks(v, as_of, f"{path}[{i}]")
+    elif isinstance(obj, str):
+        out += [f"{path}: {m.group(0)}" for m in _ISO.finditer(obj) if m.group(0) >= as_of]
+    return out
+
+
+def player_main(a) -> int:
+    from app.gameplan import context
+    from app.gameplan.player_plan import build_player_pack
+    from app.gameplan.player_writer import model_payload, write_section6
+
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    wh = ask_warehouse()
+    provider = LazyProvider()
+    rows, cost, stopped = [], 0.0, None
+    jl = OUT / f"player_plan_{stamp}.jsonl"
+    with open(jl, "w", encoding="utf-8") as f:
+        for pid, opp, venue, as_of, label in PLAYER_CASES[:a.limit]:
+            if cost >= a.max_usd:
+                stopped = f"cost ${cost:.3f} reached --max-usd {a.max_usd}"
+                break
+            started = datetime.datetime.now()
+            pack = build_player_pack(pid, opp, venue, as_of)
+            hand = pack["sections"]["1_snapshot"].get("batting_hand")
+            templates = context.field_templates(wh, {hand} if hand else None)
+            competition = context.frame(wh, opp)["competition"]
+            leaks = date_leaks(pack, as_of)
+            w = write_section6(pack, provider, field_templates=templates, competition=competition)
+            cost += w.cost_usd
+            total_ms = int((datetime.datetime.now() - started).total_seconds() * 1000)
+            row = {"label": label, "player_id": pid, "opponent_id": opp, "venue_id": venue, "as_of": as_of,
+                   "competition": competition, "status": w.status, "pass": w.status == "ok" and not leaks,
+                   "error_kind": w.error_kind, "error": w.error, "accepted": w.accepted, "rejected": w.rejected,
+                   "models": w.models, "turns": w.turns, "cost_usd": round(w.cost_usd, 5), "model_ms": w.ms,
+                   "total_ms": total_ms, "input_tokens": w.usage.input_tokens, "output_tokens": w.usage.output_tokens,
+                   "date_leaks": leaks[:20], "section6": w.section, "submitted": w.submitted,
+                   "model_payload": model_payload(pack, templates, competition), "pack": pack}
+            rows.append(row)
+            f.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+            f.flush()
+            print(f"{label}: {w.status} accepted {len(w.accepted)} rejected {len(w.rejected)} leaks {len(leaks)} "
+                  f"${w.cost_usd:.3f} {total_ms / 1000:.1f} s", flush=True)
+    ok = sum(r["pass"] for r in rows)
+    times = sorted(r["total_ms"] / 1000 for r in rows)
+    p90 = times[min(len(times) - 1, int(0.9 * len(times)))] if times else 0.0
+    lines = [f"# Player plan eval (W-29) {stamp} ({provider_name()})", "",
+             f"- Pass: {ok} of {len(rows)} (target 3 of 4): section 6 passed the code check and no date leak",
+             f"- Time p90 {p90:.1f} s (target 60 s or less)",
+             f"- Date leaks: {sum(len(r['date_leaks']) for r in rows)} (target 0)",
+             f"- Cost: ${cost:.3f}"]
+    if stopped:
+        lines.append(f"- Stopped early: {stopped}")
+    lines += ["", "| Case | as_of | Status | Accepted | Rejected | Leaks | Cost | Time |", "|---|---|---|---|---|---|---|---|"]
+    lines += [f"| {r['label']} | {r['as_of']} | {r['status']} | {len(r['accepted'])} | {len(r['rejected'])} | "
+              f"{len(r['date_leaks'])} | ${r['cost_usd']:.3f} | {r['total_ms'] / 1000:.1f} s |" for r in rows]
+    for r in rows:
+        lines += ["", f"## {r['label']}", ""]
+        sec = r["section6"] or {}
+        for it in sec.get("items", []) if isinstance(sec, dict) else []:
+            lines.append(f"- {it.get('text') if isinstance(it, dict) else it}")
+        if r["rejected"]:
+            lines += ["", "Rejected by the check:"] + [f"- {x}" for x in r["rejected"][:20]]
+        if r["error"]:
+            lines.append(f"- Error: {r['error']}")
+    (OUT / f"player_plan_{stamp}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("\n".join(lines[:7]))
+    print(f"Saved: {jl} and .md")
     return 0
 
 
