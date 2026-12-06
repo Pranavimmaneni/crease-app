@@ -14,6 +14,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from functools import lru_cache
 
+from app.ask import guard
 from app.data.warehouse import QueryError, QueryTimeout, Warehouse, ask_warehouse
 
 DEFAULT_MIN_BALLS = 100
@@ -985,7 +986,12 @@ def _sentence(t: TemplateAnswer, p: Parsed, cols: list[str], rows: list[list]) -
 
 
 def answer(question: str, wh: Warehouse | None = None) -> TemplateAnswer | None:
-    """Parse, match and run. None when no template fits (the agent answers)."""
+    """Parse, match and run. None when no template fits (the agent answers).
+    W-45: an off-topic or betting question gets a refused answer here, before any template, router or model."""
+    stop = guard.check(question)
+    if stop is not None:
+        return TemplateAnswer(template=f"guard_{stop.kind}", title=question.strip()[:120], sentence=stop.message,
+                              sql=None, params={}, columns=[], rows=[], status="refused")
     wh = wh or ask_warehouse()
     p = parse(question)
     t = match(p)

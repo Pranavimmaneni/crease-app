@@ -11,6 +11,8 @@ export interface CountLine {
   outs: number
   sr: number | null
   low_sample: boolean
+  /** W-28: H 120+ balls, M 60-119, L 30-59, 'counts only' under 30 */
+  sample?: 'H' | 'M' | 'L' | 'counts only'
 }
 
 export interface Snapshot {
@@ -64,6 +66,8 @@ export interface MatchupPhase {
   }
   t20i: CountLine
   ipl: CountLine
+  /** W-28; absent on an older API */
+  last_12m?: CountLine
 }
 
 export interface Matchups {
@@ -72,7 +76,9 @@ export interface Matchups {
     in_split: boolean
     phases: MatchupPhase[]
     total: CountLine
+    total_12m?: CountLine
   }[]
+  columns?: { all: string; t20i: string; ipl: string; last_12m: string }
   kind_known_pct: number | null
   unknown_kind_balls: number
   note: string
@@ -189,6 +195,9 @@ export interface Par {
   innings: number
   average: number | null
   competitions: Record<string, number>
+  window_from?: string | null
+  /** W-28: earlier innings left out before a gap of more than 3 years */
+  gap_note?: string
 }
 
 export interface Venue7 {

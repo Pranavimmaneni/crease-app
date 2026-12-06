@@ -13,6 +13,7 @@ import sqlglot
 from sqlglot import exp
 
 from app.data import sqlguard
+from app.tools import asof
 from app.data.warehouse import QueryError, QueryTimeout
 from app.tools.base import Tool, ToolContext
 
@@ -106,9 +107,14 @@ def _rank_aliases(ctx: ToolContext, rows: list[dict]) -> list[dict]:
     pinfo, tinfo = {}, {}
     if players:
         plist, pp = _in_params("p", players[:50])
-        for r in ctx.pages.query(
-                f"SELECT player_id, n_matches, last_match_date, country FROM core_player WHERE player_id IN ({plist})",
-                pp).dicts():
+        if ctx.as_of:  # W-46: matches and last match before the match date only
+            pp["as_of"] = asof.check_date(ctx.as_of)
+            sql = (f"SELECT p.player_id, COUNT(DISTINCT pm.match_id) AS n_matches, MAX(pm.match_date) AS last_match_date, "
+                   f"p.country FROM core_player p LEFT JOIN core_player_match pm ON pm.player_id = p.player_id "
+                   f"AND pm.match_date < :as_of WHERE p.player_id IN ({plist}) GROUP BY p.player_id, p.country")
+        else:
+            sql = f"SELECT player_id, n_matches, last_match_date, country FROM core_player WHERE player_id IN ({plist})"
+        for r in ctx.pages.query(sql, pp).dicts():
             pinfo[r["player_id"]] = r
     if teams:
         tl, tp = _in_params("t", teams[:50])
@@ -237,15 +243,21 @@ def check_coverage(ctx: ToolContext, layer: str, competition: str | None = None,
         where.append("season_key = :season")
         params["season"] = str(season_key)
         scope.append(str(season_key))
+    dated = ""
+    if ctx.as_of:  # W-46: only whole seasons before the match date
+        params["as_of"] = asof.check_date(ctx.as_of)
+        dated = (" AND (m.competition_id, m.season_key) IN (SELECT s.competition_id, s.season_key FROM core_season s "
+                 "WHERE s.last_match_date < :as_of)")
+        scope.append(f"before {params['as_of']}")
     parts = []
     for name in COVERAGE_LAYERS[layer]:
         r = ctx.pages.query(
-            f"SELECT SUM(numerator) AS num, SUM(denominator) AS den, MIN(unit) AS unit FROM mart_coverage "
-            f"WHERE {' AND '.join(where)}", {**params, "layer": name}).dicts()[0]
+            f"SELECT SUM(numerator) AS num, SUM(denominator) AS den, MIN(unit) AS unit FROM mart_coverage m "
+            f"WHERE {' AND '.join('m.' + w for w in where)}{dated}", {**params, "layer": name}).dicts()[0]
         low = ctx.pages.query(
             f"SELECT c.short_name, m.season_key, m.pct FROM mart_coverage m "
             f"JOIN competitions c ON c.competition_id = m.competition_id "
-            f"WHERE {' AND '.join('m.' + w for w in where)} AND m.pct < :thr AND m.denominator > 0 "
+            f"WHERE {' AND '.join('m.' + w for w in where)}{dated} AND m.pct < :thr AND m.denominator > 0 "
             f"ORDER BY m.pct, c.short_name, m.season_key LIMIT 12",
             {**params, "layer": name, "thr": COVERAGE_THRESHOLD}).rows
         num, den = r["num"] or 0, r["den"] or 0
@@ -284,18 +296,27 @@ def _sample_from_result(columns: list[str], rows: list[list]) -> dict | None:
     return {"balls": balls, "matches": matches} if balls is not None or matches is not None else None
 
 
+def _dated(ctx: ToolContext, sql: str) -> str:
+    """W-46: with ctx.as_of set, every table is a dated subquery (app/tools/asof.py). Raises asof.AsOfError."""
+    return asof.scope(sql, ctx.as_of, ctx.warehouse, ctx.dialect) if ctx.as_of else sql
+
+
 def run_sql(ctx: ToolContext, sql: str, purpose: str) -> dict:
     verdict = sqlguard.check(sql, allowed=ctx.allowed, dialect=ctx.dialect)
     if not verdict.ok:
         return {"error": verdict.reason}
     try:
-        result = ctx.warehouse.query(verdict.sql, max_rows=sqlguard.MODEL_ROWS)
+        ran = _dated(ctx, verdict.sql)
+    except asof.AsOfError as error:
+        return {"error": str(error)}
+    try:
+        result = ctx.warehouse.query(ran, max_rows=sqlguard.MODEL_ROWS)
     except QueryTimeout as error:
         return {"error": f"{error} Use a mart table or a narrower filter."}
     except QueryError as error:
         return {"error": f"SQL error: {error}"}
     qid = ctx.new_query_id()
-    ctx.queries[qid] = {"sql": verdict.sql, "purpose": purpose, "columns": result.columns, "rows": result.rows,
+    ctx.queries[qid] = {"sql": ran, "purpose": purpose, "columns": result.columns, "rows": result.rows,
                         "tables": verdict.tables}
     out = {"query_id": qid, "columns": result.columns, "rows": result.rows, "row_count": result.row_count,
            "truncated": result.truncated, "elapsed_ms": result.elapsed_ms,
@@ -328,7 +349,10 @@ def get_balls(ctx: ToolContext, balls_sql: str, limit: int = 50) -> dict:
         return {"error": verdict.reason}
     if "delivery_id" not in _named_selects(verdict.sql):
         return {"error": "balls_sql must return a column named delivery_id"}
-    inner = verdict.sql
+    try:
+        inner = _dated(ctx, verdict.sql)
+    except asof.AsOfError as error:
+        return {"error": str(error)}
     try:
         counts = ctx.warehouse.query(
             f"SELECT COUNT(DISTINCT c.delivery_id) AS balls, COUNT(DISTINCT c.match_id) AS matches "
