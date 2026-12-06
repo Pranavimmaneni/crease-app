@@ -45,6 +45,9 @@ from app.gameplan import context
 from app.gameplan.agent import ANALYST_DEADLINE_S, MODEL_DEADLINE_S, PlanResult, make_plan
 T20I_COMPETITION_ID = 1  # competitions.short_name = 'T20I'
 from app.gameplan.inputs import IPL_COMPETITION_ID, evidence_ids, get_gameplan_inputs, inputs_digest
+from app.gameplan.player_plan import build_player_pack
+from app.gameplan.player_writer import DEADLINE_S as PLAYER_DEADLINE_S
+from app.gameplan.player_writer import WriteResult, write_section6
 from app.gameplan.rules_plan import build_rules_plan
 from app.llm import LazyProvider
 from app.llm import spend
@@ -214,9 +217,12 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
                     opp_id, venue_id, date, slot.wrap(LazyProvider()), own_team_id=own_id, inputs=inputs,
                     deadline_s=ANALYST_DEADLINE_S, labels=labels, analyst_mode=True, emit=emit, slot=slot)))
                 r = held["r"]
-            else:
-                r = make_plan(opp_id, venue_id, date, slot.wrap(LazyProvider()), own_team_id=own_id, inputs=inputs,
-                              deadline_s=MODEL_DEADLINE_S, labels=labels, slot=slot)
+            else:  # also in a thread, so the stream sends a heartbeat line while the model writes (AE-Q2)
+                held = {}
+                yield from stream_events(lambda emit: held.__setitem__("r", make_plan(
+                    opp_id, venue_id, date, slot.wrap(LazyProvider()), own_team_id=own_id, inputs=inputs,
+                    deadline_s=MODEL_DEADLINE_S, labels=labels, slot=slot)))
+                r = held["r"]
         except Exception as error:  # noqa: BLE001 - a fault in our code: show the rules plan, do not count it
             reason = error.kind if isinstance(error, ModelError) else "error"
             r = PlanResult("model_error", error_kind=reason, error=f"{type(error).__name__}: {error}"[:500])
@@ -242,6 +248,161 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
         _finish(query_id, "time_limit" if reason == "timeout" else "failed",
                 f"{pipeline.NOT_COUNTED}{reason}: {detail}"[:500], started, r, record=run_record(inputs, r), slot=slot)
         yield plan_event(r, started, reason, failure_message(reason) + DATA_ONLY_NOTE + NOT_COUNTED_NOTE)
+
+    return StreamingResponse(stream(), media_type="application/x-ndjson")
+
+
+# ---------------------------------------------------------------- player plan (plan v3 W-9, W-17)
+
+class PlayerPlanBody(BaseModel):
+    player: str = Field(min_length=1, max_length=80)  # warehouse player_id or a name
+    opponent: str = Field(min_length=2, max_length=80)  # the bowling side
+    venue: str = Field(min_length=2, max_length=120)
+    date: datetime.date  # the match date: every pack row is before it
+    data_only: bool = False  # the pack only, no model
+
+
+PLAYER_MESSAGES = {
+    "no_model": "The plan model is not on now. The data pack below is complete; section 6 (the written plan) is "
+                "not there. Your game plans for today were not used.",
+    "spend_cap": "The plan model has reached today's spend limit for the app. The data pack below is complete; "
+                 "section 6 is not there. Your game plans for today were not used.",
+    "data_only": "You asked for the data pack only. It does not use your game plans for today.",
+    "cached": "This plan was made earlier for the same match and the same data. It did not use your game plans.",
+}
+
+
+def _player(name: str) -> tuple[int, str]:
+    if re.fullmatch(r"[0-9]{1,9}", name):
+        rows = ask_warehouse().query("SELECT COALESCE(full_name, scorecard_name) FROM core_player WHERE player_id = :id",
+                                     {"id": int(name)}).rows
+        if not rows:
+            raise HTTPException(status_code=400, detail=f"Unknown player: {name}")
+        return int(name), str(rows[0][0])
+    out = resolve_entities(ToolContext(allowed=frozenset()), [name], ["player"])
+    matches = [m for m in out["results"][0]["matches"] if m["entity_type"] == "player"]
+    if not matches:
+        raise HTTPException(status_code=400, detail=f"Unknown player: {name}")
+    if len(matches) > 1 and matches[0]["score"] == matches[1]["score"]:
+        raise HTTPException(status_code=400, detail=f"More than one player matches '{name}': " +
+                                                    ", ".join(m["name"] for m in matches[:4]))
+    return int(matches[0]["entity_id"]), matches[0]["name"]
+
+
+@router.post("/player", dependencies=[Depends(require_csrf_header)])
+def player_plan(body: PlayerPlanBody, request: Request, response: Response, visitor: str = Depends(visitor_id),
+                user: User = Depends(require_user), conn: Connection = Depends(get_conn)):
+    """Streams NDJSON: {"stage": "pack", ...} (sections 1-5, 7, 8 from SQL, about 1 s), then {"stage": "plan",
+    "section6", ...}: section 6 from one model call, checked by code; None when the model is off or fails (the pack
+    is the fallback). Quota: only a section 6 with model text uses one of the user's game plans."""
+    pid, player_name = _player(body.player)
+    opp_id, opp_name = _resolve(body.opponent, "team")
+    venue_id, venue_name = _resolve(body.venue, "venue")
+    date = body.date.isoformat()
+    question = f"Player plan v {player_name} for {opp_name} at {venue_name} on {date}"
+    frame = context.frame(ask_warehouse(), opp_id)
+    slot = None
+    if body.data_only:
+        model_ready, off_reason = False, "data_only"
+    elif not llm.configured():
+        model_ready, off_reason = False, "no_model"
+    else:
+        model_ready, off_reason = True, None
+    cache_req = {"player": pid, "opponent": opp_id, "venue": venue_id, "as_of": date}
+    cached = runcache.get("player_plan", cache_req) if model_ready else None
+    if cached is not None:
+        model_ready, off_reason = False, "cached"
+    if model_ready:
+        try:
+            slot = spend.start_run(conn, "player_plan", pipeline.quota_timezone(), user_id=user.user_id)
+        except spend.CapRefused:
+            model_ready, off_reason = False, "spend_cap"
+    query_id, left = None, None
+    if model_ready:
+        try:
+            qt_id = pipeline._question_text_id(conn, question)
+            query_id, left = pipeline.reserve(conn, user.user_id, qt_id, pipeline.visitor_hash(visitor),
+                                              role=user.role, kind="game_plan")
+            if query_id is None:
+                raise HTTPException(status_code=429, detail="You have used today's game plans.")
+            set_mode(conn, query_id, "game_plan")
+        except BaseException:
+            slot.release()
+            raise
+    else:
+        query_id = _open_rules_row(conn, user, visitor, question)
+
+    def stream():
+        try:
+            yield from _stream()
+        finally:
+            if slot is not None:
+                slot.release()
+
+    def _stream():
+        started = time.monotonic()
+        try:
+            pack = build_player_pack(pid, opp_id, venue_id, date)
+            hand = pack["sections"]["1_snapshot"].get("batting_hand")
+            templates = context.field_templates(ask_warehouse(), {hand} if hand else None)
+        except Exception as error:  # noqa: BLE001 - the user gets a short message; the log keeps the type
+            yield json.dumps({"stage": "error", "reason": "data", "counted": False,
+                              "message": "Could not read the data for this plan."
+                                         + (NOT_COUNTED_NOTE if model_ready else "")}) + "\n"
+            if query_id:
+                _finish(query_id, "failed", f"{pipeline.NOT_COUNTED}data: {type(error).__name__}", started, None,
+                        record=[{"record": "player_plan_run", "status": "error", "reason": "data",
+                                 "error": type(error).__name__}], agent="player_plan")
+            return
+        yield json.dumps({"stage": "pack", "query_id": query_id, "quota_left": left, "player": player_name,
+                          "opponent": opp_name, "venue": venue_name, "date": date, "model": model_ready,
+                          "competition": frame["competition"], "pack": pack, "field_templates": templates},
+                         default=str) + "\n"
+        head = {"record": "player_plan_run", "inputs_digest": inputs_digest(pack),
+                "evidence_ids": len(evidence_ids(pack))}
+        if not model_ready:
+            event = {"stage": "plan", "section6": None, "model_used": False, "counted": False,
+                     "reason": off_reason, "message": PLAYER_MESSAGES[off_reason]}
+            if off_reason == "cached":
+                event.update({**cached, "model_used": True, "cached": True})
+            event["ms"] = int((time.monotonic() - started) * 1000)
+            yield json.dumps(event, default=str) + "\n"
+            if query_id:
+                _finish(query_id, "ok", None, started, None, agent="player_plan",
+                        record=[{**head, "status": off_reason, "counted": False, "reason": off_reason}])
+            return
+        held: dict = {}
+
+        def work(emit):
+            emit({"stage": "writing"})
+            held["w"] = write_section6(pack, slot.wrap(LazyProvider()), field_templates=templates,
+                                       competition=frame["competition"])
+        try:
+            yield from stream_events(work)  # heartbeat lines while the model writes
+            w = held["w"]
+        except Exception as error:  # noqa: BLE001 - a fault in our code: the pack stands, not counted
+            w = WriteResult("model_error", error_kind=error.kind if isinstance(error, ModelError) else "error",
+                            error=f"{type(error).__name__}: {error}"[:500])
+        record = [{**head, "status": w.status, "counted": w.status == "ok", "reason": None if w.status == "ok"
+                   else (w.error_kind or w.status), "error": w.error, "submitted": w.submitted,
+                   "accepted": w.accepted, "rejected": w.rejected, "turns": w.turns, "deadline_s": PLAYER_DEADLINE_S}]
+        if w.status == "ok":
+            _finish(query_id, "ok", None, started, w, record=record, slot=slot, agent="player_plan")
+            runcache.put("player_plan", cache_req, {"section6": w.section, "models": w.models,
+                                                    "accepted": w.accepted, "rejected": w.rejected})
+            yield json.dumps({"stage": "plan", "section6": w.section, "model_used": True, "counted": True,
+                              "reason": None, "message": None, "accepted": w.accepted, "rejected": w.rejected,
+                              "models": w.models, "ms": int((time.monotonic() - started) * 1000)},
+                             default=str) + "\n"
+            return
+        reason = w.error_kind or w.status
+        _finish(query_id, "time_limit" if reason == "timeout" else "failed",
+                f"{pipeline.NOT_COUNTED}{reason}: {w.error or '; '.join(str(r) for r in w.rejected)}"[:500], started,
+                w, record=record, slot=slot, agent="player_plan")
+        yield json.dumps({"stage": "plan", "section6": None, "model_used": False, "counted": False, "reason": reason,
+                          "message": _player_failure(reason) + " The data pack above is complete." + NOT_COUNTED_NOTE,
+                          "rejected": w.rejected, "ms": int((time.monotonic() - started) * 1000)},
+                         default=str) + "\n"
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")
 
@@ -321,6 +482,12 @@ def failure_message(reason: str | None) -> str:
     return FAILURES.get(reason or "", f"The plan model failed on our side ({reason or 'unknown error'}).")
 
 
+def _player_failure(reason: str | None) -> str:
+    if reason == "timeout":
+        return f"The plan model did not finish within {PLAYER_DEADLINE_S:g} s, so the run was stopped."
+    return failure_message(reason).replace("did not write the plan", "did not write section 6")
+
+
 RUN_LOG_MAX_CHARS = 90000  # log_agent_run keeps 100000 characters of JSON; stay under it so the JSON stays whole
 
 
@@ -353,7 +520,7 @@ def run_record(inputs: dict | None, r: PlanResult | None = None, reason: str | N
 
 
 def _finish(query_id: int, status: str, error: str | None, started: float, r: PlanResult | None = None, *,
-            record: list[dict] | None = None, slot=None) -> None:
+            record: list[dict] | None = None, slot=None, agent: str = "game_plan") -> None:
     """Close the query_log row and save the run (every run, also a failed one; model 'none' when no model
     turn came back)."""
     ms = int((time.monotonic() - started) * 1000)
@@ -363,7 +530,7 @@ def _finish(query_id: int, status: str, error: str | None, started: float, r: Pl
             stop = r.status if r is not None else (record[0].get("status") if record else None) or "error"
             if r is not None and r.status == "model_error":
                 stop = f"model_error:{r.error_kind}"
-            log_agent_run(conn, query_id, "game_plan", (", ".join(r.models) if r is not None else "") or "none",
+            log_agent_run(conn, query_id, agent, (", ".join(r.models) if r is not None else "") or "none",
                           r.usage if r is not None else None, r.cost_usd if r is not None else 0.0, record, stop, ms)
             if slot is not None and r is not None:
                 slot.logged(r.cost_usd)
