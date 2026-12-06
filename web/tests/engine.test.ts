@@ -29,6 +29,7 @@ import {
   type TeamInit,
 } from '../src/auction/engine.ts'
 import { runProof } from '../src/auction/proof.ts'
+import { resultText, teamReports } from '../src/auction/result.ts'
 
 const RULES: Rules = {
   squad_min: 18,
@@ -186,6 +187,24 @@ test('a user who never bids still ends with the minimum squad (auto-fill at base
   assert.ok(a.teams[user].squad >= 18)
   assert.ok(a.teams[user].bought.every((b) => b.auto))
   assert.deepEqual(violations(a), [])
+})
+
+test('W-63 copy my result: plain text from the engine state, the same numbers as the report card', () => {
+  const init = synthetic(9)
+  const user = init.teams.reduce((a, b) => (a.squad_size < b.squad_size ? a : b)).team
+  const a = simulateAll(createAuction(init, { seed: 9, userTeam: user }))
+  const me = teamReports(a).find((r) => r.isUser)!
+  const text = resultText(a)!
+  const lines = text.split('\n')
+  assert.equal(lines[0], `Crease mock auction 2027: I played ${me.name} (${user}).`)
+  assert.ok(lines.includes(`Gap roles filled: ${me.filled} of ${me.roles} (AI teams: ${Math.round(
+    (100 * teamReports(a).filter((r) => !r.isUser).reduce((s, r) => s + (r.roles ? r.filled / r.roles : 1), 0)) / 9)}% on average).`))
+  assert.ok(text.includes(`Spent ₹${me.spend.toFixed(2)} cr`) && text.includes(`Purse left ₹${me.purseLeft.toFixed(2)} cr`))
+  assert.ok(text.includes(`Bought (${a.teams[user].bought.length}): `))
+  assert.ok(lines.at(-1)!.startsWith('Seed 9.'))
+  assert.ok(!/<|https?:/.test(text)) // plain text: no HTML, no link
+  assert.equal(resultText(a), text) // the same state gives the same text
+  assert.equal(resultText(simulateAll(createAuction(init, { seed: 9, userTeam: null }))), null)
 })
 
 const real = realState()
