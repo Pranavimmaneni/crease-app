@@ -802,8 +802,9 @@ WHERE {' AND '.join(w)} GROUP BY pl.player_id, pl.scorecard_name ORDER BY awards
 def _caps(p: Parsed) -> TemplateAnswer:
     x = p.players[0]
     sql = """
-SELECT t20i_capped, t20i_first_date, odi_capped, odi_first_date, test_capped, test_first_date, country
-FROM core_player WHERE player_id = :pid"""
+SELECT p.t20i_capped, p.t20i_first_date, p.odi_capped, p.odi_first_date, p.test_capped, p.test_first_date, p.country,
+       EXISTS (SELECT 1 FROM stg_player_caps s WHERE s.player_id = p.player_id) AS in_caps_list
+FROM core_player p WHERE p.player_id = :pid"""
     return TemplateAnswer("caps", f"Is {x.name} capped?", "", sql, {"pid": x.id}, [], [], None, "caps")
 
 
@@ -892,7 +893,25 @@ def _match(p: Parsed) -> TemplateAnswer | None:
 
 # ---------------------------------------------------------------- run
 
+CAPS_LIST = "stg_player_caps"  # the outside caps list; a player with no row in it has unknown caps
+
+
+def _caps_coverage(t: TemplateAnswer, wh: Warehouse) -> None:
+    """Caps come from an outside list, not the match data: say how many players it covers (numbers from SQL)."""
+    try:
+        listed, total = wh.query(f"SELECT (SELECT COUNT(DISTINCT player_id) FROM {CAPS_LIST}), "
+                                 f"(SELECT COUNT(*) FROM core_player)").rows[0]
+    except (QueryError, QueryTimeout):
+        t.coverage_note = "Coverage note: caps come from an outside list, not from the match data."
+        return
+    t.coverage_note = (f"Coverage note: caps come from an outside list, not from the match data. The list has "
+                       f"{listed} of the {total} players ({100.0 * listed / max(total, 1):.0f}%).")
+
+
 def _coverage(t: TemplateAnswer, p: Parsed, wh: Warehouse) -> None:
+    if t.template == "caps":
+        _caps_coverage(t, wh)
+        return
     if not t.coverage_layer:
         return
     from app.tools.base import ToolContext
@@ -978,6 +997,8 @@ def _sentence(t: TemplateAnswer, p: Parsed, cols: list[str], rows: list[list]) -
         return f"{r['player']} has the most player-of-the-match awards {scope_words(p, with_kind=False)}: {r['awards']}."
     if t.template == "caps":
         x = p.players[0].name
+        if not r.get("in_caps_list"):  # no row in the outside list: "not capped" would be a guess
+            return f"Crease does not know if {x} is capped: the caps list has no entry for {x}."
         parts = [f"{fmt} ({'capped, first match ' + str(r[d]) if r[c] else 'not capped'})"
                  for fmt, c, d in (("T20I", "t20i_capped", "t20i_first_date"), ("ODI", "odi_capped", "odi_first_date"),
                                    ("Test", "test_capped", "test_first_date"))]
@@ -1017,8 +1038,9 @@ def answer(question: str, wh: Warehouse | None = None) -> TemplateAnswer | None:
     if t.status == "refused":
         t.sentence = t.coverage_note or "The data does not cover this."
         return t
-    big_col, t.big_value = t.big_value, None
-    t.sentence = _sentence(t, p, res.columns, res.rows)
+    big_col = t.big_value
+    t.sentence = _sentence(t, p, res.columns, res.rows)  # it reads big_value as the column name (boundary %, dot %)
+    t.big_value = None
     if not t.sentence:
         t.status = "no_rows"
         t.sentence = "No balls or matches fit this question."
