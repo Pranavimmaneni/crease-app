@@ -88,8 +88,8 @@ def test_every_template_sql_parses_as_postgres_and_skips_super_overs():
 
 
 def test_coverage_note_on_style_filters():
-    a = ans("Most runs against spin in T20I 2026")  # bowling style known on 71.8% of T20I 2026 balls
-    assert a is not None and a.status == "ok" and a.coverage_note and "71.8" in a.coverage_note
+    a = ans("Most runs against spin in T20I 2026")  # bowling style known on 71.4% of T20I 2026 balls on data v3 (71.8% on v2)
+    assert a is not None and a.status == "ok" and a.coverage_note and "71.4" in a.coverage_note
     assert a.coverage_note in a.sentence
     a = ans("Virat Kohli strike rate against spin in IPL 2026")  # 91.3%: no note
     assert a is not None and a.coverage_note is None

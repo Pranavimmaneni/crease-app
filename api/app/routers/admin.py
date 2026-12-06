@@ -4,9 +4,8 @@ Review: an admin writes the correct SQL for a question, tests it, and approves i
 1. adds the question and SQL to nl_sql_examples, so the model sees it for similar questions;
 2. saves it in ask_cache (source 'admin'), so the same question gets the fixed answer for free;
 3. marks every open log row for that question as fixed.
-Admin SQL passes the same check and runs the same way as model SQL. With Ask v1 (ASK_ENGINE=agent, the
-default) that is the SQL guard on the warehouse (allow-list, read-only, row cap); with ASK_ENGINE=phase1 it is
-the October sqlcheck on the Phase 1 tables (crease_ask, read-only, 5 s).
+Admin SQL passes the same check and runs the same way as model SQL: the SQL guard on the warehouse (allow-list,
+read-only, row cap), as in Ask v1.
 """
 import re
 import threading
@@ -20,7 +19,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from app.accounts import User, require_admin, require_csrf_header
-from app.ask import answer, pipeline, runner, sqlcheck
+from app.ask import answer, pipeline
 from app.db import get_conn
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(require_admin)])
@@ -207,19 +206,11 @@ def check_and_run_warehouse(sql: str) -> tuple[Checked, Run] | str:
     return Checked(verdict.sql), run
 
 
-def _check_and_run(sql: str) -> tuple[Checked | sqlcheck.Checked, Run | runner.RunResult]:
-    if pipeline.engine() != "phase1":  # Ask v1 answers come from the warehouse tables
-        out = check_and_run_warehouse(sql)
-        if isinstance(out, str):
-            raise HTTPException(status_code=422, detail=out)
-        return out
-    checked = sqlcheck.check(sql)
-    if not checked.ok:
-        raise HTTPException(status_code=422, detail=f"The SQL was refused: {checked.reason}")
-    run = runner.run(checked.sql)
-    if run.status not in ("ok", "no_rows"):
-        raise HTTPException(status_code=422, detail=f"The SQL did not run: {run.error}")
-    return checked, run
+def _check_and_run(sql: str) -> tuple[Checked, Run]:
+    out = check_and_run_warehouse(sql)  # Ask v1 answers come from the warehouse tables
+    if isinstance(out, str):
+        raise HTTPException(status_code=422, detail=out)
+    return out
 
 
 @router.post("/review/{query_id}/test", dependencies=[Depends(require_csrf_header)])
@@ -260,7 +251,7 @@ def approve(query_id: int, body: ApproveBody, admin: User = Depends(require_admi
             {"hash": item["body_hash"], "sql": checked.sql, "tpl": body.answer_template.strip(),
              "shape": Jsonb({"big_number": big, "unit": body.unit.strip(), "columns": run.columns,
                              # 'admin_v1': runs on the warehouse with the SQL guard (pipeline step 1a)
-                             **({"kind": "admin_v1"} if pipeline.engine() != "phase1" else {})})},
+                             **{"kind": "admin_v1"}})},
         )
         fixed = conn.execute(
             """
