@@ -26,16 +26,12 @@ def in_list(prefix: str, values) -> tuple[str, dict]:
 
 # ---------------------------------------------------------------- role and counts
 
-def _base_sql(target_sql: str, window: int) -> str:
-    """CTEs from `target` (match_id, player_id, team_id, match_date) to `comp` (the counts and the role)."""
-    w = int(window)
-    return f"""
-WITH target AS ({target_sql}),
-who AS (SELECT DISTINCT player_id FROM target),
-target_m AS (SELECT DISTINCT match_id FROM target),
-hist AS (
+# The match history of the players in a `who` CTE: one row for each player and match, with legal balls bowled,
+# batting position (order of the first ball as striker or non-striker; not batted = NULL) and kept wicket (1/0).
+# (core_player_match.list_order is the order of the player list, not the batting order.)
+_HIST_CTES = """hist AS (
   SELECT pm.player_id, pm.match_id, pm.match_date, pm.bowl_balls FROM core_player_match pm
-  WHERE pm.player_id IN (SELECT player_id FROM who)),
+  WHERE pm.player_id IN (SELECT player_id FROM who){hist_filter}),
 hist_m AS (SELECT DISTINCT match_id FROM hist),
 arrive AS (
   SELECT f.match_id, f.innings_no, f.player_id, MIN(f.k) AS k FROM (
@@ -63,7 +59,33 @@ hist2 AS (
   FROM hist h
   LEFT JOIN pos p ON p.match_id = h.match_id AND p.player_id = h.player_id
   LEFT JOIN kept k ON k.match_id = h.match_id AND k.player_id = h.player_id),
-roll AS (
+"""
+
+# The Crease role from the counts of the last `window` matches (rules "roles"; rules.role_from_counts is the same).
+ROLE_CASE = """         CASE
+           WHEN prior_kept = 1 THEN 'WK'
+           WHEN prior_matches = 0 THEN 'BAT'
+           WHEN prior_balls >= :r_bowl_min_balls * prior_matches
+                AND (pos_count = 0 OR pos_sum >= :r_low_from * pos_count) THEN 'BOWL'
+           WHEN prior_balls >= :r_ar_min_balls * prior_matches
+                AND pos_count > 0 AND pos_sum < :r_low_from * pos_count THEN 'AR'
+           ELSE 'BAT'
+         END AS role
+"""
+
+
+def _hist_ctes(hist_filter: str = "") -> str:
+    return _HIST_CTES.replace("{hist_filter}", hist_filter)
+
+
+def _base_sql(target_sql: str, window: int) -> str:
+    """CTEs from `target` (match_id, player_id, team_id, match_date) to `comp` (the counts and the role)."""
+    w = int(window)
+    return f"""
+WITH target AS ({target_sql}),
+who AS (SELECT DISTINCT player_id FROM target),
+target_m AS (SELECT DISTINCT match_id FROM target),
+{_hist_ctes()}roll AS (
   SELECT player_id, match_id,
          COUNT(*) OVER w AS prior_matches,
          COALESCE(SUM(bowl_balls) OVER w, 0) AS prior_balls,
@@ -74,16 +96,7 @@ roll AS (
   WINDOW w AS (PARTITION BY player_id ORDER BY match_date, match_id ROWS BETWEEN {w} PRECEDING AND 1 PRECEDING)),
 role AS (
   SELECT player_id, match_id, prior_matches, prior_balls, pos_sum, pos_count, prior_kept,
-         CASE
-           WHEN prior_kept = 1 THEN 'WK'
-           WHEN prior_matches = 0 THEN 'BAT'
-           WHEN prior_balls >= :r_bowl_min_balls * prior_matches
-                AND (pos_count = 0 OR pos_sum >= :r_low_from * pos_count) THEN 'BOWL'
-           WHEN prior_balls >= :r_ar_min_balls * prior_matches
-                AND pos_count > 0 AND pos_sum < :r_low_from * pos_count THEN 'AR'
-           ELSE 'BAT'
-         END AS role
-  FROM roll),
+{ROLE_CASE}  FROM roll),
 wk AS (
   SELECT b.match_id, b.bowler_id, w.player_out_id, w.kind, w.bowler_credited, w.fielder_id, w.fielder2_id
   FROM wickets w JOIN core_ball b ON b.delivery_id = w.delivery_id
@@ -233,3 +246,59 @@ def match_points(match_ids, *, rules: dict | None = None, wh: Warehouse | None =
     sql = _base_sql(target, rules["roles"]["window_matches"]) + "\n" + score + \
         "\nORDER BY s.match_id, s.team_id, s.player_id"
     return wh.query(sql, {**ids_prm, **role_params(rules), **score_prm}, timeout_s=30).dicts()
+
+
+def history_points(player_ids, before: str, last_n: int, *, rules: dict | None = None,
+                   wh: Warehouse | None = None) -> list[dict]:
+    """Points in each of the last `last_n` matches of each player before the date (all T20 competitions in the data).
+    Newest match first for each player. Nothing on or after `before` is read for the scored matches."""
+    rules = rules or load_rules()
+    wh = wh or page_warehouse()
+    ids_sql, ids_prm = in_list("p", player_ids)
+    target = f"""SELECT x.match_id, x.player_id, x.team_id, x.match_date FROM (
+    SELECT pm.match_id, pm.player_id, pm.team_id, pm.match_date,
+           ROW_NUMBER() OVER (PARTITION BY pm.player_id ORDER BY pm.match_date DESC, pm.match_id DESC) AS rn
+    FROM core_player_match pm WHERE pm.player_id IN ({ids_sql}) AND pm.match_date < :before) x
+  WHERE x.rn <= :last_n"""
+    score, score_prm = score_select(rules)
+    sql = (_base_sql(target, rules["roles"]["window_matches"]) + "\n" + score
+           + "\nORDER BY s.player_id, s.match_date DESC, s.match_id DESC")
+    prm = {**ids_prm, "before": before, "last_n": int(last_n), **role_params(rules), **score_prm}
+    return wh.query(sql, prm, timeout_s=30).dicts()
+
+
+def roles_as_of(player_ids, before: str, *, rules: dict | None = None, wh: Warehouse | None = None) -> dict[int, dict]:
+    """The Crease role of each player for a match on `before`, from his last matches before that date.
+    A player with no match before the date is not in the result (role BAT, see rules)."""
+    rules = rules or load_rules()
+    wh = wh or page_warehouse()
+    ids_sql, ids_prm = in_list("p", player_ids)
+    w = int(rules["roles"]["window_matches"])
+    sql = f"""
+WITH who AS (SELECT DISTINCT player_id FROM core_player_match WHERE player_id IN ({ids_sql})),
+{_hist_ctes(" AND pm.match_date < :before")}lastn AS (
+  SELECT h.*, ROW_NUMBER() OVER (PARTITION BY h.player_id ORDER BY h.match_date DESC, h.match_id DESC) AS rn
+  FROM hist2 h),
+roll AS (
+  SELECT player_id, COUNT(*) AS prior_matches, COALESCE(SUM(bowl_balls), 0) AS prior_balls,
+         COALESCE(SUM(bat_pos), 0) AS pos_sum, COUNT(bat_pos) AS pos_count, COALESCE(MAX(kept), 0) AS prior_kept
+  FROM lastn WHERE rn <= {w} GROUP BY player_id)
+SELECT player_id, prior_matches, prior_balls, pos_sum, pos_count, prior_kept,
+{ROLE_CASE}FROM roll"""
+    rows = wh.query(sql, {**ids_prm, "before": before, **role_params(rules)}, timeout_s=30).dicts()
+    return {r["player_id"]: r for r in rows}
+
+
+def match_counts(player_ids, before: str, *, wh: Warehouse | None = None) -> dict[int, dict]:
+    """For each player: matches before the date (all T20 in the data), the last match date and its competition."""
+    wh = wh or page_warehouse()
+    ids_sql, ids_prm = in_list("p", player_ids)
+    rows = wh.query(f"""
+SELECT x.player_id, x.n_matches, x.last_match_date, c.name AS last_competition FROM (
+  SELECT pm.player_id, pm.competition_id, pm.match_date AS last_match_date,
+         COUNT(*) OVER (PARTITION BY pm.player_id) AS n_matches,
+         ROW_NUMBER() OVER (PARTITION BY pm.player_id ORDER BY pm.match_date DESC, pm.match_id DESC) AS rn
+  FROM core_player_match pm WHERE pm.player_id IN ({ids_sql}) AND pm.match_date < :before) x
+LEFT JOIN competitions c ON c.competition_id = x.competition_id
+WHERE x.rn = 1""", {**ids_prm, "before": before}).dicts()
+    return {r["player_id"]: r for r in rows}
