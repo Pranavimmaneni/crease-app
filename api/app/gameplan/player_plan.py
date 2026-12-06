@@ -151,7 +151,7 @@ SELECT f.match_id, f.innings_no, f.player_id, MIN(f.k) AS k FROM (
   FROM core_ball b JOIN inn i ON i.match_id = b.match_id AND i.innings_no = b.innings_no
   WHERE NOT b.is_super_over AND b.match_date < :before) f
 WHERE f.player_id IS NOT NULL
-GROUP BY f.match_id, f.innings_no, f.player_id""", {"p": pid, "before": before, "start": start}).dicts()
+GROUP BY f.match_id, f.innings_no, f.player_id ORDER BY f.match_id, f.innings_no, f.player_id""", {"p": pid, "before": before, "start": start}).dicts()
     innings: dict[tuple, list[tuple]] = defaultdict(list)
     for r in rows:
         innings[(r["match_id"], r["innings_no"])].append((r["k"], r["player_id"]))
@@ -470,7 +470,7 @@ FROM core_innings_summary s JOIN matches m ON m.match_id = s.match_id
 JOIN competitions c ON c.competition_id = m.competition_id
 WHERE m.venue_id = :v AND s.innings_no = 1 AND NOT s.is_super_over AND m.result IS DISTINCT FROM 'no result'
   AND m.method IS NULL AND m.match_date < :before
-ORDER BY m.match_date""", {"v": venue_id, "before": before}).dicts()
+ORDER BY m.match_date, m.match_id""", {"v": venue_id, "before": before}).dicts()
 
     def par(rows, eid, label):
         return {"evidence_id": eid, "label": label, "innings": len(rows),
@@ -490,7 +490,7 @@ SELECT CASE WHEN b.bowl_kind IN ('right-arm pace', 'left-arm pace') THEN 'pace'
        SUM(CASE WHEN b.is_legal THEN 1 ELSE 0 END) AS balls, SUM(b.bowler_runs) AS runs,
        SUM(b.bowler_wickets) AS wickets
 FROM core_ball b WHERE b.venue_id = :v AND NOT b.is_super_over AND b.match_date < :before AND b.match_date >= :start
-GROUP BY 1""", {"v": venue_id, "before": before, "start": v5}).dicts()
+GROUP BY 1 ORDER BY 1""", {"v": venue_id, "before": before, "start": v5}).dicts()
     dew = wh.query("""
 SELECT COUNT(*) AS night_matches, SUM(CASE WHEN d.dew_likely_inn2 THEN 1 ELSE 0 END) AS dew_likely_matches
 FROM mart_dew_match d WHERE d.venue_id = :v AND d.day_night = 'night' AND d.dew_gap_inn2_mean_c IS NOT NULL
