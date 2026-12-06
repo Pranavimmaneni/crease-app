@@ -137,6 +137,12 @@ def _rate(num, den, k=100.0, nd=1):
     return round(k * num / den, nd) if den else None
 
 
+def _overs(balls) -> float:
+    """Overs as cricket writes them: 47 balls = 7.5 (7 overs and 5 balls), not 7.8."""
+    b = int(balls or 0)
+    return float(f"{b // 6}.{b % 6}")
+
+
 def _econ(runs, balls):
     return round(6.0 * runs / balls, 2) if balls else None
 
@@ -166,12 +172,12 @@ def all_facts(until: str = val.AUCTION_2027) -> dict[int, dict]:
             if not r["balls"]:
                 continue
             out.setdefault(int(r["pid"]), {})["bowl"] = {
-                "innings": r["innings"], "overs": round(r["balls"] / 6, 1), "wickets": r["wickets"],
+                "innings": r["innings"], "overs": _overs(r["balls"]), "wickets": r["wickets"],
                 "econ": _econ(r["runs"], r["balls"]),
                 "balls_per_wicket": round(r["balls"] / r["wickets"], 1) if r["wickets"] else None,
-                "pp_overs": round(r["pp_balls"] / 6, 1), "pp_econ": _econ(r["pp_runs"], r["pp_balls"]),
-                "death_overs": round(r["death_balls"] / 6, 1), "death_econ": _econ(r["death_runs"], r["death_balls"]),
-                "ipl_overs": round(r["ipl_balls"] / 6, 1), "ipl_econ": _econ(r["ipl_runs"], r["ipl_balls"])}
+                "pp_overs": _overs(r["pp_balls"]), "pp_econ": _econ(r["pp_runs"], r["pp_balls"]),
+                "death_overs": _overs(r["death_balls"]), "death_econ": _econ(r["death_runs"], r["death_balls"]),
+                "ipl_overs": _overs(r["ipl_balls"]), "ipl_econ": _econ(r["ipl_runs"], r["ipl_balls"])}
         for r in wh.query(_ENTRY_SQL, p, max_rows=None).dicts():
             bat = out.get(int(r["pid"]), {}).get("bat") if r["pid"] is not None else None
             if bat is not None:
@@ -184,7 +190,7 @@ def all_facts(until: str = val.AUCTION_2027) -> dict[int, dict]:
         for r in wh.query(_SPLIT_BOWL_SQL, p, max_rows=None).dicts():
             bowl = out.get(int(r["pid"]), {}).get("bowl")
             if bowl is not None and r["balls"]:
-                bowl.setdefault("by_comp", {})[r["comp"]] = {"innings": r["innings"], "overs": round(r["balls"] / 6, 1),
+                bowl.setdefault("by_comp", {})[r["comp"]] = {"innings": r["innings"], "overs": _overs(r["balls"]),
                                                              "wickets": r["wickets"], "econ": _econ(r["runs"], r["balls"])}
         for f in out.values():
             bat = f.get("bat")
@@ -198,7 +204,7 @@ def all_facts(until: str = val.AUCTION_2027) -> dict[int, dict]:
 FACTS_NOTE = (f"bat2y / bowl2y: all T20 matches in our data in the {FACT_YEARS} years before the auction "
               f"({val.AUCTION_2027}); opened = innings where the player faced or stood at the non-striker's end for the "
               "first ball; pp = powerplay (overs 1-6); death = overs 16-20; sr = runs per 100 balls; econ = runs per "
-              "over; entry_over_median = the median over (1-20) in which he came in to bat; finisher = at least "
+              "over; overs are written as cricket writes them (7.5 = 7 overs and 5 balls); entry_over_median = the median over (1-20) in which he came in to bat; finisher = at least "
               f"{FINISHER_DEATH_BALLS} balls faced in overs 16-20 and entry_over_median {FINISHER_ENTRY_OVER} or "
               "later; by_comp = the same 2 years by competition (full rows only). price_band_cr = the price model's "
               "P10 / P50 / P90 in crore. p_sell = chance the player is sold. has_data = false: the player is not "

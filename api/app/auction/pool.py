@@ -13,6 +13,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 import threading
 from pathlib import Path
 
@@ -238,6 +239,10 @@ def pools(conn: Connection) -> list[dict]:
 
 
 CSV_COLUMNS = {"name", "overseas", "role"}
+NAME_MAX = 60
+# W-47: a player name is letters (any alphabet) with single spaces, dots, hyphens or apostrophes between them. A name
+# goes to the model, so no digits, brackets, colons or other text that could read as an instruction.
+NAME_RE = re.compile(r"^[^\W\d_]+(?:[ .'\-]{1,2}[^\W\d_]+)*\.?$")
 
 
 class PoolError(ValueError):
@@ -258,6 +263,9 @@ def parse_upload(text: str) -> list[dict]:
         r = {k.strip().lower(): (v or "").strip() for k, v in raw.items() if k}
         if not r.get("name"):
             raise PoolError(f"Row {n}: the name is empty.")
+        if len(r["name"]) > NAME_MAX or not NAME_RE.fullmatch(r["name"]):
+            raise PoolError(f"Row {n}: a name has at most {NAME_MAX} characters: letters, spaces, dots, hyphens and "
+                            "apostrophes only.")
         role = val.norm_role(r.get("role"))
         try:
             pid = int(r["player_id"]) if r.get("player_id") else None
@@ -274,7 +282,7 @@ def parse_upload(text: str) -> list[dict]:
         if key in seen:
             raise PoolError(f"Row {n}: {r['name']} is in the list twice.")
         seen.add(key)
-        out.append({"player_id": pid, "name": r["name"][:80], "overseas": yes(r.get("overseas")),
+        out.append({"player_id": pid, "name": " ".join(r["name"].split()), "overseas": yes(r.get("overseas")),
                     "capped": yes(r.get("capped")) if r.get("capped") else None, "role": role,
                     "nationality": r.get("nationality") or None, "base_cr": base,
                     "bowl": r.get("bowl", "").lower() if r.get("bowl", "").lower() in ("pace", "spin") else None,
@@ -333,6 +341,11 @@ def build_from_upload(rows: list[dict]) -> list[dict]:
     past = {pid: (outcome, season) for pid, outcome, season in page_warehouse().query(
         "SELECT player_id, last_auction_outcome, last_auction_season FROM stg_auction_pool_2027 "
         "WHERE player_id IS NOT NULL", max_rows=None).rows}
+    # Bowling kind and batting hand of a linked player (the question box and the engine's sub-needs use them)
+    linked = sorted({int(r["player_id"]) for r in rows if r["player_id"] is not None})
+    style = {pid: (None if kind in (None, "unknown") else kind, hand) for pid, kind, hand in page_warehouse().query(
+        "SELECT player_id, bowl_kind, batting_hand FROM core_player WHERE player_id = ANY(:ids)",
+        {"ids": linked}, max_rows=None).rows} if linked else {}
     players = []
     for i, r in enumerate(rows):
         outcome, season = past.get(r["player_id"], (None, None))
@@ -347,7 +360,9 @@ def build_from_upload(rows: list[dict]) -> list[dict]:
             p10, p50, p90 = base, round(base * 1.3, 2), round(base * 2.5, 2)
         players.append({"id": int(r["player_id"] or 2_000_000 + i), "player_id": r["player_id"], "name": r["name"],
                         "nationality": r["nationality"], "overseas": r["overseas"], "capped": bool(capped),
-                        "role": r["role"], "bowl": r["bowl"], "bowl_kind": None, "bat_hand": None,
+                        "role": r["role"], "bowl": r["bowl"],
+                        "bowl_kind": style.get(r["player_id"], (None, None))[0],
+                        "bat_hand": style.get(r["player_id"], (None, None))[1],
                         "age": facts["age"] if r["player_id"] else None, 
                         "reason": "Official register" if r["player_id"] else "Official register, no data found",
                         "last_team": None, "last_price_cr": facts["last_price_cr"], "base_cr": base,

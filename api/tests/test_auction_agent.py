@@ -539,3 +539,8 @@ def test_assistant_and_question_box_hold_and_release_a_spend_slot(assistant_api,
     assert r.status_code == 503 and "spend limit" in r.json()["detail"]
     r, events = _post(api, {"team": "SRH", "brief": "not saved yet"})  # {"team": "SRH"} alone is saved now
     assert events[0]["model"] is False and events[-1]["reason"] == "spend_cap"
+
+
+def test_overs_are_written_as_cricket_writes_them():
+    assert [aa._overs(b) for b in (0, 5, 6, 47, 376)] == [0.0, 0.5, 1.0, 7.5, 62.4]
+    assert "7.5 = 7 overs and 5 balls" in aa.FACTS_NOTE
