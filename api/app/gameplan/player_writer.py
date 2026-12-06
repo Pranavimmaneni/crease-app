@@ -78,14 +78,16 @@ Rules (code checks each item and drops an item that breaks one):
 5. A pitch fact cites the reports ID and says "past reports at this venue". The data has no ball speeds.
 6. Plain words, short sentences. Each text at most 3 sentences."""
 
+# Every object has additionalProperties false: strict tool use refuses the call without it (400, found by the W-29
+# run on 6 Dec; before it, every player plan fell back to the data pack).
 SUBMIT_SCHEMA = {
-    "type": "object",
+    "type": "object", "additionalProperties": False,
     "properties": {
-        "summary": {"type": "object", "properties": {
+        "summary": {"type": "object", "additionalProperties": False, "properties": {
             "text": {"type": "string"},
             "evidence_ids": {"type": "array", "items": {"type": "string"}}},
             "required": ["text", "evidence_ids"]},
-        "items": {"type": "array", "items": {"type": "object", "properties": {
+        "items": {"type": "array", "items": {"type": "object", "additionalProperties": False, "properties": {
             "type": {"type": "string", "enum": list(TYPES)},
             "text": {"type": "string"},
             "evidence_ids": {"type": "array", "items": {"type": "string"}},
