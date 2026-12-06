@@ -139,22 +139,43 @@ def _finish(conn: Connection, query_id: int, status: str, sql: str | None, error
 # A game plan that fails on our side (model error, model quota, timeout, failed plan check, data error) is logged
 # with error_text starting with this mark. It does not use the user's quota (fix plan of 1 Dec, Day 1 item 4).
 NOT_COUNTED = "not counted: "
+FREE_FAILED_PER_DAY = 3  # plan v3 W-23: a user's first 3 runs a day that fail on our side are free; later ones count
+# quota kind -> the query_log.mode of its rows (Ask rows have any other mode)
+KIND_MODES = {"game_plan": "game_plan", "auction_assistant": "auction"}
+QUOTA_KEYS = {"ask": "quota_ask", "game_plan": "quota_game_plan", "auction_assistant": "quota_auction_assistant"}
 
 
 def quota_used(conn: Connection, user_id: int | None, *, visitor: str | None = None, kind: str = "ask") -> int:
-    """Today's model rows for a user (or, with user_id None, for a guest's visitor_hash). kind: ask or game_plan.
-    A row that ended on our side (status not 'ok' and error_text starting with NOT_COUNTED) is free.
+    """Today's model rows for a user (or, with user_id None, for a guest's visitor_hash).
+    kind: ask, game_plan or auction_assistant (KIND_MODES).
+    A row that ended on our side (status not 'ok' and error_text starting with NOT_COUNTED) is free, but only the
+    first FREE_FAILED_PER_DAY such rows of the day over all kinds; the later ones count for their own kind.
     A row still in progress counts, so two plans at once cannot pass the limit."""
-    mode_rule = "mode = 'game_plan'" if kind == "game_plan" else "mode <> 'game_plan'"
-    free_rule = "AND NOT (status <> 'ok' AND COALESCE(error_text, '') LIKE %(free)s)"
+    if kind not in QUOTA_KEYS:
+        raise ValueError(f"unknown quota kind: {kind}")
+    if kind in KIND_MODES:
+        mode_rule = "mode = %(mode)s"
+    else:
+        mode_rule = "mode NOT IN ('game_plan', 'auction')"
     who = "user_id = %(user)s" if user_id is not None else "user_id IS NULL AND visitor_hash = %(visitor)s"
     return conn.execute(
         f"""
-        SELECT COUNT(*) AS n FROM query_log
-        WHERE {who} AND route = 'model' AND {mode_rule} {free_rule}
-          AND (created_at AT TIME ZONE %(tz)s)::date = (now() AT TIME ZONE %(tz)s)::date
+        WITH today AS (
+            SELECT query_id, mode, created_at,
+                   (status <> 'ok' AND COALESCE(error_text, '') LIKE %(free)s) AS is_free
+            FROM query_log
+            WHERE {who} AND route = 'model'
+              AND (created_at AT TIME ZONE %(tz)s)::date = (now() AT TIME ZONE %(tz)s)::date
+        ), ranked AS (
+            SELECT mode, is_free,
+                   ROW_NUMBER() OVER (PARTITION BY is_free ORDER BY created_at, query_id) AS n_in_group
+            FROM today
+        )
+        SELECT COUNT(*) AS n FROM ranked
+        WHERE {mode_rule} AND (NOT is_free OR n_in_group > %(free_n)s)
         """,
-        {"user": user_id, "visitor": visitor, "tz": quota_timezone(), "free": NOT_COUNTED + "%"},
+        {"user": user_id, "visitor": visitor, "tz": quota_timezone(), "free": NOT_COUNTED + "%",
+         "mode": KIND_MODES.get(kind), "free_n": FREE_FAILED_PER_DAY},
     ).fetchone()["n"]
 
 
@@ -167,7 +188,7 @@ def quota_limit(conn: Connection, role: str, kind: str = "ask") -> int | None:
         return 0
 
     values = appsettings.get_all(conn)
-    key = "quota_game_plan" if kind == "game_plan" else "quota_ask"
+    key = QUOTA_KEYS[kind]
     if kind == "ask" and role == "user" and settings().get("DAILY_NEW_QUESTIONS") and not _saved(conn, key):
         return daily_limit()
     return values[key].get(role, 0)
@@ -212,9 +233,33 @@ def reserve(conn: Connection, user_id: int | None, qt_id: int, visitor: str, *, 
             """,
             {"qt": qt_id, "visitor": visitor, "user": user_id},
         ).fetchone()["query_id"]
-        if kind == "game_plan" and appsettings.migrated(conn):
-            conn.execute("UPDATE query_log SET mode = 'game_plan' WHERE query_id = %(q)s", {"q": query_id})
+        if kind in KIND_MODES and appsettings.migrated(conn):
+            conn.execute("UPDATE query_log SET mode = %(m)s WHERE query_id = %(q)s",
+                         {"m": KIND_MODES[kind], "q": query_id})
     return query_id, None if limit is None else limit - used - 1
+
+
+# ---------------------------------------------------------------- saved text answers (W-23)
+
+def _saved_text_answer(question: str) -> dict | None:
+    from app import runcache
+
+    try:
+        hit = runcache.get("ask_text", question)
+    except Exception:  # noqa: BLE001 - a cache fault never stops a question
+        return None
+    return hit if hit and hit.get("sentence") else None
+
+
+def _save_text_answer(question: str, result: AskResult) -> None:
+    """Keep a checked text answer (sentence and citation labels/links; never chunk text) outside Postgres."""
+    from app import runcache
+
+    try:
+        runcache.put("ask_text", question, {"sentence": result.sentence, "citations": result.citations,
+                                            "coverage_note": result.coverage_note})
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # ---------------------------------------------------------------- helpers
@@ -429,6 +474,17 @@ def ask(conn: Connection, question: str, *, user_id: int | None, visitor_id: str
                                len(run.rows), result.ms)
         return result
 
+    # 1c. A checked text answer to the same question on the same data (app/runcache.py): $0, no quota, guests too.
+    if not hasattr(model, "generate"):
+        saved_text = _saved_text_answer(question)
+        if saved_text is not None:
+            result.route, result.status, result.mode, result.checked = "saved", "ok", "text", True
+            result.sentence, result.citations = saved_text["sentence"], saved_text.get("citations") or []
+            result.coverage_note = saved_text.get("coverage_note")
+            result.ms = elapsed()
+            result.query_id = _log(conn, qt_id, visitor, user_id, "saved", "ok", None, None, None, result.ms)
+            return result
+
     # 2. Only a signed-in user reaches the model (guests never do), within the quota and the daily spend cap.
     from app import appsettings
 
@@ -486,6 +542,8 @@ def _model_route(conn: Connection, result: AskResult, question: str, model, slot
 
         agent_step.run(conn, result, question, slot.wrap(model), query_id, elapsed, _finish, route=rules_route)
         slot.logged(slot.spent_usd)  # agent_step wrote every turn's cost (no model thread outlives it)
+        if result.mode == "text" and result.status == "ok" and result.checked:
+            _save_text_answer(question, result)
         result.ms = elapsed()
         return result
 
