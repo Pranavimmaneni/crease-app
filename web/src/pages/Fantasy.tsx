@@ -8,6 +8,7 @@ import { useAuth } from '../lib/auth'
 import { DASH, num, shortDate } from '../lib/format'
 import { ErrorBox, Hero, Loading, Page, SectionTitle, SubTabs, Tag } from '../components/ui'
 import { SwapRuleError, swapPlayer } from '../fantasy/api'
+import { BacktestSection } from '../fantasy/Backtest'
 import { Last10Panel } from '../fantasy/Last10'
 import { Pitch } from '../fantasy/Pitch'
 import { PoolTable } from '../fantasy/PoolTable'
@@ -256,6 +257,9 @@ export default function Fantasy() {
           <p className="mt-2">{data.rules.projection}</p>
           <p className="mt-2">{data.texts.squads}</p>
         </details>
+
+        <SectionTitle note="Would this default team have worked last season?">Backtest</SectionTitle>
+        <BacktestSection />
 
         <SectionTitle>India pool</SectionTitle>
         {showIndia ? (

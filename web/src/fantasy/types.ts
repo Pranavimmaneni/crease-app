@@ -128,3 +128,39 @@ export interface IndiaPool {
   note: string
   players: (FantasyPlayer & { t20i_last_12_months: number; last_t20i: string })[]
 }
+
+export interface BacktestStats {
+  mean: number
+  median: number
+}
+
+export interface Backtest {
+  season: string
+  status: 'ok' | 'too_few'
+  n_used: number
+  floor: number
+  method: string
+  note: string
+  data_version: string
+  summary: {
+    ours: BacktestStats
+    hindsight: BacktestStats
+    career_xi: BacktestStats
+    ours_pct_of_best: BacktestStats
+    career_pct_of_best: BacktestStats
+    ours_beat_career: number
+    career_beat_ours: number
+    ties: number
+  } | null
+  matches: {
+    match_id: number
+    match_date: string
+    team1: string
+    team2: string
+    usable: boolean
+    ours_points: number | null
+    hindsight_points: number | null
+    career_xi_points: number | null
+    ours_pct_of_best: number | null
+  }[]
+}

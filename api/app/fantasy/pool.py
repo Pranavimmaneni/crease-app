@@ -164,6 +164,15 @@ def _players_for(ids: list[int], before: str, rules: dict, wh: Warehouse) -> tup
 
 @lru_cache(maxsize=32)
 def _pool_cached(fixture_id: int, version: str, squad_stamp: str) -> dict:
+    """The precomputed file when its key matches (precompute.py), else the SQL now."""
+    from app.fantasy import precompute as pc
+    data = pc.read_json(pc.pool_path(fixture_id, version, squad_stamp))
+    if data and data.get("data_version") == version and data.get("fixture", {}).get("fixture_id") == fixture_id:
+        return pc.pool_from_file(data)
+    return compute_pool(fixture_id, version)
+
+
+def compute_pool(fixture_id: int, version: str) -> dict:
     wh = page_warehouse()
     rules = load_rules()
     fx = fixture(fixture_id, wh)

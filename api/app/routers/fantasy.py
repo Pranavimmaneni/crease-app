@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query
 
+from app.fantasy import backtest as fb
 from app.fantasy import pool as fp
 from app.fantasy.rules import load_rules
 from app.fantasy.squads import SquadFileMissing
@@ -80,6 +81,20 @@ def player(player_id: int, fixture_id: int | None = Query(None, ge=1)) -> dict:
         raise HTTPException(404, str(error)) from error
     except SquadFileMissing as error:
         raise HTTPException(503, str(error)) from error
+
+
+@router.get("/backtest")
+def backtest(details: bool = Query(False, description="also the teams of each match")) -> dict:
+    """The W-35 backtest on BBL 15: our default team v the hindsight best v the career-average XI."""
+    data = fb.backtest_result()
+    if details:
+        return data
+    keep = ("match_id", "match_date", "team1", "team2", "usable", "n_no_data", "ours_pct_of_best",
+            "career_pct_of_best")
+    matches = [{**{k: m.get(k) for k in keep},
+                **{f"{t}_points": (m.get(t) or {}).get("actual_points") for t in ("ours", "hindsight", "career_xi")}}
+               for m in data["matches"]]
+    return {**{k: v for k, v in data.items() if k != "matches"}, "matches": matches}
 
 
 @router.get("/india-pool")
