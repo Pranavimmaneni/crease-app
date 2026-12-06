@@ -30,6 +30,8 @@ DEFAULT_MODELS = {
     # Haiku 5.5 for the router and the plan fallbacks (plan v3 D7, W-8). max_tokens includes the thinking tokens.
     "router": ("claude-haiku-5-5", "low", 4096),
     "stats": ("claude-sonnet-5-5", "medium", 16000),
+    # Ask ladder rung 1 (plan v3 D7, W-31; flag ASK_LADDER, default off): Haiku first, Sonnet if the checks fail
+    "stats_haiku": ("claude-haiku-5-5", "medium", 16000),
     "rag": ("claude-sonnet-5-5", "low", 16000),
     # Plans: Sonnet writes, Haiku is the fallback; no Opus (Pranav, 5 Dec 2026)
     "gameplan": ("claude-sonnet-5-5", "high", 16000),

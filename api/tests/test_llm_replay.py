@@ -133,7 +133,7 @@ def test_replay_delay_real_wait(rdir, monkeypatch):
         "stats", system=["rules"], tools=[], user="Kohli runs?")
     t0 = time.monotonic()
     chat.step()
-    assert time.monotonic() - t0 >= 0.19
+    assert time.monotonic() - t0 >= 0.15  # Windows clock steps are about 16 ms
 
 
 def test_key_changes_with_role_system_tools_and_user():
