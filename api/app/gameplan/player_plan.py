@@ -25,6 +25,7 @@ from pathlib import Path
 
 from app.config import settings
 from app.data.warehouse import Warehouse, ask_warehouse
+from app.gameplan import context
 from app.gameplan import inputs as gi
 
 LOW_SAMPLE = 30  # under this many balls: counts only, no rate
@@ -489,14 +490,6 @@ SELECT CASE WHEN b.bowl_kind IN ('right-arm pace', 'left-arm pace') THEN 'pace'
        SUM(b.bowler_wickets) AS wickets
 FROM core_ball b WHERE b.venue_id = :v AND NOT b.is_super_over AND b.match_date < :before AND b.match_date >= :start
 GROUP BY 1""", {"v": venue_id, "before": before, "start": v5}).dicts()
-    ratings = wh.query("""
-SELECT r.match_date, r.format, r.match_name, r.pitch_rating, r.outfield_rating FROM stg_icc_pitch_ratings r
-WHERE COALESCE(r.venue_id, r.venue_id_guess) = :v AND r.venue_link_confidence IN ('high', 'medium')
-  AND NOT r.is_women AND r.match_date < :before ORDER BY r.match_date""", {"v": venue_id, "before": before}).dicts()
-    facts = wh.query("""
-SELECT f.match_date, f.fact_type, f.value_text, f.value_num, f.unit FROM stg_pitch_report_facts f
-WHERE f.venue_id = :v AND f.pre_match_usable AND f.match_date < :before ORDER BY f.match_date""",
-                     {"v": venue_id, "before": before}).dicts()
     dew = wh.query("""
 SELECT COUNT(*) AS night_matches, SUM(CASE WHEN d.dew_likely_inn2 THEN 1 ELSE 0 END) AS dew_likely_matches
 FROM mart_dew_match d WHERE d.venue_id = :v AND d.day_night = 'night' AND d.dew_gap_inn2_mean_c IS NOT NULL
@@ -517,9 +510,7 @@ FROM mart_dew_match d WHERE d.venue_id = :v AND d.day_night = 'night' AND d.dew_
             for g in ("pace", "spin")}},
         "boundary": {"evidence_id": "pp:venue:boundary", "straight_m": v.get("boundary_straight_m"),
                      "square_m": v.get("boundary_square_m"), "basis": v.get("boundary_basis")},
-        "past_reports": {"evidence_id": "pp:venue:reports", "label": "past reports at this venue",
-                         "icc_ratings": ratings,
-                         "pitch_facts": facts},
+        "past_reports": context.past_reports(wh, venue_id, before, "pp:venue:reports"),
         "dew": {"evidence_id": "pp:venue:dew", "label": "estimate from weather, not measured",
                 "night_matches": dew["night_matches"] or 0, "dew_likely": dew["dew_likely_matches"] or 0,
                 "window_from": v5},

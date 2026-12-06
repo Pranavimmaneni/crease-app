@@ -41,7 +41,9 @@ from app.ask import pipeline
 from app.ask.agent_step import log_agent_run, set_mode
 from app.db import connection, get_conn
 from app.data.warehouse import ask_warehouse
+from app.gameplan import context
 from app.gameplan.agent import ANALYST_DEADLINE_S, MODEL_DEADLINE_S, PlanResult, make_plan
+T20I_COMPETITION_ID = 1  # competitions.short_name = 'T20I'
 from app.gameplan.inputs import IPL_COMPETITION_ID, evidence_ids, get_gameplan_inputs, inputs_digest
 from app.gameplan.rules_plan import build_rules_plan
 from app.llm import LazyProvider
@@ -123,6 +125,9 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
     venue_id, venue_name = _resolve(body.venue, "venue")
     own_id, own_name = _resolve(body.own_team, "team") if body.own_team else (None, None)
     question = f"Game plan v {opp_name} at {venue_name} on {body.date.isoformat()}"
+    # W-16: a national-team opponent = a T20 International (no IPL frame); its likely XI comes from the announced squad
+    frame = context.frame(ask_warehouse(), opp_id, own_id)
+    announced = context.squad_ids(opp_name) if frame["opponent_international"] else None
     date = body.date.isoformat()
     if body.data_only:
         model_ready, off_reason = False, "data_only"
@@ -148,7 +153,7 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
     def stream():
         started = time.monotonic()
         try:
-            inputs = get_gameplan_inputs(opp_id, venue_id, date, own_team_id=own_id)
+            inputs = get_gameplan_inputs(opp_id, venue_id, date, own_team_id=own_id, announced=announced)
         except Exception as error:  # noqa: BLE001 - the user gets a short message; the log keeps the type
             yield json.dumps({"stage": "error", "reason": "data", "counted": False,
                               "message": "Could not read the data for this plan." + (NOT_COUNTED_NOTE if model_ready
@@ -159,7 +164,7 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
             return
         yield json.dumps({"stage": "inputs", "query_id": query_id, "quota_left": left, "opponent": opp_name,
                           "venue": venue_name, "date": date, "own_team": own_name, "model": model_ready,
-                          "analyst": analyst_on,
+                          "analyst": analyst_on, "competition": frame["competition"],
                           "likely_xi": [p["name"] for p in inputs["likely_xi"]["players"]],
                           "window": inputs["window"], "ms": inputs["ms"], "data": data_view(inputs)},
                          default=str) + "\n"
@@ -169,7 +174,8 @@ def gameplan(body: PlanBody, request: Request, response: Response, visitor: str 
             if query_id:
                 _finish(query_id, "ok", None, started, r, record=run_record(inputs, r, off_reason))
             return
-        labels = {"opponent": opp_name, "venue": venue_name, "own_team": own_name}
+        labels = {"opponent": opp_name, "venue": venue_name, "own_team": own_name,
+                  "competition": frame["competition"]}
         try:
             if analyst_on:
                 held: dict = {}
@@ -376,12 +382,59 @@ GROUP BY v.venue_id, v.name, v.city ORDER BY v.name""",
         hows.setdefault(int(r["season"]), set()).update(str(r["joined_how"] or "").split(";"))
     squads = [{"season": s, "retained_only": "auction" not in h and "replacement" not in h}
               for s, h in sorted(hows.items())]
-    return {"teams": teams,
-            "venues": [{"venue_id": v["venue_id"], "name": v["name"], "city": v["city"],
-                        "ipl_matches": v["matches"], "last_ipl_date": str(v["last_date"])[:10]} for v in venues],
+    teams = [{**t, "group": "IPL"} for t in teams]
+    venue_rows = [{"venue_id": v["venue_id"], "name": v["name"], "city": v["city"],
+                   "ipl_matches": v["matches"], "last_ipl_date": str(v["last_date"])[:10]} for v in venues]
+    fixtures = _t20i_options(wh, teams, venue_rows)
+    return {"teams": teams, "venues": venue_rows, "fixtures": fixtures,
             "squads": squads, "last_ipl_date": str(last)[:10],
-            "note": f"IPL teams with a match in the last {TEAM_SEASONS} years and IPL grounds with a match in the "
-                    f"last {VENUE_SEASONS} years of the data."}
+            "note": f"IPL teams with a match in the last {TEAM_SEASONS} years, Full-member national teams with a T20I "
+                    f"in the last {TEAM_SEASONS} years, IPL grounds with a match in the last {VENUE_SEASONS} years, "
+                    "and the teams and grounds of upcoming fixtures."}
+
+
+FIXTURE_LEAGUES = ("T20I", "IPL")
+MAX_FIXTURES = 30
+
+
+def _t20i_options(wh, teams: list[dict], venues: list[dict]) -> list[dict]:
+    """W-16: add Full-member national teams (group 'T20I') and the grounds of upcoming fixtures to the pickers (in
+    place), and return the upcoming T20I and IPL fixtures with all IDs known, after the last match in the data and from today."""
+    last = wh.query("SELECT MAX(match_date) FROM matches").scalar()
+    since = _years_before(last, TEAM_SEASONS)
+    nat = wh.query("""
+SELECT DISTINCT t.team_id, t.name FROM matches m JOIN teams t ON t.team_id = m.team1_id OR t.team_id = m.team2_id
+WHERE m.competition_id = :t20i AND m.match_date >= :since AND t.is_international AND t.member_status = 'Full'""",
+                   {"t20i": T20I_COMPETITION_ID, "since": since}).dicts()
+    try:
+        fx = wh.query("""
+SELECT f.fixture_id, f.league, f.match_date, f.local_start_time, f.team1_id, f.team2_id, f.team1_name, f.team2_name,
+       f.venue_id, v.name AS venue_name, v.city
+FROM ref_fixtures f JOIN core_venue v ON v.venue_id = f.venue_id
+WHERE f.league IN ('T20I', 'IPL') AND NOT f.is_placeholder AND f.team1_id IS NOT NULL AND f.team2_id IS NOT NULL
+  AND f.match_date > :last AND f.match_date >= :today ORDER BY f.match_date, f.fixture_id""",
+                      {"last": str(last)[:10], "today": datetime.date.today().isoformat()}).dicts()[:MAX_FIXTURES]
+    except Exception:  # noqa: BLE001 - the Postgres warehouse has no ref_fixtures table
+        fx = []
+    have = {t["team_id"] for t in teams}
+    names = {r["team_id"]: r["name"] for r in nat}
+    for f in fx:
+        if f["league"] == "T20I":
+            names.setdefault(f["team1_id"], f["team1_name"])
+            names.setdefault(f["team2_id"], f["team2_name"])
+    teams += sorted(({"team_id": t, "name": n, "group": "T20I"} for t, n in names.items() if t not in have),
+                    key=lambda t: t["name"])
+    have_v = {v["venue_id"] for v in venues}
+    for f in fx:
+        if f["venue_id"] not in have_v:
+            venues.append({"venue_id": f["venue_id"], "name": f["venue_name"], "city": f["city"], "ipl_matches": None,
+                           "last_ipl_date": None})
+            have_v.add(f["venue_id"])
+    venues.sort(key=lambda v: v["name"] or "")
+    return [{"fixture_id": f["fixture_id"], "league": f["league"], "date": str(f["match_date"])[:10],
+             "start": f["local_start_time"], "team1_id": f["team1_id"], "team2_id": f["team2_id"],
+             "team1": f["team1_name"], "team2": f["team2_name"], "venue_id": f["venue_id"],
+             "venue": f["venue_name"], "city": f["city"]} for f in fx]
 
 
 @router.get("/options")

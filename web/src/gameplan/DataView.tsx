@@ -1,6 +1,6 @@
 // The data the plan is built on, shown as soon as the `inputs` event arrives: likely XI in batting order, their
 // bowlers by phase and the ground. Phone first: lists, no wide tables.
-import type { InputsEvent } from './types'
+import type { InputsEvent, PastReports } from './types'
 
 const PHASE_SHORT = ['', 'PP', 'Mid', 'Death']
 
@@ -31,6 +31,34 @@ export function XiNotice({ e }: { e: InputsEvent }) {
           ? `The ${e.date.slice(0, 4)} squad holds retained players only, so the likely XI (${n} players) has no auction buys. Read it as the retained core.`
           : `Only ${n} players were found for ${e.opponent} before ${e.date}.`}
       </p>
+    </div>
+  )
+}
+
+/** ICC pitch ratings and pitch-report tags from earlier matches here. Always labelled: not today's pitch. */
+export function PastReportsBlock({ r }: { r: PastReports }) {
+  const ratings = r.icc_ratings.slice(-4)
+  const tags = r.pitch_tags.slice(-6)
+  return (
+    <div className="mt-3 bg-surface p-4">
+      <p className="label text-[10px] text-muted">Pitch: {r.label}</p>
+      {ratings.length || tags.length ? (
+        <ul className="mt-2 space-y-1 text-sm">
+          {ratings.map((x) => (
+            <li key={`r${x.date}`}>
+              {x.date.slice(0, 7)} {x.format}: ICC pitch rating {x.pitch ?? '–'}, outfield {x.outfield ?? '–'}
+            </li>
+          ))}
+          {tags.map((x, i) => (
+            <li key={`t${x.date}${i}`}>
+              {x.date.slice(0, 7)}: {x.type.replace(/_/g, ' ')} {x.tag ? `· ${x.tag.replace(/_/g, ' ')}` : ''}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-sm text-muted">No past pitch reports for this ground in our data.</p>
+      )}
+      <p className="mt-2 text-xs text-muted">Not today’s pitch.</p>
     </div>
   )
 }
@@ -148,6 +176,7 @@ export default function DataView({ e }: { e: InputsEvent }) {
           )}
         </div>
       </div>
+      {v.past_reports && <PastReportsBlock r={v.past_reports} />}
     </section>
   )
 }

@@ -2,7 +2,7 @@
 // and the quota line. The pickers send IDs, so a name can never fail to resolve.
 import type { FormEvent, ReactNode } from 'react'
 import type { Quota } from '../lib/api'
-import type { Options, PlanRequest } from './types'
+import type { Fixture, Options, PlanRequest } from './types'
 
 const EXAMPLES: (PlanRequest & { label: string })[] = [
   { label: 'MI v CSK at Wankhede, 1 May 2026', own_team: '32', opponent: '22', venue: '70', date: '2026-05-01' },
@@ -38,6 +38,51 @@ function Select({
   )
 }
 
+type Team = Options['teams'][number]
+
+/** Team options in two groups: IPL franchises and national T20I teams. */
+function TeamOptions({ teams, disabledId }: { teams: Team[]; disabledId?: string }) {
+  const groups: [string, Team[]][] = [
+    ['IPL', teams.filter((t) => (t.group ?? 'IPL') === 'IPL')],
+    ['T20 Internationals', teams.filter((t) => t.group === 'T20I')],
+  ]
+  return (
+    <>
+      {groups
+        .filter(([, list]) => list.length > 0)
+        .map(([label, list]) => (
+          <optgroup key={label} label={label}>
+            {list.map((t) => (
+              <option key={t.team_id} value={t.team_id} disabled={String(t.team_id) === disabledId}>
+                {t.name}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+    </>
+  )
+}
+
+function shortDate(iso: string): string {
+  return new Date(`${iso}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+}
+
+/** Two choices per fixture: a plan against each side. The value is "fixture_id:opponent_id". */
+function fixtureChoices(fixtures: Fixture[]) {
+  return fixtures.flatMap((f) =>
+    (
+      [
+        [f.team1_id, f.team1, f.team2_id, f.team2],
+        [f.team2_id, f.team2, f.team1_id, f.team1],
+      ] as const
+    ).map(([oppId, opp, ownId, own]) => ({
+      value: `${f.fixture_id}:${oppId}`,
+      label: `${f.league}: v ${opp} (for ${own}), ${shortDate(f.date)}, ${f.city ?? f.venue}`,
+      request: { own_team: String(ownId), opponent: String(oppId), venue: String(f.venue_id), date: f.date },
+    })),
+  )
+}
+
 function quotaLine(q: Quota | null | undefined): string {
   if (!q) return 'A plan that fails on our side is not counted.'
   if (q.limit === null) return 'No daily limit on game plans for your account. A plan that fails on our side is not counted.'
@@ -70,6 +115,15 @@ export default function PlanForm({
   const season = value.date ? Number(value.date.slice(0, 4)) : null
   const retainedOnly = !!season && !!options?.squads.find((s) => s.season === season && s.retained_only)
   const same = !!value.own_team && value.own_team === value.opponent
+  const fixtures = fixtureChoices(options?.fixtures ?? [])
+  const fixtureValue =
+    fixtures.find(
+      (c) =>
+        c.request.opponent === value.opponent &&
+        c.request.own_team === value.own_team &&
+        c.request.venue === value.venue &&
+        c.request.date === value.date,
+    )?.value ?? ''
   const examples = EXAMPLES.filter(
     (x) => teams.some((t) => String(t.team_id) === x.opponent) && venues.some((v) => String(v.venue_id) === x.venue),
   )
@@ -81,22 +135,36 @@ export default function PlanForm({
   const placeholder = loading ? 'Loading…' : 'Pick one'
   return (
     <form onSubmit={submit} className="mt-6" aria-describedby="quota-line">
+      {fixtures.length > 0 && (
+        <div className="mb-3 max-w-[680px]">
+          <Select
+            id="gp-fixture"
+            label="Upcoming fixture (optional)"
+            value={fixtureValue}
+            onChange={(v) => {
+              const pick = fixtures.find((c) => c.value === v)
+              if (pick) onChange(pick.request)
+            }}
+            disabled={loading || busy}
+            required={false}
+          >
+            <option value="">Pick a fixture, or fill the fields below</option>
+            {fixtures.map((c) => (
+              <option key={c.value} value={c.value}>
+                {c.label}
+              </option>
+            ))}
+          </Select>
+        </div>
+      )}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:items-end">
         <Select id="gp-own" label="Your team (optional)" value={value.own_team} onChange={set('own_team')} disabled={loading || busy} required={false}>
           <option value="">{loading ? 'Loading…' : 'None: plan without my bowlers'}</option>
-          {teams.map((t) => (
-            <option key={t.team_id} value={t.team_id}>
-              {t.name}
-            </option>
-          ))}
+          <TeamOptions teams={teams} />
         </Select>
         <Select id="gp-opp" label="Opponent" value={value.opponent} onChange={set('opponent')} disabled={loading || busy} required>
           <option value="">{placeholder}</option>
-          {teams.map((t) => (
-            <option key={t.team_id} value={t.team_id} disabled={String(t.team_id) === value.own_team}>
-              {t.name}
-            </option>
-          ))}
+          <TeamOptions teams={teams} disabledId={value.own_team} />
         </Select>
         <Select id="gp-venue" label="Venue" value={value.venue} onChange={set('venue')} disabled={loading || busy} required>
           <option value="">{placeholder}</option>

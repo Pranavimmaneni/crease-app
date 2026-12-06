@@ -160,7 +160,7 @@ def test_venue_section_has_labels_and_only_past_rows(pack):
     v = pack["sections"]["7_venue"]
     assert v["name"] and v["last_match_here"] < AS_OF
     assert v["past_reports"]["label"] == "past reports at this venue"
-    assert all(r["match_date"] < AS_OF for r in v["past_reports"]["icc_ratings"])
+    assert all(r["date"] < AS_OF for r in v["past_reports"]["icc_ratings"])
     assert v["dew"]["label"].startswith("estimate")
     assert v["par_t20i"]["competitions"] in ({}, {"T20I": v["par_t20i"]["innings"]})
     assert v["chase"]["chase_wins"] <= v["chase"]["results"]
