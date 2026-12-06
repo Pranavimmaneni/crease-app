@@ -119,6 +119,7 @@ SELECT b.batter_id AS pid, c.short_name AS comp, COUNT(DISTINCT b.innings_id) AS
 FROM core_ball b JOIN competitions c ON c.competition_id = b.competition_id
 WHERE b.match_date >= :since AND b.match_date < :until AND NOT b.is_super_over
 GROUP BY 1, 2
+ORDER BY 1, 2
 """
 
 _SPLIT_BOWL_SQL = """
@@ -128,6 +129,7 @@ SELECT b.bowler_id AS pid, c.short_name AS comp, COUNT(DISTINCT b.innings_id) AS
 FROM core_ball b JOIN competitions c ON c.competition_id = b.competition_id
 WHERE b.match_date >= :since AND b.match_date < :until AND NOT b.is_super_over
 GROUP BY 1, 2
+ORDER BY 1, 2
 """
 
 # Finisher (W-20): at least 60 balls faced in overs 16-20 in the 2 years, and a median entry over of 12 or later
@@ -198,6 +200,10 @@ def all_facts(until: str = val.AUCTION_2027) -> dict[int, dict]:
                 bowl.setdefault("by_comp", {})[r["comp"]] = {"innings": r["innings"], "overs": _overs(r["balls"]),
                                                              "wickets": r["wickets"], "econ": _econ(r["runs"], r["balls"])}
         for f in out.values():
+            # W-39: the same prompt every run (replay key, prompt cache): by_comp in a fixed order, IPL first
+            for side in ("bat", "bowl"):
+                if f.get(side) and f[side].get("by_comp"):
+                    f[side]["by_comp"] = dict(sorted(f[side]["by_comp"].items(), key=lambda kv: (kv[0] != "IPL", kv[0])))
             bat = f.get("bat")
             if bat is not None:
                 bat["finisher"] = bool(bat["death_balls"] >= FINISHER_DEATH_BALLS and

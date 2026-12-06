@@ -616,3 +616,23 @@ def test_f2_a_share_matches_only_a_percent(pool):
     ck = _checker(w)
     assert not any("93" in p for p in ck.text_problems("The picks use 93 per cent of the purse.", [], {0.931}))
     assert any("93" in p for p in ck.text_problems("He made 93 runs.", [], {0.931}))
+
+
+def test_w39_prompts_are_the_same_every_run(pool):
+    """W-39 (L): the replay key and the prompt cache need the same user text every run. The split-by-competition
+    rows come in a fixed order (IPL first, then by name), and the plan and question texts repeat exactly."""
+    def texts():
+        aa._facts_cache.clear()
+        w = aa.load_world("SRH", pool)
+        return aa.user_message(w, "Buy pace."), json.dumps(aa.team_facts(w), default=str, separators=(",", ":")), w
+    plan1, team1, w = texts()
+    plan2, team2, _ = texts()
+    assert plan1 == plan2 and team1 == team2
+    seen = 0
+    for f in w.facts.values():
+        for side in ("bat", "bowl"):
+            keys = list(((f.get(side) or {}).get("by_comp") or {}).keys())
+            if len(keys) > 1:
+                seen += 1
+                assert keys == sorted(keys, key=lambda k: (k != "IPL", k)), keys
+    assert seen > 100  # many players have more than one competition
