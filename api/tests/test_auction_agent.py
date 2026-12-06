@@ -580,3 +580,16 @@ def test_list_pool_bowl_kind_keeps_unlinked_players_in_the_label(gap_pool):
     leg = t.fn(None, bowl="spin", bowl_kind="leg-spin", limit=25)
     assert leg["players_in_group"] == spin["players_in_group"] and leg["label"] == spin["label"]
     assert leg["matches"] < spin["matches"] and all(r["bowl_kind"] == "leg-spin" for r in leg["players"])
+
+
+def test_w53_f3_plan_text_with_a_retained_salary_is_rejected(world):
+    """W-53 F3 (P's live run, case U20): the plan page is public, so a plan text must not give a retained salary,
+    although the TEAM facts hold it (so the number check alone passes it)."""
+    pytest.importorskip("app.llm.leakcheck")  # P's module (wt/platform); runs once both branches are merged
+    o = next(o for o in world.others.values() if o.get("salary_cr") and o["status"].startswith("retained by SRH"))
+    ck = _checker(world)
+    surname = o["name"].split()[-1]
+    leak = ck.text_problems(f"{surname} was retained for {o['salary_cr']:g} cr, so keep the purse for pace.", [], set())
+    assert any("do not write a salary" in p for p in leak), leak
+    clean = ck.text_problems(f"{surname} stays in the squad, so the plan buys pace.", [], set())
+    assert not any("salary" in p for p in clean), clean

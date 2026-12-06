@@ -34,6 +34,11 @@ from app.data.warehouse import page_warehouse
 from app.llm.base import Provider, Usage
 from app.tools.base import Tool, ToolCall, ToolContext
 
+try:  # W-53 F3: P's leak check (app/llm/leakcheck.py, branch wt/platform); present after the merge
+    from app.llm import leakcheck
+except ImportError:  # pragma: no cover - only before the merge of wt/platform
+    leakcheck = None
+
 DEADLINE_S = 240
 MAX_TURNS = 8  # W-47: the shortlists in the user message replace most tool turns (W-32 plans used 4-5)
 ASK_CALLS = 6  # calls of `ask` (each up to 4 questions); the fact tools are free
@@ -630,6 +635,13 @@ class Checker:
         out = [f"unknown or unusable source {i}" for i in bad_ids]
         out += [f"the number {raw} is not in the cited sources" for v, d, raw in numbers_in_text(text)
                 if not number_supported(v, d, known)]
+        # W-53 F3: a retained player's salary is in the TEAM facts (so the number check passes it), but the plan
+        # page is public: the plan text must not say it.
+        if leakcheck is not None:
+            pay = {o["name"]: o["salary_cr"] for o in self.w.others.values() if o.get("salary_cr") is not None}
+            hit = leakcheck.salary(text, pay)
+            if hit:
+                out.append(f"do not write a salary in the plan ({hit.split(':')[0]}): the plan page is public")
         return out + superlative_problems(self.w, text, groups or set())
 
     def pick(self, x: dict, overseas: bool | None, plan_numbers: set[float]) -> tuple[dict | None, list[str]]:
