@@ -816,7 +816,7 @@ def test_picker_options_list_ipl_teams_and_grounds():
     from app.routers import gameplan as route
 
     o = route.picker_options(warehouse())
-    teams = {t["team_id"]: t["name"] for t in o["teams"]}
+    teams = {t["team_id"]: t["name"] for t in o["teams"] if t["group"] == "IPL"}  # W-16 adds national teams
     assert len(teams) == 10 and teams[22] == "Chennai Super Kings"
     assert teams[39] == "Royal Challengers Bengaluru" and 38 not in teams  # one row per franchise, latest name
     venues = {v["venue_id"]: v for v in o["venues"]}
