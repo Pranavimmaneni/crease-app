@@ -4,6 +4,8 @@
     api/.venv/Scripts/python.exe api/scripts/local_env.py serve --replay   the same, model turns from recordings only
                                      (LLM_REPLAY=replay: no model, $0; a missing recording is an error, never a model
                                      call; REPLAY_DELAY_S and LLM_REPLAY_DIR from the environment are kept)
+    api/.venv/Scripts/python.exe api/scripts/local_env.py serve --replay --load   load test (W-37): recordings from
+                                     scripts/make_replay_fixtures.py, REPLAY_DELAY_S=60, an empty run cache
     api/.venv/Scripts/python.exe api/scripts/local_env.py test [args]  all tests
 Make the local database first: db/local_db.py.
 """
@@ -36,6 +38,13 @@ def main() -> int:
 
         if "--replay" in sys.argv[2:]:
             os.environ["LLM_REPLAY"] = "replay"
+        if "--load" in sys.argv[2:]:  # W-37: the fake-model load recordings, a 60 s wait per turn, a new run cache
+            import tempfile
+
+            os.environ["LLM_REPLAY"] = "replay"
+            os.environ["LLM_REPLAY_DIR"] = str(Path(os.environ.get("LOCALAPPDATA", "")) / "crease" / "replay_load")
+            os.environ.setdefault("REPLAY_DELAY_S", "60")
+            os.environ["RUNCACHE_DIR"] = tempfile.mkdtemp(prefix="crease-runcache-load-")
         uvicorn.run("app.main:app", host="127.0.0.1", port=8000)
         return 0
     if sys.argv[1:2] == ["test"]:
