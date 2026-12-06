@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from app.data.version import data_version
 from app.data.warehouse import Warehouse, page_warehouse
+from app.fantasy import confirmed as cf
 from app.fantasy import team as tm
 from app.fantasy.points import history_points, in_list, match_counts, roles_as_of
 from app.fantasy.rules import COMPONENTS, POINT_PARTS, load_rules, rules_label
@@ -26,6 +27,7 @@ PROJECTION_TEXT = ("Projection = average fantasy points in the last 10 matches (
                    "Floor = 20th percentile. Ceiling = 80th percentile. GL score = ceiling, only with 6 or more "
                    "matches.")
 INDIA_POOL_NOTE = "India has not named its T20I squad. This is a pool of players, not a team."
+CONFIRMED_NOTE = "The teams named the playing XIs at the toss. The default team uses only these 22 players."
 # Fixed page texts (plan W-34). Numbers are never in these texts.
 TEXTS = {
     "credits": "No credit budget. Your app's credits can force 1-3 swaps. Use Swap.",
@@ -264,6 +266,27 @@ def _public_players(pool: dict) -> list[dict]:
     return [dict(p) for p in pool["players"]]
 
 
+def squad_sets(pool: dict) -> tuple[dict[str, set[int]], dict[str, int]]:
+    """The player ids of each side's squad, and the count of squad rows with no player_id."""
+    ids = {"team1": set(), "team2": set()}
+    unmapped = {"team1": 0, "team2": 0}
+    for p in pool["players"]:
+        if p["player_id"] is None:
+            unmapped[p["side"]] += 1
+        else:
+            ids[p["side"]].add(p["player_id"])
+    return ids, unmapped
+
+
+def _confirmed_view(fixture_id: int) -> tuple[set[int] | None, dict | None]:
+    conf = cf.get_confirmed(fixture_id)
+    if not conf:
+        return None, None
+    ids = set(conf["team1"]) | set(conf["team2"])
+    return ids, {"set_at": conf["set_at"], "team1": conf["team1"], "team2": conf["team2"],
+                 "badge": "Confirmed XI", "note": CONFIRMED_NOTE}
+
+
 def default_teams(fixture_id: int, max_per_side: int | None = None) -> dict:
     rules = load_rules()
     max_per_side = int(max_per_side or rules["team"]["max_per_side"])
@@ -271,8 +294,10 @@ def default_teams(fixture_id: int, max_per_side: int | None = None) -> dict:
     by_id = {p["player_id"]: p for p in pool["players"] if p["player_id"] is not None}
     limits = rules["team"]["role_limits"]
     proj = lambda p: p["projection"]  # noqa: E731
-    h2h_ids = tm.best_team(pool["players"], proj, limits, max_per_side)
-    gl_ids = tm.best_team(pool["players"], tm.gl_pick_score, limits, max_per_side)
+    xi, confirmed = _confirmed_view(fixture_id)
+    cands = pool["players"] if xi is None else [p for p in pool["players"] if p["player_id"] in xi]
+    h2h_ids = tm.best_team(cands, proj, limits, max_per_side)
+    gl_ids = tm.best_team(cands, tm.gl_pick_score, limits, max_per_side)
     notes = []
     h2h = gl = None
     if h2h_ids is None:
@@ -290,9 +315,12 @@ def default_teams(fixture_id: int, max_per_side: int | None = None) -> dict:
     if n_no_data:
         notes.append(f"{n_no_data} of {len(pool['players'])} squad players have no data. They are not in the "
                      "default team. You can swap them in.")
+    players = _public_players(pool)
+    for p in players:
+        p["in_confirmed_xi"] = None if xi is None else p["player_id"] in xi
     return {"fixture": pool["fixture"], "start": pool["start"], "venue": pool["venue"], "as_of": pool["as_of"],
             "data_to": pool["data_to"], "data_version": pool["data_version"], "rules": _rules_view(rules, max_per_side),
-            "players": _public_players(pool), "h2h": h2h, "gl": gl, "notes": notes, "texts": TEXTS}
+            "players": players, "h2h": h2h, "gl": gl, "notes": notes, "texts": TEXTS, "confirmed": confirmed}
 
 
 def player_last10(fixture_id: int, player_id: int) -> dict:
@@ -317,9 +345,17 @@ def swap_team(fixture_id: int, team_ids: list[int], out_id: int, in_id: int, cap
     max_per_side = int(max_per_side or rules["team"]["max_per_side"])
     pool = get_pool(fixture_id)
     by_id = {p["player_id"]: p for p in pool["players"] if p["player_id"] is not None}
+    xi, _ = _confirmed_view(fixture_id)
+    if xi is not None and in_id in by_id and in_id not in xi:
+        raise tm.SwapError("confirmed_xi", "XI rule: only players in the confirmed XIs can play. "
+                                           f"{by_id[in_id]['name']} is not in the XI.")
     done = tm.swap(by_id, team_ids, out_id, in_id, captain, vice, rules["team"]["role_limits"], max_per_side,
                    _side_names(pool["fixture"]))
     notes = []
+    if xi is not None:
+        out_of_xi = [by_id[i]["name"] for i in done["ids"] if i not in xi]
+        if out_of_xi:
+            notes.append(f"Not in the confirmed XI: {', '.join(out_of_xi)}. Swap them out.")
     if by_id[in_id]["projection"] is None:
         notes.append(f"{by_id[in_id]['name']}: {by_id[in_id]['label'] or NO_DATA_FEW}. "
                      "This player adds 0 to the projected points.")

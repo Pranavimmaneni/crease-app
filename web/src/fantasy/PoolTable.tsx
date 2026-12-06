@@ -59,6 +59,8 @@ export function PoolTable({
                   )}
                   <span className="ml-2 text-xs text-muted">{short(p.team)}</span>
                   {picked && <span className="label ml-2 text-[10px] text-volt">In team</span>}
+                  {p.in_confirmed_xi === true && <span className="label ml-2 text-[10px] text-green">In XI</span>}
+                  {p.in_confirmed_xi === false && <span className="label ml-2 text-[10px] text-muted">Not in XI</span>}
                   {p.label && <p className="text-xs text-orange">{p.label}</p>}
                 </td>
                 <td className="px-2">
@@ -74,7 +76,7 @@ export function PoolTable({
                   {p.last_match_date ? `${dayDate(p.last_match_date)} · ${p.last_competition ?? ''}` : DASH}
                 </td>
                 <td className="px-2">
-                  {swapping && id !== null && !picked && (
+                  {swapping && id !== null && !picked && p.in_confirmed_xi !== false && (
                     <button
                       disabled={busy}
                       onClick={() => onBringIn(id)}

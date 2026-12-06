@@ -18,6 +18,8 @@ export interface FantasyPlayer {
   ceiling: number | null
   gl_score: number | null
   label: string | null
+  /** null = no confirmed XI yet for this fixture */
+  in_confirmed_xi?: boolean | null
 }
 
 export interface FantasyTeam {
@@ -79,6 +81,7 @@ export interface FantasyDefault {
   gl: FantasyTeam | null
   notes: string[]
   texts: { credits: string; disclaimer: string; squads: string }
+  confirmed: { set_at: string; team1: number[]; team2: number[]; badge: string; note: string } | null
 }
 
 export interface SwapResult {

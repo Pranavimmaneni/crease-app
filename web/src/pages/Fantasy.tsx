@@ -8,6 +8,7 @@ import { useAuth } from '../lib/auth'
 import { DASH, num, shortDate } from '../lib/format'
 import { ErrorBox, Hero, Loading, Page, SectionTitle, SubTabs, Tag } from '../components/ui'
 import { SwapRuleError, swapPlayer } from '../fantasy/api'
+import { AdminXi } from '../fantasy/AdminXi'
 import { BacktestSection } from '../fantasy/Backtest'
 import { Last10Panel } from '../fantasy/Last10'
 import { Pitch } from '../fantasy/Pitch'
@@ -54,7 +55,8 @@ export default function Fantasy() {
   const [params] = useSearchParams()
   const fixtureParam = Number(params.get('fixture')) || undefined
   const [maxPerSide, setMaxPerSide] = useState(7)
-  const path = `/api/fantasy/default?max_per_side=${maxPerSide}${fixtureParam ? `&fixture_id=${fixtureParam}` : ''}`
+  const [reload, setReload] = useState(0) // a new path after an admin change, so the page cache is not used
+  const path = `/api/fantasy/default?max_per_side=${maxPerSide}${fixtureParam ? `&fixture_id=${fixtureParam}` : ''}${reload ? `&r=${reload}` : ''}`
   const { data, error, loading } = useApi<FantasyDefault>(path)
 
   const [mode, setMode] = useState<Mode>('h2h')
@@ -169,6 +171,16 @@ export default function Fantasy() {
         )}
 
         <SectionTitle note={data.texts.credits}>Your team</SectionTitle>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          {data.confirmed ? (
+            <>
+              <Tag tone="green">{data.confirmed.badge}</Tag>
+              <span className="text-xs text-muted">{data.confirmed.note}</span>
+            </>
+          ) : (
+            <span className="text-xs text-muted">Playing XIs not named yet: the team is picked from the squads.</span>
+          )}
+        </div>
         <SubTabs tabs={MODES} active={mode} onChange={(m) => { setMode(m); setSwapOut(null); setMessage(null) }} />
         <p className="mt-2 text-xs text-muted">
           {mode === 'h2h'
@@ -269,6 +281,8 @@ export default function Fantasy() {
             Show the India T20I pool (a list, not a team)
           </button>
         )}
+
+        {user?.role === 'admin' && <AdminXi key={data.confirmed?.set_at ?? 'none'} data={data} onSaved={() => setReload((n) => n + 1)} />}
 
         <p className="mt-10 border-t border-line pt-4 text-xs text-muted">{data.texts.disclaimer}</p>
         <p className="mt-1 text-xs text-muted">
