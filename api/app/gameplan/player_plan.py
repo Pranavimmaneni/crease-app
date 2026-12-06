@@ -172,11 +172,10 @@ def _sum_line(rows: list[dict], outs: int) -> dict:
     return _line(len(faced), sum(r["runs_batter"] or 0 for r in faced), outs)
 
 
-def _snapshot(wh, pid, player, balls, outs, positions, before, start) -> dict:
+def _snapshot(wh, pid, player, balls, outs, positions, before, start, comp_names: dict) -> dict:
     faced = _faced(balls)
     runs = sum(r["runs_batter"] or 0 for r in faced)
     n_out = len(outs)
-    comp_names = {r[0]: r[1] for r in wh.query("SELECT competition_id, short_name FROM competitions").rows}
     by_comp = []
     for cid in sorted({r["competition_id"] for r in balls}):
         cr = [r for r in balls if r["competition_id"] == cid]
@@ -331,8 +330,7 @@ def _number_outs(balls: list[dict], outs: list[dict]) -> None:
         o["ball_no"] = sum(1 for k in ks if k <= o["k"])
 
 
-def _dismissals_section(outs: list[dict]) -> dict:
-    comp = {T20I: "T20I", IPL: "IPL"}
+def _dismissals_section(outs: list[dict], comp: dict) -> dict:
     items = []
     for i, o in enumerate(outs, start=1):
         credited = bool(o["bowler_wickets"]) and o["wicket_kind"] not in ("run out", "obstructing the field")
@@ -553,7 +551,8 @@ def build_player_pack(target_id: int, opponent_team_id: int, venue_id: int, as_o
     hand = player.get("batting_hand")
     data_end = wh.query("SELECT MAX(b.match_date) FROM core_ball b WHERE b.match_date < :before",
                         {"before": as_of}).scalar()
-    snap = _snapshot(wh, target_id, player, balls, outs, positions, as_of, start)
+    comp_names = {r[0]: r[1] for r in wh.query("SELECT competition_id, short_name FROM competitions").rows}
+    snap = _snapshot(wh, target_id, player, balls, outs, positions, as_of, start, comp_names)
     matchups = _matchups(target_id, balls, outs, lg, as_of, start)
     zones = _zones(balls, hand)
     last_ball = max((r["match_date"] for r in balls), default=None)
@@ -577,7 +576,7 @@ def build_player_pack(target_id: int, opponent_team_id: int, venue_id: int, as_o
         "sections": {
             "1_snapshot": snap,
             "2_matchups": matchups,
-            "3_dismissals": _dismissals_section(outs),
+            "3_dismissals": _dismissals_section(outs, comp_names),
             "4_zones": zones,
             "5_options": _options(wh, target_id, hand, squad, lg, as_of, start),
             "7_venue": _venue(wh, venue_id, as_of),

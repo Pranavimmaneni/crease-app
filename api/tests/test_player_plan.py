@@ -59,7 +59,7 @@ def test_snapshot_counts_equal_hand_sql(pack):
         "SELECT COUNT(*) FROM core_ball b WHERE b.player_out_id = :p AND NOT b.is_super_over AND b.wicket_kind NOT IN "
         "('retired hurt', 'retired not out') AND b.match_date < :d AND b.match_date >= :s", **p)
     for c in s["by_competition"]:
-        cid = {"T20I": 1, "IPL": 2}[c["competition"]]
+        cid = hand("SELECT competition_id FROM competitions WHERE short_name = :n", n=c["competition"])
         assert c["balls"] == hand("SELECT SUM(CASE WHEN b.is_ball_faced THEN 1 ELSE 0 END) " + BASE
                                   + " AND b.competition_id = :c", **p, c=cid)
         assert c["last_match"] < AS_OF
