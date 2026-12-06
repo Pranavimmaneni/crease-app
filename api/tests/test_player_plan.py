@@ -213,3 +213,54 @@ def test_load_squad_keeps_every_row(tmp_path):
     assert sq["status"] == "ok" and sq["size"] == 2 and sq["mapped"] == 1
     assert sq["rows"][1] == {"player": "New Player", "player_id": None, "label": "no data in our sources"}
     assert pp.load_squad("Sri Lanka", "T20I", tmp_path / "none.csv")["status"] == "missing"
+
+
+# ---------------------------------------------------------------- W-28: sample labels, 12-month column, venue windows
+
+def test_sample_labels():
+    assert [pp.sample_label(n) for n in (0, 29, 30, 59, 60, 119, 120, 600)] == [
+        "counts only", "counts only", "L", "L", "M", "M", "H", "H"]
+
+
+def test_every_count_line_has_its_sample_label(pack):
+    lines = [d for d in _walk(pack["sections"]) if "sample" in d]
+    assert len(lines) > 50
+    for d in lines:
+        assert d["sample"] == pp.sample_label(d["balls"]), d
+        if d["sample"] == "counts only":
+            assert d.get("sr") is None and d.get("economy") is None
+
+
+def test_the_last_12_months_column_equals_hand_sql(pack):
+    m = pack["sections"]["2_matchups"]
+    y1 = "2025-12-22"
+    assert m["columns"]["last_12m"].endswith(f"(from {y1})")
+    for r in m["rows"]:
+        sql = "SELECT COUNT(*) " + BASE + " AND b.is_ball_faced AND b.bowl_kind = :k"
+        assert r["total_12m"]["balls"] == hand(sql, p=TARGET, d=AS_OF, s=y1, k=r["kind"]), r["kind"]
+        for ph in r["phases"]:
+            assert ph["last_12m"]["balls"] == hand(sql + " AND b.phase = :ph", p=TARGET, d=AS_OF, s=y1, k=r["kind"],
+                                                   ph=ph["phase"]), (r["kind"], ph["phase"])
+            assert ph["last_12m"]["balls"] <= ph["all"]["balls"]
+
+
+def test_since_last_gap():
+    rows = [{"match_date": d} for d in ("2013-01-01", "2017-11-04", "2019-11-07", "2022-06-17", "2025-01-28")]
+    kept, dropped = pp.since_last_gap(rows)
+    assert dropped == 1 and kept[0]["match_date"] == "2017-11-04"
+    assert pp.since_last_gap(rows[1:]) == (rows[1:], 0)  # gaps of 3 years or less stay
+    assert pp.since_last_gap([]) == ([], 0)
+
+
+def test_venue_windows_do_not_cross_a_gap_and_mixed_ones_say_so(pack):
+    v = pack["sections"]["7_venue"]
+    for key in ("par_t20i", "par_recent"):
+        par = v[key]
+        assert par["innings"] == sum(par["competitions"].values())
+        years = [int(y) for y in par["years"]]
+        assert all(b - a <= pp.GAP_YEARS + 1 for a, b in zip(years, years[1:]))  # year-level check of the rule
+        assert ("mixed competitions" in par["label"]) == (len(par["competitions"]) > 1)
+        if par.get("gap_note"):
+            assert "after the last gap" in par["label"]
+    # Rajkot: one T20I in 2013, then none until 2017; the 2013 innings is left out
+    assert v["par_t20i"]["window_from"] > "2014-01-01" and "2013" not in v["par_t20i"]["years"]
