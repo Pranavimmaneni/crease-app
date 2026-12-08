@@ -8,6 +8,7 @@ import { Link } from 'react-router-dom'
 import { useApi } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { Empty, Page, Tag } from '../components/ui'
+import { InfoTip } from '../ui'
 import Questions, { questionsFromEvents } from '../gameplan/Questions'
 import { readStream, type Question } from '../gameplan/types'
 import QuestionBox from '../auction/QuestionBox'
@@ -308,13 +309,16 @@ export default function AuctionPlan() {
     <Page className="py-6">
       <p className="label text-[11px] text-volt">Mock IPL 2027 auction</p>
       <h1 className="display mt-2 text-[44px] uppercase lg:text-[80px]">Plan your auction</h1>
-      <p className="mt-2 max-w-[760px] text-muted">
-        Pick your franchise. The AI reads your retained squad, your purse and open slots, and the auction pool. It asks
-        its own questions about the players, compares them with your squad, and sets the most to pay for each target,
-        with backups when a first choice goes elsewhere. Code checks every player, bid and number.
+      <p className="mt-2 flex items-center text-muted">
+        An AI plan for your franchise. Code checks every number.
+        <InfoTip label="How the plan is made">
+          The AI reads your retained squad, your purse and open slots, and the auction pool. It asks its own questions
+          about the players, compares them with your squad, and sets the most to pay for each target, with backups when
+          a first choice goes elsewhere. Code checks every player, bid and number.
+        </InfoTip>
       </p>
-      <p className="mt-2">
-        <Link to="/auction" className="label text-[11px] text-muted underline underline-offset-4">← Back to the mock auction</Link>
+      <p>
+        <Link to="/auction" className="label text-[11px] text-muted underline underline-offset-4">← Mock auction</Link>
       </p>
 
       {ready && !user ? (
@@ -348,12 +352,12 @@ export default function AuctionPlan() {
             </select>
             {picked && (
               <span className="mt-1 block text-[12px] text-muted">
-                Purse ₹{picked.purse_cr} cr · {picked.slots} slots · {picked.overseas_slots} overseas
+                ₹{picked.purse_cr} cr · {picked.slots} slots · {picked.overseas_slots} OS
               </span>
             )}
           </label>
           <label className="block">
-            <span className="label text-[10px] text-muted">What do you need? (optional)</span>
+            <span className="label text-[10px] text-muted">Your needs (optional)</span>
             <textarea
               value={brief}
               onChange={(e) => setBrief(e.target.value.slice(0, 600))}

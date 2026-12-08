@@ -3,6 +3,8 @@
 // and no model call: the user can check each figure against the buys.
 import { useState } from 'react'
 import type { Auction } from './engine'
+import { Details, InfoTip } from '../ui'
+import { PriceBands, bandRows } from './charts'
 import { cr, gapName } from './reasons'
 import { filledShare as share, resultText, teamReports, type TeamReport } from './result'
 
@@ -80,17 +82,26 @@ export function ReportCard({ a }: { a: Auction }) {
   const me = reports.find((r) => r.isUser)
   return (
     <section className="mt-6">
-      <h2 className="display text-[28px] uppercase">Report card</h2>
-      <p className="text-[13px] text-muted">
-        Gaps: the roles each team had to fill when the auction opened. A role is filled when the team bought enough
-        players for it, or as many as its open slots allowed. P50: the middle of each player's price band.
-      </p>
+      <h2 className="display flex items-center text-[28px] uppercase">
+        Report card
+        <InfoTip label="Report card terms">
+          Gaps: the roles each team had to fill when the auction opened. A role is filled when the team bought enough
+          players for it, or as many as its open slots allowed. P50: the middle of each player's price band. Steal: a
+          price below P10. Overpay: a price above P90.
+        </InfoTip>
+      </h2>
       {me && (
         <div className="mt-3 bg-surface p-4">
           <p className="label text-[11px] text-volt">You · {me.name}</p>
           <UserLines me={me} ai={reports.filter((r) => !r.isUser)} />
           <CopyResult a={a} />
         </div>
+      )}
+      <PriceBands rows={bandRows(a, me?.code ?? null, me ? 25 : 10)} title={me ? 'Your buys v price band' : 'Top 10 buys v price band'} />
+      {me && (
+        <Details summary="All teams · top 10 buys v price band">
+          <PriceBands rows={bandRows(a, null, 10)} title="Top 10 buys v price band" />
+        </Details>
       )}
       <div className="scroll-x mt-3">
         <table className="w-full min-w-[640px] text-left text-[13px]">
