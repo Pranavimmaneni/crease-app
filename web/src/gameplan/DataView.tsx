@@ -1,5 +1,6 @@
 // The data the plan is built on, shown as soon as the `inputs` event arrives: likely XI in batting order, their
 // bowlers by phase and the ground. Phone first: lists, no wide tables.
+import { Details } from '../ui'
 import type { InputsEvent, PastReports } from './types'
 
 const PHASE_SHORT = ['', 'PP', 'Mid', 'Death']
@@ -69,9 +70,7 @@ export default function DataView({ e }: { e: InputsEvent }) {
   const dew = v.dew_night
   return (
     <section className="mt-8" aria-labelledby="data-title">
-      <h2 id="data-title" className="display text-[30px] uppercase lg:text-[40px]">
-        The data behind it
-      </h2>
+      <Details summary={<h2 id="data-title" className="inline text-[11px]">The data behind it</h2>}>
       <p className="mt-1 text-xs text-muted">
         Read before the plan is written. Data from {e.window.from} to the day before {e.date}. No team news is used.
       </p>
@@ -177,6 +176,7 @@ export default function DataView({ e }: { e: InputsEvent }) {
         </div>
       </div>
       {v.past_reports && <PastReportsBlock r={v.past_reports} />}
+      </Details>
     </section>
   )
 }

@@ -220,6 +220,8 @@ def test_route_streams_the_pack_then_a_counted_section(route_api, monkeypatch, p
                         lambda: FakeProvider([[("submit_plan", _body(pack, templates))]]))
     events = [e for e in _post_player(api) if e["stage"] != "wait"]
     assert [e["stage"] for e in events] == ["pack", "writing", "plan"]
+    assert [c["id"] for c in events[0]["charts"]["charts"]] == [  # A-2: 4 code-made charts with the pack
+        "pp_chart:kind_phase", "pp_chart:outs_by_kind", "pp_chart:zones", "pp_chart:venue_par"]
     assert events[0]["competition"] == "T20I" and events[0]["pack"]["sections"]["1_snapshot"]["total"]["balls"]
     plan = events[-1]
     assert plan["counted"] is True and plan["model_used"] is True and len(plan["section6"]["items"]) == 5
@@ -246,3 +248,41 @@ def test_route_gives_the_pack_alone_when_the_model_fails(route_api, monkeypatch,
     events = _post_player(api, data_only=True)
     assert [e["stage"] for e in events] == ["pack", "plan"] and events[-1]["reason"] == "data_only"
     assert len(api.slots) == 1
+
+
+# plan v4 U1 / A-2: section 6 is at most 6 bullets (summary + 5 item types) of at most 20 words
+
+
+def test_short_text_keeps_whole_sentences_up_to_20_words():
+    two = "Open with right-arm pace at him. " + " ".join(["word"] * 12) + "."
+    assert pw.short_text("Bowl short at him.") == "Bowl short at him."
+    assert pw.short_text(two + " Then go wide.") == two  # 7 + 13 = 20 words; the third sentence goes
+    long_first = " ".join(["word"] * 25) + "."
+    assert pw.short_text(long_first) == long_first  # cannot cut: the check refuses it
+
+
+def test_items_over_20_words_are_cut_or_refused(pack, checker):
+    t = pack["sections"]["1_snapshot"]["total"]
+    first = f"He has faced {t['balls']} balls in the last 3 years."
+    card, problems = checker.item({"type": "plan_a", "evidence_ids": ["pp:snap:total"],
+                                   "text": first + " " + " ".join(["Keep"] * 15) + " going."})
+    assert problems == [] and card["text"] == first
+    card, problems = checker.item({"type": "plan_a", "evidence_ids": ["pp:snap:total"],
+                                   "text": f"He has faced {t['balls']} balls " + "and more " * 10 + "."})
+    assert card is None and any("20 words" in p for p in problems)
+
+
+def test_a_label_in_a_cut_sentence_is_missing(pack, templates, checker):
+    f = templates[0]
+    text = "Keep a fielder deep for his top zone in the first six overs of the match today. Use the field template now."
+    card, problems = checker.item({"type": "field", "text": text, "evidence_ids": [f["evidence_id"], "pp:zones"]})
+    assert card is None and any("field template" in p for p in problems)
+
+
+def test_valid_lines_fit_20_words(pack, templates):
+    assert all(len(ln["text"].split()) <= pw.MAX_WORDS for ln in valid_lines(pack, templates))
+
+
+def test_rules_say_20_words():
+    text = pw.RULES.format(team="Sri Lanka", player="X", death_min=30, low=30, max_words=pw.MAX_WORDS)
+    assert "at most 20 words" in text and len(pw.TYPES) + 1 <= 6  # summary + one item per type

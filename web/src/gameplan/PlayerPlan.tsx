@@ -87,11 +87,11 @@ function PlayerPicker({ value, onPick, disabled }: { value: PlayerPlanRequest; o
 }
 
 function quotaLine(q: Quota | null | undefined): string {
-  if (!q) return 'A plan that fails on our side is not counted.'
-  if (q.limit === null) return 'No daily limit on plans for your account. The data pack is always free.'
+  if (!q) return 'A failed plan is not counted.'
+  if (q.limit === null) return 'No daily limit. Data pack free.'
   const left = q.left ?? 0
-  if (left <= 0) return `0 of ${q.limit} plans left today. The data pack is free.`
-  return `${left} of ${q.limit} plan${q.limit === 1 ? '' : 's'} left today. Only a written plan (section 6) uses one.`
+  if (left <= 0) return `0 of ${q.limit} plans left. Data pack free.`
+  return `${left} of ${q.limit} plans left. Data pack free.`
 }
 
 export default function PlayerPlan({
@@ -218,10 +218,6 @@ export default function PlayerPlan({
 
   return (
     <div>
-      <p className="mt-4 max-w-[760px] text-muted">
-        A plan against one batter: how he scores and gets out, by bowler kind and phase, the opponent’s bowlers, the ground, and match reports. Only
-        data from before the match date is used.
-      </p>
       <form onSubmit={submit} className="mt-4" aria-describedby="pp-quota">
         <div className="grid gap-3 lg:grid-cols-2">
           <PlayerPicker value={form} disabled={busy} onPick={(id, name) => setForm((f) => ({ ...f, player_id: id, player_name: name }))} />

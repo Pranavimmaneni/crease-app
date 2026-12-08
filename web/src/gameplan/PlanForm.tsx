@@ -84,11 +84,11 @@ function fixtureChoices(fixtures: Fixture[]) {
 }
 
 function quotaLine(q: Quota | null | undefined): string {
-  if (!q) return 'A plan that fails on our side is not counted.'
-  if (q.limit === null) return 'No daily limit on game plans for your account. A plan that fails on our side is not counted.'
+  if (!q) return 'A failed plan is not counted.'
+  if (q.limit === null) return 'No daily limit.'
   const left = q.left ?? 0
-  if (left <= 0) return `0 of ${q.limit} plans left today. You can still make the data-only plan: it is free.`
-  return `${left} of ${q.limit} plan${q.limit === 1 ? '' : 's'} left today. A plan that fails on our side is not counted.`
+  if (left <= 0) return `0 of ${q.limit} plans left. Data-only plan free.`
+  return `${left} of ${q.limit} plans left. A failed plan is not counted.`
 }
 
 export default function PlanForm({
