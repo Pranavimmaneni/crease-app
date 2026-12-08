@@ -168,12 +168,15 @@ def _heatmap(s: rules.Shape, rows, labels):
     enc = {"color": alt.Color(f"{y}:Q", title=label(y, labels), legend=None, scale=alt.Scale(range="heatmap")),
            "tooltip": _tooltips(fields, rows, labels, types)}
     if s.sample:
-        enc["strokeDash"] = _low_dash()
         enc["strokeWidth"] = alt.condition("datum._low", alt.value(1.5), alt.value(0))
         enc["fillOpacity"] = alt.condition("datum._low", alt.value(0.45), alt.value(1))
-    cells = base.mark_rect().encode(**enc)
+    # Vega-Lite drops a strokeDash encoding on rect; as a mark property it stays. The stroke shows only on a
+    # low-sample cell (strokeWidth 0 on the others), so only those cells are dashed.
+    cells = base.mark_rect(strokeDash=[4, 3]).encode(**enc)
     text = base.mark_text(baseline="middle").encode(
-        text=alt.Text(f"{y}:Q", format=f),
+        # No value text on a low-sample cell (its value may be None, and it is not a fair rate).
+        text=alt.condition("!datum._low", alt.Text(f"{y}:Q", format=f), alt.value("")) if s.sample
+        else alt.Text(f"{y}:Q", format=f),
         color=alt.Color("_shade:N", scale=alt.Scale(domain=["lo", "hi"], range="ordinal"), legend=None),
     )
     top = max((r for r in rows if r.get(y) is not None), key=lambda r: plain(r[y]))
@@ -228,8 +231,11 @@ BUILDERS = {"bar": _bar, "line": _line, "heatmap": _heatmap, "range": _range, "s
 
 
 def make(rows: list[dict], *, kind: str | None = None, title: str | None = None, fields: list[str] | None = None,
-         labels: dict[str, str] | None = None, as_of: dt.date | None = None) -> tuple[dict | None, str]:
-    """(spec, "") or (None, why). `fields` keeps only these columns (in this order) before the rules run."""
+         labels: dict[str, str] | None = None, as_of: dt.date | None = None,
+         sort: dict[str, list] | None = None) -> tuple[dict | None, str]:
+    """(spec, "") or (None, why). `fields` keeps only these columns (in this order) before the rules run.
+    `sort` = {category field: its values in the order to show} (e.g. phase: powerplay, middle, death). It replaces
+    the order that code picks (a bar chart is sorted by value)."""
     if not rows:
         return None, "no rows"
     if fields:
@@ -246,6 +252,12 @@ def make(rows: list[dict], *, kind: str | None = None, title: str | None = None,
     out = chart.to_dict()
     out.pop("config", None)  # the theme comes from the browser (theme.ts)
     out.pop("$schema", None)
+    for layer in out.get("layer") or [out]:
+        enc = layer.get("encoding") or {}
+        for ch in ("x", "y"):
+            field = (enc.get(ch) or {}).get("field")
+            if sort and field in sort:
+                enc[ch]["sort"] = list(sort[field])
     out["description"] = desc
     low_count = sum(1 for r in rows if s.sample and check.low_flag(r.get(s.sample), SAMPLE_MIN))
     note = ""
