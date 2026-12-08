@@ -45,6 +45,6 @@ export async function swapPlayer(args: {
 
 /** The question for the "Ask about this" button (plan W-34). Ask fills the box and does not send it. */
 export function askLink(player: string, opponent: string): string {
-  const q = `${player} last 10 T20 innings strike rate and fantasy points v ${opponent}`
+  const q = `${player} last 10 T20 innings strike rate v ${opponent}`
   return `/ask?q=${encodeURIComponent(q)}`
 }

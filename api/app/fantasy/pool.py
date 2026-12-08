@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from app.data.version import data_version
 from app.data.warehouse import Warehouse, page_warehouse
+from app.fantasy import charts as ch
 from app.fantasy import confirmed as cf
 from app.fantasy import team as tm
 from app.fantasy.points import history_points, in_list, match_counts, roles_as_of
@@ -320,7 +321,9 @@ def default_teams(fixture_id: int, max_per_side: int | None = None) -> dict:
         p["in_confirmed_xi"] = None if xi is None else p["player_id"] in xi
     return {"fixture": pool["fixture"], "start": pool["start"], "venue": pool["venue"], "as_of": pool["as_of"],
             "data_to": pool["data_to"], "data_version": pool["data_version"], "rules": _rules_view(rules, max_per_side),
-            "players": players, "h2h": h2h, "gl": gl, "notes": notes, "texts": TEXTS, "confirmed": confirmed}
+            "players": players, "h2h": h2h, "gl": gl, "notes": notes, "texts": TEXTS, "confirmed": confirmed,
+            "chart_rows": {k: ch.xi_range_rows(players, t["player_ids"], t["captain"], t["vice_captain"])
+                           for k, t in (("h2h", h2h), ("gl", gl)) if t}}
 
 
 def player_last10(fixture_id: int, player_id: int) -> dict:
@@ -334,7 +337,7 @@ def player_last10(fixture_id: int, player_id: int) -> dict:
     opponent = fx["team2_name"] if player["side"] == "team1" else fx["team1_name"]
     matches = [dict(m) for m in pool["history"].get(player_id, [])]
     return {"fixture_id": fx["fixture_id"], "as_of": pool["as_of"], "player": dict(player), "opponent": opponent,
-            "matches": matches, "n_shown": len(matches),
+            "matches": matches, "n_shown": len(matches), "chart_rows": {"last10": ch.last10_rows(matches)},
             "note": (f"{player['label']}." if player["projection"] is None and player["label"] else None)}
 
 
@@ -361,6 +364,8 @@ def swap_team(fixture_id: int, team_ids: list[int], out_id: int, in_id: int, cap
                      "This player adds 0 to the projected points.")
     return {"fixture_id": pool["fixture"]["fixture_id"], "rules": _rules_view(rules, max_per_side),
             "swapped": {"out": out_id, "in": in_id},
+            "chart_rows": {"xi": ch.xi_range_rows(pool["players"], done["ids"], done["captain"],
+                                                  done["vice_captain"])},
             "team": _team_view(by_id, done["ids"], done["captain"], done["vice_captain"], rules), "notes": notes}
 
 

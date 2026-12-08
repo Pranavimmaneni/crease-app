@@ -12,6 +12,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from app.accounts import RateLimit, User, client_ip, require_admin, require_csrf_header
 
 from app.fantasy import backtest as fb
+from app.fantasy import charts as ch
 from app.fantasy import confirmed as cf
 from app.fantasy import pool as fp
 from app.fantasy.rules import load_rules
@@ -102,7 +103,8 @@ def player(player_id: int, fixture_id: int | None = Query(None, ge=1)) -> dict:
 @router.get("/backtest")
 def backtest(details: bool = Query(False, description="also the teams of each match")) -> dict:
     """The W-35 backtest on BBL 15: our default team v the hindsight best v the career-average XI."""
-    data = fb.backtest_result()
+    data = {**fb.backtest_result()}
+    data["chart_rows"] = {"backtest": ch.backtest_rows(data)}
     if details:
         return data
     keep = ("match_id", "match_date", "team1", "team2", "usable", "n_no_data", "ours_pct_of_best",
