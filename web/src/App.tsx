@@ -12,6 +12,7 @@ import Fantasy from './pages/Fantasy'
 import Fixtures from './pages/Fixtures'
 import GamePlan from './pages/GamePlan'
 import More from './pages/More'
+import DevUi from './ui/DevUi'
 import Admin from './pages/Admin'
 import { Page } from './components/ui'
 import Ask from './pages/Ask'
@@ -67,6 +68,7 @@ export default function App() {
           <Route path="fixtures" element={<Fixtures />} />
           <Route path="about" element={<About />} />
           <Route path="more" element={<More />} />
+          <Route path="dev/ui" element={<DevUi />} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>
