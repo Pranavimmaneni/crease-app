@@ -457,7 +457,11 @@
     "layer": [
      {
       "mark": {
-       "type": "rect"
+       "type": "rect",
+       "strokeDash": [
+        4,
+        3
+       ]
       },
       "encoding": {
        "color": {
@@ -475,19 +479,6 @@
          "value": 0.45
         },
         "value": 1
-       },
-       "strokeDash": {
-        "condition": {
-         "test": "datum._low",
-         "value": [
-          4,
-          3
-         ]
-        },
-        "value": [
-         1,
-         0
-        ]
        },
        "strokeWidth": {
         "condition": {

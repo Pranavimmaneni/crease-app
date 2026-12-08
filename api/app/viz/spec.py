@@ -168,10 +168,11 @@ def _heatmap(s: rules.Shape, rows, labels):
     enc = {"color": alt.Color(f"{y}:Q", title=label(y, labels), legend=None, scale=alt.Scale(range="heatmap")),
            "tooltip": _tooltips(fields, rows, labels, types)}
     if s.sample:
-        enc["strokeDash"] = _low_dash()
         enc["strokeWidth"] = alt.condition("datum._low", alt.value(1.5), alt.value(0))
         enc["fillOpacity"] = alt.condition("datum._low", alt.value(0.45), alt.value(1))
-    cells = base.mark_rect().encode(**enc)
+    # Vega-Lite drops a strokeDash encoding on rect; as a mark property it stays. The stroke shows only on a
+    # low-sample cell (strokeWidth 0 on the others), so only those cells are dashed.
+    cells = base.mark_rect(strokeDash=[4, 3]).encode(**enc)
     text = base.mark_text(baseline="middle").encode(
         text=alt.Text(f"{y}:Q", format=f),
         color=alt.Color("_shade:N", scale=alt.Scale(domain=["lo", "hi"], range="ordinal"), legend=None),
