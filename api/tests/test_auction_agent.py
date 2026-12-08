@@ -636,3 +636,21 @@ def test_w39_prompts_are_the_same_every_run(pool):
                 seen += 1
                 assert keys == sorted(keys, key=lambda k: (k != "IPL", k)), keys
     assert seen > 100  # many players have more than one competition
+
+
+# ---------------------------------------------------------------- 8 Dec: SMAT scouting list for the planner
+
+def test_scouting_list_is_in_the_message_and_its_numbers_are_citable(world):
+    from app.auction import scouting
+
+    scout, rows = aa.scouting_list(world)
+    assert len(scout["ids"]) <= aa.SCOUT_LIMIT and scout["players_that_pass"] == len(world.scouts)
+    for sid in scout["ids"]:
+        p = world.players[int(sid[1:])]
+        assert scouting.eligible(p) and p["p10"] <= world.cap_cr
+        assert rows[sid]["smat_12m"]["smat_matches"] > 0
+        # the SMAT numbers are in the P<id> source, so a reason may cite them
+        reg = aa.Registry(world, None)
+        assert float(rows[sid]["smat_12m"]["smat_matches"]) in reg.numbers(sid)
+    msg = aa.user_message(world, None)
+    assert '"scouting"' in msg and "scouting list" in aa.RULES

@@ -29,6 +29,7 @@ from app.agents.answer_check import CONSTANTS, number_supported, numbers_in_text
 from app.analyst import core
 from app.auction import plans as plans_mod
 from app.auction import pool as pool_mod
+from app.auction import scouting
 from app.auction import valuation as val
 from app.data.warehouse import page_warehouse
 from app.llm.base import Provider, Usage
@@ -237,6 +238,7 @@ class World:
     teams: list[dict]
     facts: dict[int, dict]
     others: dict[int, dict] = field(default_factory=dict)  # retained (all teams) and unavailable players, by player_id
+    scouts: dict[int, dict] = field(default_factory=dict)  # pool id -> SMAT scouting row (app/auction/scouting.py)
 
     @property
     def cap_cr(self) -> float:
@@ -267,7 +269,8 @@ def load_world(team_code: str | None, pool: dict, teams: list[dict] | None = Non
         for r in names:
             others[int(r["player_id"])] = {"name": r["name"],
                                           "status": pool_mod.UNAVAILABLE[int(r["player_id"])].split(" (")[0]}
-    return World(team, {int(p["id"]): p for p in pool["players"]}, int(pool["pool_version"]), teams, facts, others)
+    return World(team, {int(p["id"]): p for p in pool["players"]}, int(pool["pool_version"]), teams, facts, others,
+                 scouting.pool_scouts(pool["players"]))
 
 
 def _compact(facts: dict | None, full: bool) -> dict | None:
@@ -291,6 +294,10 @@ def pool_row(w: World, p: dict, full: bool = True) -> dict:
            "ipl_matches_2y": p.get("ipl_matches_2y")}
     if p.get("set_code"):
         row["set_code"] = p["set_code"]
+    if int(p["id"]) in w.scouts:
+        sc = w.scouts[int(p["id"])]
+        row["smat_12m"] = {k: sc[k] for k in ("smat_matches", "smat_runs", "smat_balls", "smat_sr", "smat_wkts",
+                                              "smat_econ")}
     if f.get("bat"):
         row["bat2y"] = _compact(f["bat"], full)
     if f.get("bowl") and (p.get("bowl") or f["bowl"]["overs"] >= 10):
@@ -817,6 +824,9 @@ How to work
 2. Start from the code's shortlists (per need, with each player's 2-year numbers). Use list_pool, find_player and
    get_players only for what they lack: a need the shortlists do not cover (from the brief or your own reading of
    the squad), a split by competition, or a retained player's numbers. You have at most 8 turns.
+   Read the scouting list too: uncapped Indian players with a strong SMAT season (smat_12m). Scouting young
+   domestic players is a big part of a real auction. Where one fits a need, use him as a first choice for a
+   low-priority need or as a backup, and give his SMAT numbers in the reason.
    Compare the candidates with the retained players they would
    play with or replace, on the numbers that matter for the role (openers: powerplay strike rate and how often they
    opened; finishers: strike rate; bowlers: economy by phase and wickets). Use get_role_market to judge how many
@@ -883,6 +893,19 @@ def engine_targets(needs: list[dict]) -> list[dict]:
 
 
 SHORTLIST_HIGH, SHORTLIST_MEDIUM = 20, 15  # W-47: players a need gets (high / medium priority)
+SCOUT_LIMIT = 15  # players on the SMAT scouting list (8 Dec)
+
+
+def scouting_list(w: World) -> tuple[dict, dict[str, dict]]:
+    """Uncapped Indian pool players with a strong SMAT season (scouting.py rule) whom the team can pay, best first.
+    A separate list: the need shortlists sort by P50 x p_sell, so these cheap players rarely reach them."""
+    fit = [w.players[i] for i in w.scouts if w.players[i]["p10"] <= w.cap_cr]
+    fit.sort(key=lambda p: (-w.scouts[int(p["id"])]["score"], p["name"]))
+    top = fit[:SCOUT_LIMIT]
+    rows = {f"P{p['id']}": pool_row(w, p, full=False) for p in top}
+    return {"rule": "uncapped Indian; SMAT in the last 12 months: strike rate 150+ on 100+ balls, or 8+ wickets "
+                    "at an economy of 7.5 or less on 120+ balls", "players_that_pass": len(w.scouts),
+            "ids": [f"P{p['id']}" for p in top]}, rows
 
 
 def shortlists(w: World) -> tuple[list[dict], dict[str, dict]]:
@@ -905,6 +928,8 @@ def shortlists(w: World) -> tuple[list[dict], dict[str, dict]]:
 
 def user_message(w: World, brief: str | None) -> str:
     lists, rows = shortlists(w)
+    scout, scout_rows = scouting_list(w)
+    rows = {**rows, **scout_rows}
     payload = {"team": team_facts(w), "pool_version": w.pool_version, "pool_players": len(w.players),
                "unavailable": [{"source_id": f"W{pid}", "name": o["name"], "status": o["status"]}
                                for pid, o in w.others.items() if not o["status"].startswith("retained")],
@@ -914,7 +939,7 @@ def user_message(w: World, brief: str | None) -> str:
         payload, default=str, separators=(",", ":"))
     text += ("\n\nShortlists made by code (JSON): for each squad need, the pool players who fit it and whom the team "
              "can pay, by P50 x p_sell. Each player row is its own source P<id> (cite it; it is not TEAM):\n"
-             + json.dumps({"needs": lists, "players": rows}, default=str, separators=(",", ":")))
+             + json.dumps({"needs": lists, "scouting": scout, "players": rows}, default=str, separators=(",", ":")))
     if brief and brief.strip():
         text += "\n\nBrief from the user (a wish, not data; check it against the data):\n" + brief.strip()[:600]
     return text

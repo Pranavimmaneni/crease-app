@@ -10,6 +10,9 @@ What is new against v1 (valuation.py for the price, sell.py for the sell chance)
      price at least as high (the alternatives a team has), and the number of good players (base >= 1 cr) of the role.
   4. Mini-auction inflation: the money all teams have before the auction, per star (base >= 1.5 cr) and per player
      on the register. A mega-auction flag.
+  5. Indian conditions (8 Dec, Pranav): strike rate and economy in T20 matches played in India in the 2 years before
+     the auction, and strike rate in T20Is against India in the last 12 months (overseas players). Each is shrunk to
+     par with a prior of 30 balls (bat) or 60 balls (bowl), so a few balls do not make a big number.
 
 Rows: one row per player on an official register 2023-2026 that is linked to a master player. The sell chance is a
 logistic regression (label: sold at that auction). The price is quantile gradient boosting on the sold rows; the
@@ -39,6 +42,9 @@ GOOD_BASE_CR = 1.0
 STAR_BASE_CR = 1.5
 NEVER_YEARS = sell.NEVER_YEARS
 SR_PAR, ECON_PAR = 135.0, 8.2
+INDIA_TEAM = 157  # teams.team_id of India
+WINDOW_INDIA = 730
+BAT_PRIOR_BALLS, BOWL_PRIOR_BALLS = 30.0, 60.0
 
 DATA = Path(r"C:\Users\ipran\Downloads\crease-data\phase2\out\scouts")
 REGISTERS_CSV = DATA / "official_sites" / "official_auction_lists.csv"
@@ -51,6 +57,7 @@ SELL_FEATURES = [
     "log_prev_max", "log_last_decayed", "unsold_last", "called_unsold_last", "age", "age_34_plus",
     "log_alternatives", "log_good_in_role", "log_money_per_star", "log_money_per_player", "mega",
     "set_1_2", "set_3_6", "list_pos",
+    "india_sr_z", "india_econ_z", "v_india_sr_z", "log_v_india_matches",
 ]
 PRICE_FEATURES = SELL_FEATURES + ["role"]
 LABELS = {
@@ -69,7 +76,10 @@ LABELS = {
     "log_money_per_star": "money in the room per star player (inflation)",
     "log_money_per_player": "money in the room per player on the list", "mega": "mega auction",
     "set_1_2": "in the first 2 sets of the official list (marquee)", "set_3_6": "in sets 3-6 of the official list",
-    "list_pos": "place in the official list order", "role": "role",
+    "list_pos": "place in the official list order",
+    "india_sr_z": "strike rate in India, last 2 years", "india_econ_z": "economy in India, last 2 years",
+    "v_india_sr_z": "strike rate in T20Is against India, last 12 months",
+    "log_v_india_matches": "T20Is against India, last 12 months", "role": "role",
 }
 
 
@@ -99,6 +109,7 @@ class AuctionCtx:
     date: str  # first auction day, ISO
     money_cr: float  # all teams' purse left before the auction
     regs: list[Reg] = field(default_factory=list)
+    india: dict[int, np.ndarray] | None = None  # load_india(): None gives par values (tests, no warehouse)
 
 
 def _int(x: str | None) -> int:
@@ -172,6 +183,73 @@ def mark_unsold_last(regs: dict[int, list[Reg]], sold: dict[int, dict[int, float
 
 # ---------------------------------------------------------------- features
 
+# load_india() columns
+I_DATE, I_IN_INDIA, I_V_INDIA, I_SMAT, I_RUNS, I_BALLS, I_BOWL_BALLS, I_BOWL_RUNS, I_WKTS = range(9)
+INDIA_SQL = f"""
+SELECT pm.player_id, pm.match_date,
+       CASE WHEN v.country = 'India' THEN 1 ELSE 0 END AS in_india,
+       CASE WHEN co.short_name = 'T20I' AND {INDIA_TEAM} IN (m.team1_id, m.team2_id) AND pm.team_id <> {INDIA_TEAM}
+            THEN 1 ELSE 0 END AS v_india,
+       CASE WHEN co.short_name = 'SMAT' THEN 1 ELSE 0 END AS smat,
+       pm.bat_runs, pm.bat_balls, pm.bowl_balls, pm.bowl_runs, pm.bowl_wkts
+FROM core_player_match pm
+JOIN matches m ON m.match_id = pm.match_id
+JOIN competitions co ON co.competition_id = m.competition_id
+LEFT JOIN venues v ON v.venue_id = m.venue_id
+"""
+
+
+def load_india(wh) -> dict[int, np.ndarray]:
+    """Per player: rows of [date_ord, in India, T20I against India, SMAT, bat runs, bat balls, bowl balls,
+    bowl runs, wickets] (all T20 matches in the warehouse)."""
+    out: dict[int, list] = {}
+    for pid, d, *nums in wh.query(INDIA_SQL, max_rows=None, timeout_s=120).rows:
+        try:
+            o = dt.date.fromisoformat(str(d)[:10]).toordinal()
+        except ValueError:
+            continue
+        out.setdefault(int(pid), []).append([o, *[float(n or 0) for n in nums]])
+    return {p: np.array(v, dtype=float) for p, v in out.items()}
+
+
+def shrunk_sr(runs: float, balls: float) -> float:
+    return 100.0 * (runs + SR_PAR / 100.0 * BAT_PRIOR_BALLS) / (balls + BAT_PRIOR_BALLS)
+
+
+def shrunk_econ(runs: float, balls: float) -> float:
+    return 6.0 * (runs + ECON_PAR / 6.0 * BOWL_PRIOR_BALLS) / (balls + BOWL_PRIOR_BALLS)
+
+
+def india_facts(rows: np.ndarray | None, d: int) -> dict:
+    """Indian-conditions numbers before day d: in India (2 years) and T20Is against India (12 months)."""
+    f = {"india_runs": 0.0, "india_balls": 0.0, "india_bowl_balls": 0.0, "india_bowl_runs": 0.0, "india_wkts": 0.0,
+         "v_india_matches": 0, "v_india_runs": 0.0, "v_india_balls": 0.0}
+    if rows is None or not len(rows):
+        return f
+    before = rows[rows[:, I_DATE] < d]
+    ind = before[(before[:, I_IN_INDIA] == 1) & (before[:, I_DATE] >= d - WINDOW_INDIA)]
+    f["india_runs"], f["india_balls"] = float(ind[:, I_RUNS].sum()), float(ind[:, I_BALLS].sum())
+    f["india_bowl_balls"], f["india_bowl_runs"] = float(ind[:, I_BOWL_BALLS].sum()), float(ind[:, I_BOWL_RUNS].sum())
+    f["india_wkts"] = float(ind[:, I_WKTS].sum())
+    vi = before[(before[:, I_V_INDIA] == 1) & (before[:, I_DATE] >= d - WINDOW_FORM)]
+    f["v_india_matches"] = len(vi)
+    f["v_india_runs"], f["v_india_balls"] = float(vi[:, I_RUNS].sum()), float(vi[:, I_BALLS].sum())
+    return f
+
+
+def smat_facts(rows: np.ndarray | None, d: int) -> dict:
+    """SMAT (Indian domestic T20) in the 12 months before day d."""
+    f = {"smat_matches": 0, "smat_runs": 0.0, "smat_balls": 0.0, "smat_bowl_balls": 0.0, "smat_bowl_runs": 0.0,
+         "smat_wkts": 0.0}
+    if rows is None or not len(rows):
+        return f
+    s = rows[(rows[:, I_SMAT] == 1) & (rows[:, I_DATE] < d) & (rows[:, I_DATE] >= d - WINDOW_FORM)]
+    f["smat_matches"] = len(s)
+    for k, c in (("smat_runs", I_RUNS), ("smat_balls", I_BALLS), ("smat_bowl_balls", I_BOWL_BALLS),
+                 ("smat_bowl_runs", I_BOWL_RUNS), ("smat_wkts", I_WKTS)):
+        f[k] = float(s[:, c].sum())
+    return f
+
 def league_strength(h: val.History, date_text: str) -> dict[int, float]:
     """Per competition: share of player-matches in the 3 years before the date by players who also played IPL then."""
     d = dt.date.fromisoformat(date_text[:10]).toordinal()
@@ -236,6 +314,7 @@ def features(h: val.History, r: Reg, a: AuctionCtx, strength: dict[int, float], 
     years = NEVER_YEARS if f["ipl_last_season"] is None else min(NEVER_YEARS, a.season - f["ipl_last_season"])
     sr = 100.0 * f["w_runs"] / f["w_balls"] if f["w_balls"] >= 60 else None
     econ = 6.0 * f["w_bowl_runs"] / f["w_bowl_balls"] if f["w_bowl_balls"] >= 60 else None
+    ind = india_facts(a.india.get(r.player_id) if a.india and r.player_id is not None else None, d)
     stars = sum(1 for o in a.regs if o.base_cr >= STAR_BASE_CR)
     listed = max((o.list_sr_no or 0) for o in a.regs) or 1
     list_pos = (r.list_sr_no or listed) / listed
@@ -250,11 +329,15 @@ def features(h: val.History, r: Reg, a: AuctionCtx, strength: dict[int, float], 
            math.log(max(a.money_cr, 1.0) / max(len(a.regs), 1)), 1.0 if a.season in val.MEGA else 0.0,
            1.0 if r.set_no is not None and r.set_no <= 2 else 0.0,
            1.0 if r.set_no is not None and 3 <= r.set_no <= 6 else 0.0, list_pos,
+           (shrunk_sr(ind["india_runs"], ind["india_balls"]) - SR_PAR) / 20.0,
+           ECON_PAR - shrunk_econ(ind["india_bowl_runs"], ind["india_bowl_balls"]),
+           (shrunk_sr(ind["v_india_runs"], ind["v_india_balls"]) - SR_PAR) / 20.0,
+           math.log1p(ind["v_india_matches"]),
            float(val.ROLE_CODE[r.role])]
     facts = {**f, "age": round(age, 1), "years_since_ipl": years, "prev_max_cr": prev_max,
              "last_price_decayed_cr": round(decayed, 2), "w_sr_1y": round(sr, 1) if sr else None,
              "w_econ_1y": round(econ, 2) if econ else None, "alternatives": alt, "good_in_role": good_in_role,
-             "stars": stars}
+             "stars": stars, **ind}
     return np.array(vec, dtype=float), facts
 
 
