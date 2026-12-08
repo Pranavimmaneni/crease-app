@@ -5,6 +5,7 @@
 // Text from the AI is shown as plain text.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { readStream } from '../gameplan/types'
+import { Badge, InfoTip } from '../ui'
 
 export interface ChatQuota { used: number; limit: number | null; left: number | null }
 interface DiffPick { player_id: number; name: string; need: string; tier: string; max_bid_cr: number; from?: string; to?: string }
@@ -175,12 +176,15 @@ export default function PlanChat({
   return (
     <section className="mt-6 bg-surface p-4" aria-labelledby="chat-title">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="chat-title" className="display text-[28px] uppercase">
+        <h2 id="chat-title" className="display flex items-center text-[28px] uppercase">
           Talk to your plan
+          <InfoTip label="Plan chat">
+            Ask about the plan or the pool, or ask for a change. Code checks every answer and every new plan. A change
+            that breaks the purse, the slots or the overseas slots is not made.
+          </InfoTip>
         </h2>
-        {left != null && <span className="text-[12px] text-muted">{left} turns left today</span>}
+        {left != null && <Badge tone="data">{left} turns left today</Badge>}
       </div>
-      <p className="mt-1 text-[13px] text-muted">Ask about the plan or the pool, or ask for a change. Code checks every answer and new plan.</p>
       {turns.length > 0 && <ol className="mt-2 divide-y divide-line">{turns.map((t, i) => <TurnView key={i} t={t} />)}</ol>}
       <form
         className="mt-3 flex flex-col gap-2 sm:flex-row"

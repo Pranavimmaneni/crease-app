@@ -27,7 +27,9 @@ import { ReportCard } from '../auction/report'
 import { Feed, PlayerCard, Rivals, SoldBanner, WarRoom } from '../auction/ui'
 import { getFresh, postJson, useApi } from '../lib/api'
 import { useAuth } from '../lib/auth'
-import { Empty, ErrorBox, Loading, Page, Tag } from '../components/ui'
+import { Empty, ErrorBox, Loading, Page } from '../components/ui'
+import { Badge, Details, InfoTip } from '../ui'
+import { PURSE, PurseBars, SlotLegend, SlotPips } from '../auction/charts'
 
 interface StateTeam extends TeamInit {
   plan_status: 'reviewed' | 'draft' | 'none'
@@ -81,62 +83,63 @@ function Setup({ data, onStart }: { data: AuctionData; onStart: (team: string | 
   const [seed] = useState(() => Math.floor(Math.random() * 1_000_000))
   const card = data.pool.model_card
   const assistantOn = !!useApi<{ on: boolean }>('/api/auction/assistant').data?.on
+  const top = Math.max(...data.teams.map((t) => t.purse_cr), 1)
   return (
     <Page className="py-6">
       <p className="label text-[11px] text-volt">Mock IPL 2027 auction</p>
       <h1 className="display mt-2 text-[44px] uppercase lg:text-[80px]">Pick your franchise</h1>
-      <p className="mt-3 max-w-[760px] text-[15px] text-muted">
-        You bid for one team. The other 9 are AI teams. Each AI team builds a shortlist for the gaps in its retained
-        squad, watches which rivals need the same players and how much purse they have, and says why it bids, drops
-        out or buys. A player the market does not want (no recent IPL, unsold last time, age) usually gets no bid. The
-        AI bids come from code in your browser, so an auction costs nothing.
+      <p className="mt-2 flex items-center text-[15px] text-muted">
+        You bid for one team. 9 AI teams bid against you.
+        <InfoTip label="How the AI teams bid">
+          Each AI team builds a shortlist for the gaps in its retained squad, watches which rivals need the same players
+          and how much purse they have, and says why it bids, drops out or buys. A player the market does not want (no
+          recent IPL, unsold last time, age) usually gets no bid. The AI bids come from code in your browser, so an
+          auction costs nothing.
+        </InfoTip>
       </p>
-      <div className="mt-4 flex flex-wrap gap-2">
-        {data.pool.derived && <Tag>{data.pool.label}</Tag>}
-        <Tag tone="green">{data.players.length} players in the pool</Tag>
-        <Tag tone="green">AI teams plan from their gaps, purse per slot and rivals</Tag>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {data.pool.derived && <Badge tone="estimate">{data.pool.label}</Badge>}
+        <Badge tone="data">{data.players.length} players in the pool</Badge>
         <Link to="/auction/proof" className="label inline-flex h-7 items-center border border-line-strong px-2 text-[10px] hover:bg-line">
-          Does the AI work? See 200 test auctions
+          200 test auctions
         </Link>
         {assistantOn && (
           <Link to="/auction/plan" className="label inline-flex h-7 items-center bg-volt px-2 text-[10px] text-ink">
-            Plan your auction with AI →
+            Plan with AI →
           </Link>
         )}
       </div>
 
-      <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+        <span className="label text-[10px]">Purse ₹ cr · open slots</span>
+        <SlotLegend />
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
         {data.teams.map((t) => (
           <button
             key={t.team}
             onClick={() => setTeam(t.team)}
             aria-pressed={team === t.team}
-            className={`p-4 text-left ${team === t.team ? 'bg-volt text-ink' : 'bg-surface hover:bg-line'}`}
+            aria-label={`${t.name}: purse ₹${t.purse_cr} cr, ${t.slots} slots, ${t.overseas_slots} overseas`}
+            title={t.name}
+            className={`p-3 text-left ${team === t.team ? 'bg-volt text-ink' : 'bg-surface hover:bg-line'}`}
           >
-            <p className="display text-[34px] uppercase">{t.team}</p>
-            <p className="text-[13px] font-semibold">{t.name}</p>
-            <dl className="mt-3 grid grid-cols-3 gap-1 text-[12px]">
-              <div>
-                <dt className="label text-[9px] opacity-70">Purse</dt>
-                <dd className="font-bold">₹{t.purse_cr}</dd>
-              </div>
-              <div>
-                <dt className="label text-[9px] opacity-70">Slots</dt>
-                <dd className="font-bold">{t.slots}</dd>
-              </div>
-              <div>
-                <dt className="label text-[9px] opacity-70">Overseas</dt>
-                <dd className="font-bold">{t.overseas_slots}</dd>
-              </div>
-            </dl>
+            <span className="flex items-baseline justify-between gap-2">
+              <span className="display text-[30px] uppercase">{t.team}</span>
+              <span className="text-[13px] font-bold">₹{t.purse_cr}</span>
+            </span>
+            <span aria-hidden="true" className="mt-1 block h-1 bg-line">
+              <span className="block h-full rounded-r" style={{ width: `${(100 * t.purse_cr) / top}%`, background: team === t.team ? 'currentColor' : PURSE }} />
+            </span>
+            <SlotPips slots={t.slots} overseas={t.overseas_slots} />
           </button>
         ))}
       </div>
 
-      <div className="mt-6 flex flex-wrap items-end gap-4">
+      <div className="mt-4 flex flex-wrap items-end gap-3">
         <fieldset>
-          <legend className="label text-[11px] text-muted">Time for each lot</legend>
-          <div className="mt-2 flex gap-1">
+          <legend className="label text-[10px] text-muted">Lot timer</legend>
+          <div className="mt-1 flex gap-1">
             {data.rules.lot_seconds.map((s) => (
               <button
                 key={s}
@@ -162,13 +165,11 @@ function Setup({ data, onStart }: { data: AuctionData; onStart: (team: string | 
         >
           Watch the AI teams only
         </button>
-        <p className="text-xs text-muted">Seed {seed}. The same seed gives the same AI behaviour.</p>
       </div>
 
-      <section className="mt-8 grid gap-4 lg:grid-cols-2">
-        <div className="bg-surface p-4 text-sm">
-          <h2 className="label text-[11px]">Rules</h2>
-          <ul className="mt-2 list-disc space-y-1 pl-5 text-muted">
+      <div className="mt-6">
+        <Details summary="Rules">
+          <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
             <li>
               Squad of {data.rules.squad_min} to {data.rules.squad_max} players, at most {data.rules.overseas_max} overseas.
             </li>
@@ -182,20 +183,20 @@ function Setup({ data, onStart }: { data: AuctionData; onStart: (team: string | 
                 : 'Lots come in sets that Crease makes: the 12 players with the highest middle price first, then sets by capped status and role.'}
             </li>
             <li>About {LIVE_LOTS} lots run live. The rest are simulated quickly; press "Jump in" to bid on any of them.</li>
+            <li>Seed {seed}. The same seed gives the same AI behaviour.</li>
           </ul>
-        </div>
+        </Details>
         {card && (
-          <div className="bg-surface p-4 text-sm">
-            <h2 className="label text-[11px]">Price bands</h2>
-            <p className="mt-2 text-muted">
+          <Details summary="Price bands">
+            <p className="text-sm text-muted">
               Each player has a P10-P90 price band from a model trained on IPL sales ({card.train}) and tested on{' '}
               {card.test}. On the test sales the middle error was ₹{card.median_ae_cr} cr, the rank correlation{' '}
               {card.spearman}, and {Math.round(card.band_coverage_p10_p90 * 100)}% of prices were inside the band. Prices
               are ranges, not promises.
             </p>
-          </div>
+          </Details>
         )}
-      </section>
+      </div>
       <SavedRuns />
     </Page>
   )
@@ -557,17 +558,11 @@ function Live({ data, team, seconds, seed, onDone }: {
             </div>
           ) : (
             <div className="bg-surface p-4">
-              <p className="label text-[10px] text-volt">Watching</p>
-              <p className="mt-1 text-sm">
-                The 10 AI teams bid alone. Each bid shows the team's reason; a team's limit shows when it drops out. A
-                lot closes {seconds} s after the last bid.
-              </p>
+              <p className="label text-[10px] text-volt">Watching · AI teams only</p>
+              <p className="mt-1 text-sm">A lot closes {seconds} s after the last bid.</p>
             </div>
           )}
-          <div>
-            <h3 className="label text-[11px]">All teams</h3>
-            <TeamTable a={a} />
-          </div>
+          <PurseBars a={a} table={<TeamTable a={a} />} />
           <div>
             <h3 className="label text-[11px]">Last lots</h3>
             <Ticker results={a.results} />
