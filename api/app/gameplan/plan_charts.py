@@ -191,7 +191,8 @@ def _order_and_hide_low(spec: dict, chart: dict) -> None:
             f = (enc.get(ch) or {}).get("field")
             if f in order:
                 enc[ch]["sort"] = list(order[f])
-        if chart["kind"] == "heatmap" and chart.get("sample") and "text" in enc:
+        # W-v4-1: P's spec.py (5b1e00f) can make this condition itself; a condition in a condition shows no value.
+        if chart["kind"] == "heatmap" and chart.get("sample") and "text" in enc and "condition" not in enc["text"]:
             enc["text"] = {"condition": {"test": "!datum._low", **enc["text"]}, "value": ""}
 
 

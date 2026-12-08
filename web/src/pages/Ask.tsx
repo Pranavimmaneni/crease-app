@@ -89,11 +89,8 @@ function BallStrip({ breakdown }: { breakdown: NonNullable<AskResult['breakdown'
     ['W', `Out ${c.out}`],
   ]
   return (
-    <section className="mt-8">
+    <section>
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <h2 className="display text-[26px] uppercase lg:text-[40px]">
-          {breakdown.sequence ? `All ${num(breakdown.balls)} balls, in order` : `${num(breakdown.balls)} balls`}
-        </h2>
         <ul className="flex flex-wrap gap-3 text-xs">
           {legend.map(([code, text]) => (
             <li key={code} className="flex items-center gap-1">
@@ -116,7 +113,7 @@ function BallStrip({ breakdown }: { breakdown: NonNullable<AskResult['breakdown'
       ) : (
         <p className="mt-2 text-sm text-muted">Too many balls to draw one by one. The counts are above.</p>
       )}
-      <p className="mt-2 text-xs text-muted">Read left to right like a scorebook. {breakdown.innings} innings.</p>
+      <p className="mt-2 text-xs text-muted">In order, like a scorebook. {breakdown.innings} innings.</p>
     </section>
   )
 }
@@ -179,11 +176,11 @@ function ModeChips({ result }: { result: AskResult }) {
 }
 
 /** The labels on the summary card: sample size, low sample, checked, coverage (method text in an InfoTip). */
-function AnswerBadges({ result }: { result: AskResult }) {
+function AnswerBadges({ result, ballsShown }: { result: AskResult; ballsShown: boolean }) {
   const balls = result.sample_balls
   return (
     <>
-      {balls !== null && balls !== undefined && (
+      {balls !== null && balls !== undefined && !ballsShown && (
         <Badge tone="data" title={result.sample_matches ? `${num(result.sample_matches)} matches` : undefined}>
           {num(balls)} balls
         </Badge>
@@ -207,11 +204,14 @@ function summaryStats(result: AskResult): Stat[] {
   if (result.big_value) stats.push({ value: result.big_value, label: result.big_label || 'Answer' })
   if (result.compare_value) stats.push({ value: result.compare_value, label: result.compare_label })
   if (result.rows.length === 1) {
-    result.columns.forEach((c, i) => {
+    const rate = (c: string) => /(strike_rate|^sr$|economy|average|avg|_pct$|^pct$|rate$)/.test(c)
+    const cols = result.columns.map((c, i) => [c, i] as const)
+    // a rate first (the answer to most questions), then the counts in column order
+    for (const [c, i] of [...cols.filter(([c]) => rate(c)), ...cols.filter(([c]) => !rate(c))]) {
       const v = result.rows[0][i]
-      if (typeof v !== 'number' || /(^|_)(id|season)$/.test(c) || c === result.big_column || c === result.compare_column) return
+      if (typeof v !== 'number' || /(^|_)(id|season)$/.test(c) || c === result.big_column || c === result.compare_column) continue
       stats.push({ value: Number.isInteger(v) ? num(v) : String(v), label: c.replace(/_/g, ' ') })
-    })
+    }
   }
   return stats.slice(0, 3)
 }
@@ -221,6 +221,13 @@ function Answer({ result }: { result: AskAnswer }) {
   const [copied, setCopied] = useState(false)
   const stats = summaryStats(result)
   const many = result.rows.length > 1
+  // The summary card has 1 sentence (U1). The other sentences of the answer are one tap away.
+  const [first, ...more] = (result.sentence || '').split(/(?<=[.!?])\s+(?=[A-Z])/)
+  // With numbers on the card, a long sentence (over 30 words; template sentences are at most 25) goes behind
+  // "Full answer" (U1: 1 short sentence on the summary card).
+  const cardSentence = stats.length && first.split(/\s+/).length > 30 ? '' : first
+  const fullHidden = more.length > 0 || (!!first && !cardSentence)
+  const ballsShown = stats.some((s) => /ball/i.test(s.label))
   const flag = async () => {
     if (!result.query_id) return
     await postJson(`/api/ask/${result.query_id}/flag`)
@@ -230,6 +237,25 @@ function Answer({ result }: { result: AskAnswer }) {
     await navigator.clipboard?.writeText(window.location.href)
     setCopied(true)
   }
+  // Small text actions: in "How we got this" when there is SQL (U1: one main action on the card).
+  const actions = (
+    <div className="mt-2 flex flex-wrap gap-1">
+      {result.can_export && result.query_id && (
+        <a href={`/api/ask/${result.query_id}/export.csv`} className="label flex min-h-11 items-center px-2 text-[10px] underline-offset-4 hover:underline">
+          Download CSV
+        </a>
+      )}
+      {result.query_id && (
+        <button
+          onClick={flag}
+          disabled={flagged}
+          className="label min-h-11 px-2 text-[10px] underline-offset-4 hover:underline disabled:opacity-60"
+        >
+          {flagged ? 'Thanks. An admin will check it.' : 'Wrong answer? Tell us'}
+        </button>
+      )}
+    </div>
+  )
   return (
     <Page className="py-4 lg:py-8">
       <h1 className="sr-only">{result.title || result.question}</h1>
@@ -237,8 +263,8 @@ function Answer({ result }: { result: AskAnswer }) {
         tone="blue"
         kicker={ROUTE_LABEL[result.route]}
         stats={stats.length ? (stats as [Stat] | [Stat, Stat] | [Stat, Stat, Stat]) : undefined}
-        sentence={result.sentence || undefined}
-        badges={<AnswerBadges result={result} />}
+        sentence={cardSentence || undefined}
+        badges={<AnswerBadges result={result} ballsShown={ballsShown} />}
         action={
           <button onClick={copy} className="display h-12 bg-white px-5 text-[20px] text-ink uppercase">
             {copied ? 'Link copied' : 'Copy link'}
@@ -255,8 +281,17 @@ function Answer({ result }: { result: AskAnswer }) {
           </div>
         </section>
       )}
-      {result.breakdown && result.breakdown.balls > 0 && <BallStrip breakdown={result.breakdown} />}
       <div className="mt-6">
+        {fullHidden && (
+          <Details summary="Full answer">
+            <p className="text-[15px] leading-snug">{result.sentence}</p>
+          </Details>
+        )}
+        {result.breakdown && result.breakdown.balls > 0 && (
+          <Details summary={`All ${num(result.breakdown.balls)} balls`}>
+            <BallStrip breakdown={result.breakdown} />
+          </Details>
+        )}
         {result.chart && many && (
           <Details summary="Full result" count={result.row_count}>
             <ResultTable result={result} />
@@ -294,24 +329,10 @@ function Answer({ result }: { result: AskAnswer }) {
                 <pre className="scroll-x mt-2 bg-black p-4 font-mono text-[12px] whitespace-pre-wrap text-paper">{result.balls_sql}</pre>
               </>
             )}
+            {actions}
           </Details>
         )}
-      </div>
-      <div className="mt-2 flex flex-wrap gap-1">
-        {result.can_export && result.query_id && (
-          <a href={`/api/ask/${result.query_id}/export.csv`} className="label flex min-h-11 items-center px-2 text-[10px] underline-offset-4 hover:underline">
-            Download CSV
-          </a>
-        )}
-        {result.query_id && (
-          <button
-            onClick={flag}
-            disabled={flagged}
-            className="label min-h-11 px-2 text-[10px] underline-offset-4 hover:underline disabled:opacity-60"
-          >
-            {flagged ? 'Thanks. An admin will check it.' : 'Wrong answer? Tell us'}
-          </button>
-        )}
+        {!result.sql && actions}
       </div>
     </Page>
   )
