@@ -220,6 +220,8 @@ def test_route_streams_the_pack_then_a_counted_section(route_api, monkeypatch, p
                         lambda: FakeProvider([[("submit_plan", _body(pack, templates))]]))
     events = [e for e in _post_player(api) if e["stage"] != "wait"]
     assert [e["stage"] for e in events] == ["pack", "writing", "plan"]
+    assert [c["id"] for c in events[0]["charts"]["charts"]] == [  # A-2: 4 code-made charts with the pack
+        "pp_chart:kind_phase", "pp_chart:outs_by_kind", "pp_chart:zones", "pp_chart:venue_par"]
     assert events[0]["competition"] == "T20I" and events[0]["pack"]["sections"]["1_snapshot"]["total"]["balls"]
     plan = events[-1]
     assert plan["counted"] is True and plan["model_used"] is True and len(plan["section6"]["items"]) == 5

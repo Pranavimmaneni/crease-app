@@ -244,3 +244,32 @@ def viz_fields(chart: dict) -> list[str]:
     if sample:
         out.append(sample)
     return list(dict.fromkeys(out))
+
+
+def spec_for(columns: list[str], rows: list[list], *, sql: str | None = None, title: str | None = None,
+             as_of=None) -> dict | None:
+    """A-1: the Vega-Lite spec for an Ask answer (P-1 app.viz.spec), or None (the page shows the table only).
+    2 checks: every chart value is in a SQL row (check above), and P's check.py on the spec."""
+    chart = chart_for(columns, rows, sql=sql)
+    if chart is None or check(chart, columns, rows):
+        return None
+    from app.viz import spec  # Altair loads only when a chart is made
+
+    from app.viz.rules import SAMPLE_COLUMNS
+
+    fields = viz_fields(chart)
+    records = [{f: r.get(f) for f in fields} for r in chart["rows"]]
+    labels = None
+    value = (chart["roles"].get("value") or {}).get("field")
+    if value and value.lower() in SAMPLE_COLUMNS:  # "fastest fifty": balls is the answer, not the sample size
+        shown = f"{value}_value"
+        records = [{(shown if k == value else k): v for k, v in r.items()} for r in records]
+        fields = [shown if f == value else f for f in fields]
+        labels = {shown: _title(value)}
+    out, _why = spec.make(records, kind=chart["kind"], title=title, fields=fields, labels=labels, as_of=as_of)
+    if out is None:
+        return None
+    if chart.get("note"):
+        meta = out["usermeta"]["crease"]
+        meta["caption"] = " · ".join(p for p in (meta["caption"], chart["note"].capitalize() + ".") if p)
+    return out

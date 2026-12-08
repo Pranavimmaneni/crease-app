@@ -4,7 +4,7 @@
 1. heatmap: strike rate by bowler kind x phase (all T20 column). Under 30 balls the pack has no rate: the cell is
    hollow and shows counts only.
 2. bar: his outs by bowler kind (counts, never rates).
-3. grouped bar: his run share by wagon zone, pace v spin ("from N balls with location data").
+3. heatmap: his run share by wagon zone, pace v spin ("from N balls with location data").
 4. line: first-innings par at the venue by year (T20I and all T20 in the last 5 years).
 1 more chart for Details: strike rate by length.
 
@@ -80,10 +80,9 @@ def zones_bar(pack: dict) -> dict | None:
             sources.append({k: base + [k] for k in ("run_share_pct", "balls", "runs")})
     if not rows:
         return None  # 0 balls with location data: the page shows the empty state
-    return {"id": "pp_chart:zones", "kind": "bar", "title": "Where his runs go: pace v spin",
-            "roles": {"category": _field("zone", "Zone", "nominal"),
-                      "value": _field("run_share_pct", "Share of his runs (%)", "quantitative"),
-                      "series": _field("bowling", "Bowling", "nominal")},
+    return {"id": "pp_chart:zones", "kind": "heatmap", "title": "Where his runs go: pace v spin",
+            "roles": {"y": _field("zone", "Zone", "nominal"), "x": _field("bowling", "Bowling", "nominal"),
+                      "value": _field("run_share_pct", "Share of his runs (%)", "quantitative")},
             "order": {"zone": [zone["name"] for zone in (z.get("pace") or z.get("spin") or {}).get("zones", [])]},
             "tooltip": ["balls", "runs"],
             "caption": "; ".join(labels), "evidence_id": z["evidence_id"], "rows": rows, "sources": sources}
@@ -171,3 +170,26 @@ def check(chart: dict, pack: dict) -> list[str]:
                 and row["low_sample"] != (row[sample] < LOW_SAMPLE):
             problems.append(f"{chart['id']} row {i}: low_sample does not follow {sample}")
     return problems
+
+
+def specs(pack: dict) -> dict:
+    """A-2: Vega-Lite specs (P-1 app.viz.spec) for the charts that pass both checks: every number is its pack cell
+    (check above) and P's check.py on the spec. {"charts": [{"id", "title", "caption", "spec"}], "more": [...]}."""
+    from app.ask.chart_data import viz_fields
+    from app.viz import spec as viz
+
+    def one(chart: dict) -> dict | None:
+        if check(chart, pack):
+            return None
+        fields = viz_fields(chart)
+        records = [{f: r.get(f) for f in fields} for r in chart["rows"]]
+        labels = {f: chart["roles"][r]["title"] for r in chart["roles"] for f in [chart["roles"][r]["field"]]}
+        out, _why = viz.make(records, kind=chart["kind"], fields=fields, labels=labels)
+        if out is None:
+            return None
+        meta = out["usermeta"]["crease"]
+        meta["caption"] = " · ".join(p for p in (chart.get("caption"), meta["caption"]) if p)
+        return {"id": chart["id"], "title": chart["title"], "spec": out}
+
+    data = plan_charts(pack)
+    return {k: [s for s in (one(c) for c in data[k]) if s] for k in ("charts", "more")}

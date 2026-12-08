@@ -1,18 +1,25 @@
-// Ask answer page (F7): big number + one sentence + result table (up to 20 rows) + the SQL used.
+// Ask answer page (F7; plan v4 A-1, A-3): a summary card (at most 3 numbers, the sentence, badges, 1 action),
+// a chart above the table when the rows fit a chart rule, and the rest (table, sources, SQL) behind Details.
 // The answer sentence is model output: it is shown as plain text, never as HTML.
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocation, Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { postJson, type AskResult } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { num } from '../lib/format'
-import { Empty, Loading, Page, Tag } from '../components/ui'
+import { Empty, Loading, Page } from '../components/ui'
+import { Badge, Details, InfoTip, ShowMore, SummaryCard, type Stat } from '../ui'
+import Chart from '../charts/Chart'
+import type { ChartSpec } from '../charts/chartData'
+
+/** The Ask reply with the A-1 chart (code-made from the SQL rows; null when no chart rule fits). */
+type AskAnswer = AskResult & { chart?: ChartSpec | null }
 
 export const CHIPS = ['Fastest at the death', 'Who gets Kohli out?', 'Chasing at Wankhede']
 
 const ROUTE_LABEL: Record<AskResult['route'], string> = {
-  saved: 'Saved answer · no login needed',
-  template: 'Popular question · no login needed',
-  model: 'New question · answered by Ask',
+  saved: 'Saved answer',
+  template: 'Popular question',
+  model: 'Answered by Ask',
   none: 'New question',
 }
 
@@ -118,9 +125,8 @@ function ResultTable({ result }: { result: AskResult }) {
   const keep = result.columns.map((c, i) => [c, i] as const).filter(([c]) => !/(^|_)id$/.test(c))
   if (result.rows.length < 2) return null
   return (
-    <section className="mt-8">
-      <h2 className="display text-[26px] uppercase lg:text-[32px]">The full result</h2>
-      <div className="scroll-x mt-3">
+    <div>
+      <div className="scroll-x">
         <table className="w-full min-w-[480px] text-left text-sm">
           <thead className="label text-[10px] text-muted">
             <tr>
@@ -143,7 +149,7 @@ function ResultTable({ result }: { result: AskResult }) {
       {result.row_count > result.rows.length && (
         <p className="mt-2 text-xs text-muted">Showing {result.rows.length} of {result.row_count} rows.</p>
       )}
-    </section>
+    </div>
   )
 }
 
@@ -172,65 +178,49 @@ function ModeChips({ result }: { result: AskResult }) {
   )
 }
 
-/** Sample, coverage note, checks and citations under the answer sentence. */
-function AnswerFacts({ result }: { result: AskResult }) {
+/** The labels on the summary card: sample size, low sample, checked, coverage (method text in an InfoTip). */
+function AnswerBadges({ result }: { result: AskResult }) {
+  const balls = result.sample_balls
   return (
-    <div className="mt-4 max-w-[820px] space-y-3">
-      <div className="flex flex-wrap gap-2">
-        {result.sample_balls !== null && result.sample_balls !== undefined && (
-          <Tag tone="green">
-            Sample: {num(result.sample_balls)} balls{result.sample_matches ? `, ${num(result.sample_matches)} matches` : ''}
-          </Tag>
-        )}
-        {result.sample_balls !== null && result.sample_balls !== undefined && result.sample_balls < 30 && <Tag>Low sample</Tag>}
-        {result.checked && <Tag tone="green">Every number checked against the data</Tag>}
-        {result.mode === 'text' && <Tag>From match stories and rules</Tag>}
-      </div>
+    <>
+      {balls !== null && balls !== undefined && (
+        <Badge tone="data" title={result.sample_matches ? `${num(result.sample_matches)} matches` : undefined}>
+          {num(balls)} balls
+        </Badge>
+      )}
+      {balls !== null && balls !== undefined && balls < 30 && <Badge tone="low">Low sample</Badge>}
+      {result.checked && <Badge tone="good">Checked</Badge>}
+      {result.mode === 'text' && <Badge tone="info">Match stories</Badge>}
       {result.coverage_note && (
-        <p role="note" className="border-l-4 border-amber pl-3 text-sm text-paper">
-          {result.coverage_note}
-        </p>
+        <span className="inline-flex items-center">
+          <Badge tone="warn">Coverage</Badge>
+          <InfoTip label="Coverage">{result.coverage_note}</InfoTip>
+        </span>
       )}
-      {result.citations?.length > 0 && (
-        <section>
-          <h2 className="label text-[11px]">Sources</h2>
-          <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm">
-            {result.citations.map((c, i) => (
-              <li key={i}>
-                {c.url ? (
-                  <a href={c.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-volt">
-                    {c.label}
-                  </a>
-                ) : (
-                  c.label
-                )}{' '}
-                <span className="text-xs text-muted">({c.licence})</span>
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
-      {result.balls_sql && (
-        <details className="bg-surface p-3 text-sm">
-          <summary className="label cursor-pointer text-[11px]">Analyst: the SQL behind the sample</summary>
-          <pre className="scroll-x mt-2 font-mono text-[12px] whitespace-pre-wrap">{result.balls_sql}</pre>
-        </details>
-      )}
-      <ModeChips result={result} />
-    </div>
+    </>
   )
 }
 
-function Answer({ result }: { result: AskResult }) {
+/** Up to 3 numbers for the summary card: the big value, the compare value, then the one-row extras. */
+function summaryStats(result: AskResult): Stat[] {
+  const stats: Stat[] = []
+  if (result.big_value) stats.push({ value: result.big_value, label: result.big_label || 'Answer' })
+  if (result.compare_value) stats.push({ value: result.compare_value, label: result.compare_label })
+  if (result.rows.length === 1) {
+    result.columns.forEach((c, i) => {
+      const v = result.rows[0][i]
+      if (typeof v !== 'number' || /(^|_)(id|season)$/.test(c) || c === result.big_column || c === result.compare_column) return
+      stats.push({ value: Number.isInteger(v) ? num(v) : String(v), label: c.replace(/_/g, ' ') })
+    })
+  }
+  return stats.slice(0, 3)
+}
+
+function Answer({ result }: { result: AskAnswer }) {
   const [flagged, setFlagged] = useState(false)
   const [copied, setCopied] = useState(false)
-  const one = result.rows.length === 1
-  const extras = one
-    ? result.columns
-        .map((c, i) => [c, result.rows[0][i]] as const)
-        .filter(([c, v]) => typeof v === 'number' && !/(^|_)(id|season)$/.test(c) && c !== result.big_column && c !== result.compare_column)
-        .slice(0, 5)
-    : []
+  const stats = summaryStats(result)
+  const many = result.rows.length > 1
   const flag = async () => {
     if (!result.query_id) return
     await postJson(`/api/ask/${result.query_id}/flag`)
@@ -241,77 +231,89 @@ function Answer({ result }: { result: AskResult }) {
     setCopied(true)
   }
   return (
-    <>
-      <section className="relative overflow-hidden bg-blue">
-        <Page className="relative py-6 lg:py-12">
-          <p className="label text-[11px] text-white/80">{ROUTE_LABEL[result.route]}</p>
-          <p className="mt-2 text-[17px] font-semibold lg:text-[20px]">{result.question}</p>
-          {result.title !== result.question && (
-            <h1 className="display mt-3 text-[48px] uppercase lg:text-[96px]">{result.title}</h1>
-          )}
-          {result.big_value && (
-            <div className="mt-5 flex flex-wrap gap-3">
-              <div className="bg-volt px-5 py-4 text-ink">
-                <p className="label text-[11px]">{result.big_label}</p>
-                <p className="display text-[72px] lg:text-[112px]">{result.big_value}</p>
-              </div>
-              {result.compare_value && (
-                <div className="self-end bg-white px-5 py-4 text-ink">
-                  <p className="label text-[11px]">{result.compare_label}</p>
-                  <p className="display text-[40px] lg:text-[60px]">{result.compare_value}</p>
-                </div>
-              )}
-            </div>
-          )}
-        </Page>
-      </section>
-      {extras.length > 0 && (
-        <dl className="scroll-x flex bg-ink">
-          {extras.map(([c, v]) => (
-            <div key={c} className="flex shrink-0 items-baseline gap-2 border-r-2 border-volt px-4 py-3 last:border-r-0 lg:px-6">
-              <dd className="display text-[30px] lg:text-[40px]">{Number.isInteger(v) ? num(v as number) : String(v)}</dd>
-              <dt className="label text-[10px] text-muted">{c.replace(/_/g, ' ')}</dt>
-            </div>
-          ))}
-        </dl>
-      )}
-      <Page className="py-6">
-        {result.sentence && <p className="max-w-[820px] text-[18px] leading-snug lg:text-[24px]">{result.sentence}</p>}
-        <AnswerFacts result={result} />
-        {result.breakdown && result.breakdown.balls > 0 && <BallStrip breakdown={result.breakdown} />}
-        <ResultTable result={result} />
-        {result.sql && (
-          <section className="mt-8 bg-surface p-4 lg:p-6">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="label text-[11px]">How we got this · read-only</h2>
-              <p className="text-xs text-muted">Ran as crease_ask (read-only) in {result.ms} ms</p>
-            </div>
-            <pre className="scroll-x mt-3 bg-black p-4 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-paper">
-              {result.sql}
-            </pre>
-          </section>
-        )}
-        <div className="mt-4 flex flex-wrap gap-2">
+    <Page className="py-4 lg:py-8">
+      <h1 className="sr-only">{result.title || result.question}</h1>
+      <SummaryCard
+        tone="blue"
+        kicker={ROUTE_LABEL[result.route]}
+        stats={stats.length ? (stats as [Stat] | [Stat, Stat] | [Stat, Stat, Stat]) : undefined}
+        sentence={result.sentence || undefined}
+        badges={<AnswerBadges result={result} />}
+        action={
           <button onClick={copy} className="display h-12 bg-white px-5 text-[20px] text-ink uppercase">
             {copied ? 'Link copied' : 'Copy link'}
           </button>
-          {result.can_export && result.query_id && (
-            <a href={`/api/ask/${result.query_id}/export.csv`} className="label flex h-12 items-center border border-paper px-4 text-[12px]">
-              Download CSV
-            </a>
-          )}
-          {result.query_id && (
-            <button
-              onClick={flag}
-              disabled={flagged}
-              className="h-12 border border-paper px-5 text-sm font-semibold disabled:opacity-60"
-            >
-              {flagged ? 'Thanks. An admin will check it.' : 'Wrong answer? Tell us'}
-            </button>
-          )}
-        </div>
-      </Page>
-    </>
+        }
+      />
+      <ModeChips result={result} />
+      {result.chart && <Chart spec={result.chart} title="" className="mt-4" />}
+      {!result.chart && many && (
+        <section className="mt-6">
+          <h2 className="label text-[11px]">The full result</h2>
+          <div className="mt-2">
+            <ResultTable result={result} />
+          </div>
+        </section>
+      )}
+      {result.breakdown && result.breakdown.balls > 0 && <BallStrip breakdown={result.breakdown} />}
+      <div className="mt-6">
+        {result.chart && many && (
+          <Details summary="Full result" count={result.row_count}>
+            <ResultTable result={result} />
+          </Details>
+        )}
+        {result.citations?.length > 0 && (
+          <Details summary="Sources" count={result.citations.length}>
+            <ShowMore
+              items={result.citations}
+              className="list-decimal space-y-1 pl-5 text-sm"
+              render={(c) => (
+                <>
+                  {c.url ? (
+                    <a href={c.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-volt">
+                      {c.label}
+                    </a>
+                  ) : (
+                    c.label
+                  )}{' '}
+                  <span className="text-xs text-muted">({c.licence})</span>
+                </>
+              )}
+            />
+          </Details>
+        )}
+        {result.sql && (
+          <Details summary="How we got this">
+            <p className="text-xs text-muted">Ran as crease_ask (read-only) in {result.ms} ms</p>
+            <pre className="scroll-x mt-2 bg-black p-4 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-paper">
+              {result.sql}
+            </pre>
+            {result.balls_sql && (
+              <>
+                <p className="label mt-3 text-[10px] text-muted">Analyst: the SQL behind the sample</p>
+                <pre className="scroll-x mt-2 bg-black p-4 font-mono text-[12px] whitespace-pre-wrap text-paper">{result.balls_sql}</pre>
+              </>
+            )}
+          </Details>
+        )}
+      </div>
+      <div className="mt-2 flex flex-wrap gap-1">
+        {result.can_export && result.query_id && (
+          <a href={`/api/ask/${result.query_id}/export.csv`} className="label flex min-h-11 items-center px-2 text-[10px] underline-offset-4 hover:underline">
+            Download CSV
+          </a>
+        )}
+        {result.query_id && (
+          <button
+            onClick={flag}
+            disabled={flagged}
+            className="label min-h-11 px-2 text-[10px] underline-offset-4 hover:underline disabled:opacity-60"
+          >
+            {flagged ? 'Thanks. An admin will check it.' : 'Wrong answer? Tell us'}
+          </button>
+        )}
+      </div>
+    </Page>
   )
 }
 
@@ -324,7 +326,7 @@ export default function Ask() {
   // ?q= alone only fills the box (links from other pages must not spend a question). go=1 asks at once.
   const go = params.get('go') === '1'
   const asking = go && question.trim().length >= 3
-  const [result, setResult] = useState<AskResult | null>(null)
+  const [result, setResult] = useState<AskAnswer | null>(null)
   const [error, setError] = useState('')
   const asked = useRef('')
   const { refresh } = useAuth()
@@ -334,7 +336,7 @@ export default function Ask() {
     asked.current = key // React dev mode runs effects twice; ask once
     setResult(null)
     setError('')
-    postJson<AskResult>('/api/ask', { question, mode })
+    postJson<AskAnswer>('/api/ask', { question, mode })
       .then((answer) => {
         if (asked.current !== key) return // a newer question was asked; this reply is late
         setResult(answer)

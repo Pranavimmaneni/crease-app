@@ -150,3 +150,39 @@ def test_viz_fields_give_one_number_and_the_sample():
     assert cd.viz_fields(cd.chart_for(cols, rows)) == ["bowling_team", "economy", "legal_balls"]
     heat = cd.chart_for(["a", "b", "n"], [["x", "p", 1], ["x", "q", 2], ["y", "p", 3], ["y", "q", 4]])
     assert cd.viz_fields(heat) == ["a", "b", "n"]
+
+
+@needs_warehouse
+@pytest.mark.parametrize("qid", ["Q007", "Q036", "Q065", "Q140", "Q145"])
+def test_spec_for_gate_rows_passes_both_checks(qid):
+    row = _dev_rows()[qid]
+    res = warehouse().query(row["expected_sql"], max_rows=200)
+    spec = cd.spec_for(res.columns, res.rows, sql=row["expected_sql"])
+    meta = spec["usermeta"]["crease"]
+    assert meta["kind"] == "bar" and meta["rows"] == min(len(res.rows), cd.MAX_BARS)
+    if qid == "Q140":
+        assert "First 25 of 81 rows." in meta["caption"]
+    if qid == "Q065":
+        assert meta["low_count"] > 0 and "low sample" in meta["caption"]
+
+
+def test_spec_for_line_and_no_chart():
+    spec = cd.spec_for(["season", "runs", "balls"], [["2022", 341, 290], ["2023", 639, 460], ["2024", 741, 500]])
+    assert spec["usermeta"]["crease"]["kind"] == "line"
+    assert cd.spec_for(["batter", "runs"], [["A", 10]]) is None
+
+
+def test_route_adds_a_chart_only_for_ok_answers_with_rows(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.routers import ask as route
+    cols, rows = ["batter", "runs", "balls"], [["A", 50, 40], ["B", 30, 20]]
+    ok = SimpleNamespace(status="ok", columns=cols, rows=rows, sql=None)
+    assert route.answer_chart(ok)["usermeta"]["crease"]["kind"] == "bar"
+    assert route.answer_chart(SimpleNamespace(status="refused", columns=cols, rows=rows, sql=None)) is None
+    assert route.answer_chart(SimpleNamespace(status="ok", columns=cols, rows=rows[:1], sql=None)) is None
+
+    def boom(*a, **k):
+        raise RuntimeError("altair")
+    monkeypatch.setattr(route.chart_data, "spec_for", boom)
+    assert route.answer_chart(ok) is None  # the answer still goes out, with its table

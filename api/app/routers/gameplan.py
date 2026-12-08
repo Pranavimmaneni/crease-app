@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import logging
 import queue
 import re
 import threading
@@ -41,7 +42,7 @@ from app.ask import pipeline
 from app.ask.agent_step import log_agent_run, set_mode
 from app.db import connection, get_conn
 from app.data.warehouse import ask_warehouse
-from app.gameplan import context
+from app.gameplan import context, plan_charts
 from app.gameplan.agent import ANALYST_DEADLINE_S, MODEL_DEADLINE_S, PlanResult, make_plan
 T20I_COMPETITION_ID = 1  # competitions.short_name = 'T20I'
 from app.gameplan.inputs import IPL_COMPETITION_ID, evidence_ids, get_gameplan_inputs, inputs_digest
@@ -57,6 +58,7 @@ from app.tools.base import ToolContext
 from app.tools.stats_tools import resolve_entities
 
 router = APIRouter(prefix="/api/gameplan")
+log = logging.getLogger(__name__)
 
 
 class PlanBody(BaseModel):
@@ -295,6 +297,16 @@ def _player(name: str) -> tuple[int, str]:
     return int(matches[0]["entity_id"]), matches[0]["name"]
 
 
+def _pack_charts(pack: dict) -> dict:
+    """A-2 (plan v4): chart specs from the pack (code-made; every number is a pack cell). A chart error never stops
+    the plan: the page then shows the pack tables."""
+    try:
+        return plan_charts.specs(pack)
+    except Exception:  # noqa: BLE001
+        log.exception("player plan charts failed")
+        return {"charts": [], "more": []}
+
+
 @router.post("/player", dependencies=[Depends(require_csrf_header)])
 def player_plan(body: PlayerPlanBody, request: Request, response: Response, visitor: str = Depends(visitor_id),
                 user: User = Depends(require_user), conn: Connection = Depends(get_conn)):
@@ -362,7 +374,8 @@ def player_plan(body: PlayerPlanBody, request: Request, response: Response, visi
             return
         yield json.dumps({"stage": "pack", "query_id": query_id, "quota_left": left, "player": player_name,
                           "opponent": opp_name, "venue": venue_name, "date": date, "model": model_ready,
-                          "competition": frame["competition"], "pack": pack, "field_templates": templates},
+                          "competition": frame["competition"], "pack": pack, "field_templates": templates,
+                          "charts": _pack_charts(pack)},
                          default=str) + "\n"
         head = {"record": "player_plan_run", "inputs_digest": inputs_digest(pack),
                 "evidence_ids": len(evidence_ids(pack))}

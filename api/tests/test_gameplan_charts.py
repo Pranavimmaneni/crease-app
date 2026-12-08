@@ -19,7 +19,7 @@ def pack():
 
 def test_four_main_charts_and_values_equal_pack_cells(pack):
     out = pc.plan_charts(pack)
-    assert [c["kind"] for c in out["charts"]] == ["heatmap", "bar", "bar", "line"]
+    assert [c["kind"] for c in out["charts"]] == ["heatmap", "bar", "heatmap", "line"]
     assert [c["id"] for c in out["more"]] == ["pp_chart:length"]
     for c in out["charts"] + out["more"]:
         assert c["rows"], c["id"]
@@ -84,3 +84,15 @@ def test_viz_fields_for_the_plan_charts(pack):
     assert [viz_fields(c) for c in out["charts"]] == [
         ["kind", "phase", "sr", "balls"], ["kind", "outs"], ["zone", "bowling", "run_share_pct"],
         ["year", "series", "average"]]
+
+
+def test_specs_pass_p1_checks_and_keep_the_pack_values(pack):
+    out = pc.specs(pack)
+    assert [c["spec"]["usermeta"]["crease"]["kind"] for c in out["charts"]] == ["heatmap", "bar", "heatmap", "line"]
+    heat = out["charts"][0]["spec"]
+    values = heat["data"]["values"]
+    cells = {(r["kind"], r["phase"]): r for r in pc.kind_phase_heatmap(pack)["rows"]}
+    for v in values:
+        assert v["sr"] == cells[(v["kind"], v["phase"])]["sr"] and v["_low"] == (v["balls"] < 30)
+    assert "under 30 balls" in heat["usermeta"]["crease"]["caption"]
+    assert [c["id"] for c in out["more"]] == ["pp_chart:length"]
