@@ -24,10 +24,11 @@ import decimal
 import os
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import wraps
 from pathlib import Path
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from app.config import settings
 from app.data.sqltext import to_backend_params
@@ -108,8 +109,12 @@ class DuckDBWarehouse:
             "memory_limit": s.get("WAREHOUSE_DUCKDB_MEMORY") or "160MB",
             "threads": int(s.get("WAREHOUSE_DUCKDB_THREADS") or 2),
         })
-        self._con.execute("SET GLOBAL integer_division = true")  # GLOBAL: cursors get it too
-        self._con.execute("SET lock_configuration = true")  # no SET from here on, also not from model SQL
+        # DuckDB gives a second connect to the same file in this process the SAME database instance. When that
+        # instance is locked already, a SET raises; it has the settings from the first connect, so skip them.
+        locked = self._con.execute("SELECT current_setting('lock_configuration')").fetchone()[0]
+        if not locked:
+            self._con.execute("SET GLOBAL integer_division = true")  # GLOBAL: cursors get it too
+            self._con.execute("SET lock_configuration = true")  # no SET from here on, also not from model SQL
         self._lock = threading.Lock()
 
     def query(self, sql: str, params: dict | None = None, *, max_rows: int | None = None,
@@ -204,7 +209,40 @@ def duckdb_path() -> Path:
     return Path(settings().get("WAREHOUSE_DUCKDB") or default_snapshot_path())
 
 
-@lru_cache
+class _Info(NamedTuple):
+    currsize: int
+
+
+# One lock for both builders. It is re-entrant because page_warehouse() calls ask_warehouse() on DuckDB.
+_BUILD_LOCK = threading.RLock()
+
+
+def _once(build: Callable[[], Warehouse]) -> Callable[[], Warehouse]:
+    """Build the warehouse once per process, also when many requests come at the same time on a cold API.
+    (functools.lru_cache does not lock: 2 threads could both build, and the second DuckDB connect then failed
+    on `SET lock_configuration`.) Keeps lru_cache's cache_clear() and cache_info().currsize."""
+    box: dict[str, Warehouse] = {}
+
+    @wraps(build)
+    def get() -> Warehouse:
+        found = box.get("w")
+        if found is not None:
+            return found
+        with _BUILD_LOCK:
+            if "w" not in box:  # checked again: another thread may have built it while this one waited
+                box["w"] = build()
+            return box["w"]
+
+    def cache_clear() -> None:
+        with _BUILD_LOCK:
+            box.clear()
+
+    get.cache_clear = cache_clear  # type: ignore[attr-defined]
+    get.cache_info = lambda: _Info(len(box))  # type: ignore[attr-defined]
+    return get
+
+
+@_once
 def ask_warehouse() -> Warehouse:
     """The warehouse for agent SQL (ask_reader on Postgres)."""
     if backend_name() == "postgres":
@@ -212,7 +250,7 @@ def ask_warehouse() -> Warehouse:
     return DuckDBWarehouse(duckdb_path())
 
 
-@lru_cache
+@_once
 def page_warehouse() -> Warehouse:
     """The warehouse for pages and tools that run fixed SQL (crease_app on Postgres)."""
     if backend_name() == "postgres":
