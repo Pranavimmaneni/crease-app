@@ -190,6 +190,22 @@ function rows(r: ProofResult, card: Card | null): Row[] {
       status: r.need_fit_share >= 0.6 ? 'pass' : 'miss',
     },
     {
+      check: 'Teams on one first choice',
+      how: 'In the worst auction, the most AI teams whose first choice is the same player.',
+      ai: String(r.first_choice_max_teams),
+      real: '–',
+      target: '3 or fewer',
+      status: r.first_choice_max_teams <= 3 ? 'pass' : 'miss',
+    },
+    {
+      check: 'Different first choices',
+      how: `In the worst auction, the number of different first choices of the ${r.first_choice_teams} AI teams (average ${r.first_choice_distinct_mean}).`,
+      ai: `${r.first_choice_distinct_min} of ${r.first_choice_teams}`,
+      real: '–',
+      target: '2 in 3 or more',
+      status: r.first_choice_distinct_min * 3 >= r.first_choice_teams * 2 ? 'pass' : 'miss',
+    },
+    {
       check: 'AI buys with a reason',
       how: 'The buyer’s reason is there, it shows the limit, and the price is inside that limit.',
       ai: pct(r.ai_buys_with_reason / (r.ai_buys || 1)),

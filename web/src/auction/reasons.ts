@@ -54,7 +54,7 @@ export function needText(r: AuctionReason): string {
   const parts = [
     r.fit.gap ? `needs ${article(gapName(r.fit.gap))} ${gapName(r.fit.gap)} (${r.fit.priority})` : 'depth buy',
     r.fit.sub ? r.fit.sub : null,
-    r.fit.tier ? `shortlist tier ${r.fit.tier}` : null,
+    r.fit.first ? 'first choice' : r.fit.tier ? `shortlist tier ${r.fit.tier}` : null,
   ]
   return parts.filter(Boolean).join(' · ')
 }

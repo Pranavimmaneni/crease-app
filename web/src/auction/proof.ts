@@ -81,6 +81,11 @@ export interface ProofResult {
   top10_median_over_p50: number
   ai_buys: number
   ai_buys_with_reason: number // the buyer's reason is there, shows the engine's limit (or a stretch), and the price is within it
+  // X-4: AI teams' first choices (shortlist teams only; a team with plan targets has none)
+  first_choice_teams: number // AI teams with a first choice, per run
+  first_choice_max_teams: number // the most AI teams with the same first choice, in the worst run
+  first_choice_distinct_min: number // the fewest different first choices in one run
+  first_choice_distinct_mean: number
   players: PlayerTally[]
 }
 
@@ -93,6 +98,17 @@ const median = (xs: number[]) => {
 /** One AI-only auction, added to the running totals. */
 function runOne(input: ProofInput, seed: number, acc: Acc) {
   const a = createAuction(input, { seed, userTeam: null })
+  const firsts = new Map<number, number>()
+  let withFirst = 0
+  for (const code of a.order) {
+    const f = a.teams[code].first
+    if (a.teams[code].isUser || f === null) continue
+    withFirst++
+    firsts.set(f, (firsts.get(f) ?? 0) + 1)
+  }
+  acc.firstTeams = Math.max(acc.firstTeams, withFirst)
+  acc.firstMax = Math.max(acc.firstMax, 0, ...firsts.values())
+  acc.firstDistinct.push(firsts.size)
   const sales: { pid: number; team: string; price: number }[] = []
   while (a.round !== 'done') {
     const live = startLot(a)
@@ -166,6 +182,9 @@ interface Acc {
   examples: string[]
   ratio: number[]
   topRatio: number[]
+  firstTeams: number
+  firstMax: number
+  firstDistinct: number[]
 }
 
 function newAcc(input: ProofInput): Acc {
@@ -180,6 +199,7 @@ function newAcc(input: ProofInput): Acc {
     ),
     sold: 0, spend: 0, lapsedSpend: 0, newSpend: 0, vets: 0, worstVets: 0, over: 0, under: 0, bigBuys: new Set(),
     teamRuns: 0, pushNoNeed: 0, fit: 0, aiBuys: 0, withReason: 0, violations: 0, examples: [], ratio: [], topRatio: [],
+    firstTeams: 0, firstMax: 0, firstDistinct: [],
   }
 }
 
@@ -208,6 +228,10 @@ function finish(input: ProofInput, acc: Acc, runs: number, firstSeed: number, ms
     top10_median_over_p50: r3(median(acc.topRatio)),
     ai_buys: acc.aiBuys,
     ai_buys_with_reason: acc.withReason,
+    first_choice_teams: acc.firstTeams,
+    first_choice_max_teams: acc.firstMax,
+    first_choice_distinct_min: acc.firstDistinct.length ? Math.min(...acc.firstDistinct) : 0,
+    first_choice_distinct_mean: r3(acc.firstDistinct.reduce((s, x) => s + x, 0) / (acc.firstDistinct.length || 1)),
     players: [...acc.tally.values()],
   }
 }
