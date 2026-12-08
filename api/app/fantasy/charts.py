@@ -2,7 +2,8 @@
 
 Each function copies values from rows that SQL made (the pool, the "Last 10 matches" panel, the backtest). It does
 not compute a new number, except an order field and a low-sample flag. When P's chart core (`app/viz`, P-1) is
-merged, these rows go into its spec builder; until then the API sends the rows as `chart_rows`.
+merged, these rows go into its spec builder (`*_spec` below): the API sends the specs as `charts` and the rows
+as `chart_rows`. A spec that fails the chart check is None: the page then shows the table only.
 
 Charts:
 1. "xi_range": projected points range of the XI: floor (P20), projection (mean), ceiling (P80) for each player.
@@ -11,6 +12,10 @@ Charts:
 4. "backtest_matches": the same 3 teams in each test match (long form: one row a team and match).
 """
 from __future__ import annotations
+
+import datetime as dt
+
+from app.viz import spec
 
 LOW_SAMPLE_MATCHES = 6  # under 6 matches: the range is drawn hollow, with "low sample" (same as the GL rule)
 
@@ -66,3 +71,40 @@ def backtest_rows(bt: dict) -> dict:
                             "match": f"{m['team1']} v {m['team2']}", "key": key, "team": label, "points": points})
     return {"chart": "backtest", "summary": rows, "matches": matches,
             "fields": {"x": "team", "y": "mean"}}
+
+
+# ---------------------------------------------------------------- specs (P-1 chart core)
+
+def _date(value) -> dt.date | None:
+    try:
+        return dt.date.fromisoformat(str(value)[:10]) if value else None
+    except ValueError:
+        return None
+
+
+def _who(r: dict) -> str:
+    name = r["name"] + (f" ({r['tag']})" if r.get("tag") else "")
+    return name + (" · low sample" if r["low_sample"] else "")
+
+
+def xi_range_spec(rows: dict, data_to=None) -> dict | None:
+    """Range chart of the XI: floor - projected - ceiling. Low sample (under 6 matches) is in the player label,
+    because the chart core's hollow mark counts balls, not matches."""
+    data = [{"player": _who(r), "floor": r["floor"], "mid": r["projection"], "ceiling": r["ceiling"]}
+            for r in rows["rows"]]
+    return spec.build(data, kind="range", title="Projected points: floor to ceiling",
+                      labels={"player": "Player", "floor": "Floor (P20)", "mid": "Projected",
+                              "ceiling": "Ceiling (P80)"},
+                      as_of=_date(data_to))
+
+
+def last10_spec(rows: dict, data_to=None) -> dict | None:
+    data = [{"match_date": r["match_date"], "points": r["total"]} for r in rows["rows"]]
+    return spec.build(data, kind="line", title="Points in the last matches",
+                      labels={"match_date": "Match date", "points": "Points"}, as_of=_date(data_to))
+
+
+def backtest_spec(rows: dict, data_to=None) -> dict | None:
+    data = [{"team": r["team"], "mean_points": r["mean"]} for r in rows["summary"]]
+    return spec.build(data, kind="bar", title="Mean points a match in the backtest",
+                      labels={"team": "Team", "mean_points": "Mean points a match"}, as_of=_date(data_to))

@@ -155,3 +155,51 @@ def test_backtest_chart_rows_from_the_route():
     source = {m[f"{k}_points"] for m in used for k in ("ours", "hindsight", "career_xi")}
     assert numbers(cr["matches"]) <= source
     assert "chart_rows" not in fantasy_router.fb.backtest_result()  # the cached result is not changed
+
+
+# ---------------------------------------------------------------- specs (P-1 chart core): drawn values = SQL rows
+
+def _values(spec: dict) -> list[dict]:
+    return spec["data"]["values"]
+
+
+def test_specs_copy_rows_and_pass_the_chart_check():
+    players = [_p(1, 40.0, 10), _p(2, 55.5, 5), _p(4, 30.0, 6)]
+    rows = ch.xi_range_rows(players, [1, 2, 4], captain=2, vice=1)
+    s = ch.xi_range_spec(rows, "2026-12-04")
+    assert s is not None and s["usermeta"]["crease"]["kind"] == "range"
+    assert [(v["player"], v["floor"], v["mid"], v["ceiling"]) for v in _values(s)] == [
+        ("P2 (C) · low sample", 45.5, 55.5, 75.5), ("P1 (VC)", 30.0, 40.0, 60.0), ("P4", 20.0, 30.0, 50.0)]
+    last = ch.last10_rows([{"match_id": 2, "match_date": "2026-02-01", "total": 12},
+                           {"match_id": 1, "match_date": "2026-01-01", "total": 70}])
+    s = ch.last10_spec(last, "2026-12-04")
+    assert s is not None and [(v["match_date"], v["points"]) for v in _values(s)] == [
+        ("2026-01-01", 70), ("2026-02-01", 12)]
+    bt = ch.backtest_rows({"summary": {"ours": {"mean": 600.0, "median": 1}, "hindsight": {"mean": 900.0, "median": 1},
+                                       "career_xi": {"mean": 560.0, "median": 1}}, "matches": []})
+    s = ch.backtest_spec(bt)
+    assert s is not None and [v["mean_points"] for v in _values(s)] == [600.0, 900.0, 560.0]
+
+
+@needs_data
+def test_page_specs_equal_the_sql_chart_rows():
+    d = fp.default_teams(OPENER)
+    for key in ("h2h", "gl"):
+        s = d["charts"][key]
+        assert s is not None, key
+        assert [(v["floor"], v["mid"], v["ceiling"]) for v in _values(s)] == [
+            (r["floor"], r["projection"], r["ceiling"]) for r in d["chart_rows"][key]["rows"]]
+    pid = d["h2h"]["captain"]
+    panel = fp.player_last10(OPENER, pid)
+    totals = _last10_totals(pid, d["as_of"], warehouse())
+    assert [v["points"] for v in _values(panel["charts"]["last10"])] == list(reversed(totals))
+
+
+@needs_wh
+def test_backtest_spec_from_the_route():
+    app = FastAPI()
+    app.include_router(fantasy_router.router)
+    d = TestClient(app).get("/api/fantasy/backtest").json()
+    s = d["charts"]["backtest"]
+    assert s is not None and s["usermeta"]["crease"]["kind"] == "bar"
+    assert [v["mean_points"] for v in _values(s)] == [d["summary"][k]["mean"] for k in ("ours", "hindsight", "career_xi")]

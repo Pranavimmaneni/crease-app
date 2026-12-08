@@ -105,6 +105,7 @@ def backtest(details: bool = Query(False, description="also the teams of each ma
     """The W-35 backtest on BBL 15: our default team v the hindsight best v the career-average XI."""
     data = {**fb.backtest_result()}
     data["chart_rows"] = {"backtest": ch.backtest_rows(data)}
+    data["charts"] = {"backtest": ch.backtest_spec(data["chart_rows"]["backtest"], data.get("data_to"))}
     if details:
         return data
     keep = ("match_id", "match_date", "team1", "team2", "usable", "n_no_data", "ours_pct_of_best",

@@ -319,11 +319,12 @@ def default_teams(fixture_id: int, max_per_side: int | None = None) -> dict:
     players = _public_players(pool)
     for p in players:
         p["in_confirmed_xi"] = None if xi is None else p["player_id"] in xi
+    rows = {k: ch.xi_range_rows(players, t["player_ids"], t["captain"], t["vice_captain"])
+            for k, t in (("h2h", h2h), ("gl", gl)) if t}
     return {"fixture": pool["fixture"], "start": pool["start"], "venue": pool["venue"], "as_of": pool["as_of"],
             "data_to": pool["data_to"], "data_version": pool["data_version"], "rules": _rules_view(rules, max_per_side),
             "players": players, "h2h": h2h, "gl": gl, "notes": notes, "texts": TEXTS, "confirmed": confirmed,
-            "chart_rows": {k: ch.xi_range_rows(players, t["player_ids"], t["captain"], t["vice_captain"])
-                           for k, t in (("h2h", h2h), ("gl", gl)) if t}}
+            "chart_rows": rows, "charts": {k: ch.xi_range_spec(r, pool["data_to"]) for k, r in rows.items()}}
 
 
 def player_last10(fixture_id: int, player_id: int) -> dict:
@@ -336,8 +337,10 @@ def player_last10(fixture_id: int, player_id: int) -> dict:
     fx = pool["fixture"]
     opponent = fx["team2_name"] if player["side"] == "team1" else fx["team1_name"]
     matches = [dict(m) for m in pool["history"].get(player_id, [])]
+    rows = ch.last10_rows(matches)
     return {"fixture_id": fx["fixture_id"], "as_of": pool["as_of"], "player": dict(player), "opponent": opponent,
-            "matches": matches, "n_shown": len(matches), "chart_rows": {"last10": ch.last10_rows(matches)},
+            "matches": matches, "n_shown": len(matches), "chart_rows": {"last10": rows},
+            "charts": {"last10": ch.last10_spec(rows, pool["data_to"])},
             "note": (f"{player['label']}." if player["projection"] is None and player["label"] else None)}
 
 
@@ -362,10 +365,10 @@ def swap_team(fixture_id: int, team_ids: list[int], out_id: int, in_id: int, cap
     if by_id[in_id]["projection"] is None:
         notes.append(f"{by_id[in_id]['name']}: {by_id[in_id]['label'] or NO_DATA_FEW}. "
                      "This player adds 0 to the projected points.")
+    rows = ch.xi_range_rows(pool["players"], done["ids"], done["captain"], done["vice_captain"])
     return {"fixture_id": pool["fixture"]["fixture_id"], "rules": _rules_view(rules, max_per_side),
             "swapped": {"out": out_id, "in": in_id},
-            "chart_rows": {"xi": ch.xi_range_rows(pool["players"], done["ids"], done["captain"],
-                                                  done["vice_captain"])},
+            "chart_rows": {"xi": rows}, "charts": {"xi": ch.xi_range_spec(rows, pool["data_to"])},
             "team": _team_view(by_id, done["ids"], done["captain"], done["vice_captain"], rules), "notes": notes}
 
 
