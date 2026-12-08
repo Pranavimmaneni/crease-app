@@ -157,3 +157,28 @@ def test_the_4_sample_charts_come_from_sql_rows():
             for k, v in rec.items():
                 if not k.startswith("_"):
                     assert v == check.plain(row[k])
+
+
+# ---------------------------------------------------------------- A's lines (A-2): no "null" text, fixed order
+
+def test_a_low_sample_heat_map_cell_shows_no_value_text():
+    rows = HEAT + [{"bowling_type": "pace", "phase": 3, "strike_rate": None, "balls": 9}]
+    s = spec.build(rows)
+    assert s is not None
+    text = next(layer["encoding"]["text"] for layer in s["layer"] if "text" in layer["encoding"])
+    assert text["condition"]["test"] == "!datum._low" and text["condition"]["field"] == "strike_rate"
+    assert text["value"] == ""
+    assert next(r for r in records(s) if r["phase"] == 3)["_low"] is True
+
+
+def test_sort_keeps_a_fixed_order_and_the_check_reads_it():
+    s = spec.build(HEAT, sort={"phase": [2, 1]})
+    sorts = [layer["encoding"]["x"].get("sort") for layer in s["layer"]]
+    assert sorts == [[2, 1], [2, 1]]
+    bar = spec.build(BAR, sort={"bowling_type": ["right-arm pace", "off-spin", "leg-spin"]})
+    assert bar["layer"][0]["encoding"]["y"]["sort"] == ["right-arm pace", "off-spin", "leg-spin"]  # not "-x"
+    bad = copy.deepcopy(s)
+    bad["layer"][0]["encoding"]["x"]["sort"] = [2, 1, 7]
+    assert any("sort value 7" in p for p in check.check(bad, HEAT))
+    bad["layer"][0]["encoding"]["x"]["sort"] = ["top 973"]
+    assert any("numbers not in the rows" in p for p in check.check(bad, HEAT))
