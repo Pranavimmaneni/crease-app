@@ -88,10 +88,11 @@ function PlayerPicker({ value, onPick, disabled }: { value: PlayerPlanRequest; o
 
 function quotaLine(q: Quota | null | undefined): string {
   if (!q) return 'A failed plan is not counted.'
-  if (q.limit === null) return 'No daily limit. Data pack free.'
+  // L-3: "Data pack free" is on the "Data pack only" button (title); the line keeps it only when no plan is left.
+  if (q.limit === null) return 'No daily limit.'
   const left = q.left ?? 0
   if (left <= 0) return `0 of ${q.limit} plans left. Data pack free.`
-  return `${left} of ${q.limit} plans left. Data pack free.`
+  return `${left} of ${q.limit} plans left.`
 }
 
 export default function PlayerPlan({
@@ -297,13 +298,14 @@ export default function PlayerPlan({
         </div>
         <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
           <button disabled={busy || !ready} className="display h-12 bg-volt px-6 text-[22px] text-ink uppercase disabled:opacity-50">
-            {busy ? 'Working' : noneLeft ? 'Make data pack' : 'Make player plan'}
+            {busy ? 'Working' : noneLeft ? 'Make data pack' : 'Make plan'}
           </button>
           {!noneLeft && (
             <button
               type="button"
               disabled={busy || !ready}
               onClick={() => run(true)}
+              title="Free: the data pack does not use a plan."
               className="display h-12 border border-line-strong px-5 text-[20px] uppercase disabled:opacity-50"
             >
               Data pack only
