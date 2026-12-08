@@ -142,3 +142,11 @@ def test_many_rows_show_the_first_bars_and_say_so():
     rows = [[f"B{i}", 100 - i] for i in range(30)]
     chart = cd.chart_for(cols, rows)
     assert len(chart["rows"]) == cd.MAX_BARS and chart["note"] == f"first {cd.MAX_BARS} of 30 rows"
+
+
+def test_viz_fields_give_one_number_and_the_sample():
+    cols = ["bowling_team", "legal_balls", "runs", "economy"]
+    rows = [["A", 21, 12, 3.43], ["B", 79, 53, 4.03]]
+    assert cd.viz_fields(cd.chart_for(cols, rows)) == ["bowling_team", "economy", "legal_balls"]
+    heat = cd.chart_for(["a", "b", "n"], [["x", "p", 1], ["x", "q", 2], ["y", "p", 3], ["y", "q", 4]])
+    assert cd.viz_fields(heat) == ["a", "b", "n"]

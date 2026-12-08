@@ -18,7 +18,7 @@ import decimal
 import re
 
 LOW_SAMPLE = 30
-MAX_BARS = 20
+MAX_BARS = 25  # the same as app/viz/rules.py (P-1)
 MAX_SERIES = 4
 
 # number columns that give the sample size, not the answer (used only when no other number column exists)
@@ -232,3 +232,15 @@ def check(chart: dict, columns: list[str], rows: list[list]) -> list[str]:
             if f is None or d["low_sample"] != (match[0][f] is not None and match[0][f] < LOW_SAMPLE):
                 problems.append(f"row {i}: low_sample does not follow the {f} column")
     return problems
+
+
+def viz_fields(chart: dict) -> list[str]:
+    """The columns to give the P-1 spec builder (app.viz.spec.make(rows, kind=..., fields=...)): the labels, the
+    one number (or the band) and the ball count. Its rules need exactly 1 number column besides the sample."""
+    roles = chart["roles"]
+    order = ("category", "time", "y", "x", "series", "value", "low", "mid", "high")
+    out = [roles[r]["field"] for r in order if r in roles]
+    sample = (chart.get("sample") or {}).get("field")
+    if sample:
+        out.append(sample)
+    return list(dict.fromkeys(out))

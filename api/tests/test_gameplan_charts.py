@@ -76,3 +76,11 @@ def test_no_location_data_gives_no_zone_chart(pack):
         p["sections"]["4_zones"][g] = {"balls": 0, "zones": []}
     assert pc.zones_bar(p) is None
     assert len(pc.plan_charts(p)["charts"]) == 3
+
+
+def test_viz_fields_for_the_plan_charts(pack):
+    from app.ask.chart_data import viz_fields
+    out = pc.plan_charts(pack)
+    assert [viz_fields(c) for c in out["charts"]] == [
+        ["kind", "phase", "sr", "balls"], ["kind", "outs"], ["zone", "bowling", "run_share_pct"],
+        ["year", "series", "average"]]
