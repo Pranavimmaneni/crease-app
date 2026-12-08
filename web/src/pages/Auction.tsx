@@ -99,7 +99,7 @@ function Setup({ data, onStart }: { data: AuctionData; onStart: (team: string | 
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {data.pool.derived && <Badge tone="estimate">{data.pool.label}</Badge>}
-        <Badge tone="data">{data.players.length} players</Badge>
+        <Badge tone="data">{data.players.length} players in the pool</Badge>
         <Link to="/auction/proof" className="label inline-flex h-7 items-center border border-line-strong px-2 text-[10px] hover:bg-line">
           200 test auctions
         </Link>
@@ -163,7 +163,7 @@ function Setup({ data, onStart }: { data: AuctionData; onStart: (team: string | 
           onClick={() => onStart(null, WATCH_SECONDS, seed)}
           className="label h-14 border border-line-strong px-5 text-[12px]"
         >
-          Watch AI only
+          Watch the AI teams only
         </button>
       </div>
 
