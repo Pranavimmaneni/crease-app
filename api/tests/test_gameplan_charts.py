@@ -108,3 +108,17 @@ def test_heatmap_spec_keeps_phase_order_and_hides_low_values(pack):
     chart = pc.kind_phase_heatmap(pack)
     assert viz_check.check(heat, records, extra_numbers=pc.caption_numbers(chart)) == []
     assert viz_check.check(heat, records)  # without the pack caption numbers the check refuses the date
+
+
+def test_heatmap_text_is_not_wrapped_twice():
+    """W-v4-1: when P's spec.py already makes the low-sample condition (5b1e00f), keep it as it is.
+    A condition in a condition draws no value on any cell."""
+    chart = {"kind": "heatmap", "sample": "balls", "order": {}}
+    inner = {"condition": {"test": "!datum._low", "field": "sr", "type": "quantitative"}, "value": ""}
+    spec = {"layer": [{"encoding": {"x": {"field": "phase"}}}, {"encoding": {"text": copy.deepcopy(inner)}}]}
+    pc._order_and_hide_low(spec, chart)
+    assert spec["layer"][1]["encoding"]["text"] == inner
+    plain = {"layer": [{"encoding": {"text": {"field": "sr", "type": "quantitative"}}}]}
+    pc._order_and_hide_low(plain, chart)
+    assert plain["layer"][0]["encoding"]["text"] == {
+        "condition": {"test": "!datum._low", "field": "sr", "type": "quantitative"}, "value": ""}

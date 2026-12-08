@@ -223,7 +223,7 @@ export default function PlayerPlan({
           <PlayerPicker value={form} disabled={busy} onPick={(id, name) => setForm((f) => ({ ...f, player_id: id, player_name: name }))} />
           {fixtures.length > 0 && (
             <label htmlFor="pp-fixture" className="flex flex-col gap-1">
-              <span className="label text-[10px] text-muted">Upcoming fixture (optional)</span>
+              <span className="label text-[10px] text-muted">Fixture (optional)</span>
               <select
                 id="pp-fixture"
                 value={fixtureValue}
@@ -234,7 +234,7 @@ export default function PlayerPlan({
                 }}
                 className={field}
               >
-                <option value="">Pick a fixture, or fill the fields below</option>
+                <option value="">Pick a fixture</option>
                 {fixtures.map((c) => (
                   <option key={c.value} value={c.value}>
                     {c.label}
@@ -313,12 +313,14 @@ export default function PlayerPlan({
             {quotaLine(quota)}
           </p>
         </div>
+        {!form.player_id && (
         <div className="mt-2 flex flex-wrap items-center gap-x-3 text-xs text-muted">
           <span>Try:</span>
           <button type="button" disabled={busy} onClick={() => setForm(EXAMPLE)} className="min-h-11 underline">
             {EXAMPLE.label}
           </button>
         </div>
+        )}
       </form>
 
       {stop?.kind === 'quota' && <QuotaNotice limit={quota?.limit ?? null} onDataOnly={() => run(true)} />}

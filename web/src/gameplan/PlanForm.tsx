@@ -2,6 +2,7 @@
 // and the quota line. The pickers send IDs, so a name can never fail to resolve.
 import type { FormEvent, ReactNode } from 'react'
 import type { Quota } from '../lib/api'
+import { InfoTip } from '../ui'
 import type { Fixture, Options, PlanRequest } from './types'
 
 const EXAMPLES: (PlanRequest & { label: string })[] = [
@@ -139,7 +140,7 @@ export default function PlanForm({
         <div className="mb-3 max-w-[680px]">
           <Select
             id="gp-fixture"
-            label="Upcoming fixture (optional)"
+            label="Fixture (optional)"
             value={fixtureValue}
             onChange={(v) => {
               const pick = fixtures.find((c) => c.value === v)
@@ -148,7 +149,7 @@ export default function PlanForm({
             disabled={loading || busy}
             required={false}
           >
-            <option value="">Pick a fixture, or fill the fields below</option>
+            <option value="">Pick a fixture</option>
             {fixtures.map((c) => (
               <option key={c.value} value={c.value}>
                 {c.label}
@@ -158,8 +159,8 @@ export default function PlanForm({
         </div>
       )}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:items-end">
-        <Select id="gp-own" label="Your team (optional)" value={value.own_team} onChange={set('own_team')} disabled={loading || busy} required={false}>
-          <option value="">{loading ? 'Loading…' : 'None: plan without my bowlers'}</option>
+        <Select id="gp-own" label="Your team" value={value.own_team} onChange={set('own_team')} disabled={loading || busy} required={false}>
+          <option value="">{loading ? 'Loading…' : 'None'}</option>
           <TeamOptions teams={teams} />
         </Select>
         <Select id="gp-opp" label="Opponent" value={value.opponent} onChange={set('opponent')} disabled={loading || busy} required>
@@ -197,14 +198,15 @@ export default function PlanForm({
         >
           {busy ? 'Working' : noneLeft ? 'Make data-only plan' : 'Make plan'}
         </button>
-        <p id="quota-line" className="text-sm text-muted">
+        <p id="quota-line" className="flex items-center text-sm text-muted">
           {quotaLine(quota)}
         </p>
       </div>
-      {examples.length > 0 && (
+      {/* The lists note comes after the examples: the e2e flow clicks the first example button in the form. */}
+      {((examples.length > 0 && !value.opponent) || options?.note) && (
         <div className="mt-2 flex flex-wrap items-center gap-x-3 text-xs text-muted">
-          <span>Try:</span>
-          {examples.map((x) => (
+          {examples.length > 0 && !value.opponent && <span>Try:</span>}
+          {!value.opponent && examples.map((x) => (
             <button
               key={x.label}
               type="button"
@@ -215,9 +217,9 @@ export default function PlanForm({
               {x.label}
             </button>
           ))}
+          {options?.note && <InfoTip label="Team and ground lists">{options.note}</InfoTip>}
         </div>
       )}
-      {options?.note && <p className="mt-1 text-xs text-muted">Lists: {options.note}</p>}
     </form>
   )
 }
