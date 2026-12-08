@@ -37,6 +37,7 @@ const PASS: Record<NonNullable<AuctionReason['pass']>, string> = {
   reserve: 'must keep purse for the minimum squad',
   no_need: 'no gap for this role and the squad is set',
   below_base: 'values him below the base price',
+  accelerated_no_need: 'accelerated round: no open gap for this role',
 }
 export const passText = (r: AuctionReason) => (r.pass ? PASS[r.pass] : 'no interest')
 
