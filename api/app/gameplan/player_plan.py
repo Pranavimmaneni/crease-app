@@ -516,6 +516,12 @@ ORDER BY m.match_date, m.match_id""", {"v": venue_id, "before": before}).dicts()
                "competitions": comps, "window_from": str(rows[0]["match_date"])[:10] if rows else None}
         if dropped:
             out["gap_note"] = f"{dropped} earlier innings left out (before a gap of more than {GAP_YEARS} years)"
+        # A-2 venue par line. The key has "year" in it, so the section 6 writer (_strip) does not send it.
+        by_year: dict[str, list[int]] = {}
+        for r in rows:
+            by_year.setdefault(str(r["match_date"])[:4], []).append(r["runs"])
+        out["by_year"] = [{"evidence_id": f"{eid}:{y}", "year": y, "innings": len(v),
+                           "average": round(sum(v) / len(v), 1)} for y, v in sorted(by_year.items())]
         return out
 
     t20i = [r for r in first if r["competition_id"] == T20I]
