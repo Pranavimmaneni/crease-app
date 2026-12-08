@@ -27,6 +27,7 @@ VISUAL_NUMBER_KEYS = {
     "paddingInner", "paddingOuter", "zindex", "minExtent", "maxExtent", "labelFontWeight", "titleFontWeight",
     "fontWeight", "tickSize", "limit", "symbolSize", "strokeDash", "labelOverlap", "labelSeparation",
     "sample_min", "rows", "low_count", "domainWidth", "tickWidth", "gridWidth", "labelBound",
+    "left", "right", "top", "bottom",  # padding
 }
 VISUAL_CHANNELS = {"opacity", "fillOpacity", "strokeOpacity", "strokeWidth", "strokeDash", "size", "fill",
                    "stroke", "color", "shape"}
@@ -61,9 +62,10 @@ def low_flag(sample_value, sample_min: int) -> bool:
     return sample_value is not None and plain(sample_value) < sample_min
 
 
-def shade(value, lo, hi) -> str:
-    """'hi' when the value is in the top half of the colour ramp (the text on the cell changes colour)."""
-    if value is None or lo is None or hi is None or hi == lo:
+def shade(value, lo, hi, low: bool = False) -> str:
+    """'hi' when the value is in the top half of the colour ramp (the text on the cell changes colour).
+    A low-sample cell is pale (part see-through), so it is always 'lo'."""
+    if low or value is None or lo is None or hi is None or hi == lo:
         return "lo"
     return "hi" if (float(value) - float(lo)) / (float(hi) - float(lo)) >= 0.5 else "lo"
 
@@ -162,6 +164,6 @@ def check(spec: dict, rows: list[dict], *, extra_numbers: tuple[float, ...] = ()
                 continue
             if "_low" in rec and rec["_low"] != low_flag(rec.get(sample), sample_min):
                 problems.append(f"record {rec}: _low is wrong")
-            if "_shade" in rec and rec["_shade"] != shade(rec.get(y), lo, hi):
+            if "_shade" in rec and rec["_shade"] != shade(rec.get(y), lo, hi, low_flag(rec.get(sample), sample_min)):
                 problems.append(f"record {rec}: _shade is wrong")
     return problems

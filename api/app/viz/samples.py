@@ -89,3 +89,16 @@ def charts(wh: Warehouse) -> list[dict]:
         chart, why = spec.make(data, title=TITLES[kind], labels=LABELS, as_of=as_of)
         out.append({"kind": kind, "spec": chart, "why": why})
     return out
+
+
+if __name__ == "__main__":  # write the samples for the Playwright chart test: python -m app.viz.samples OUT.json
+    import json
+    import sys
+
+    from app.data.warehouse import ask_warehouse
+
+    out = {"charts": charts(ask_warehouse())}
+    with open(sys.argv[1], "w", encoding="utf-8") as fh:
+        json.dump(out, fh, indent=1)
+        fh.write("\n")
+    print(f"wrote {len(out['charts'])} charts to {sys.argv[1]}")

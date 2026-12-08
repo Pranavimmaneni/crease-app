@@ -69,10 +69,11 @@ def _records(rows: list[dict], fields: list[str], sample: str | None, y: str | N
     out = []
     for r in rows:
         rec = {f: plain(r.get(f)) for f in fields}
+        low = bool(sample) and check.low_flag(r.get(sample), SAMPLE_MIN)
         if sample:
-            rec["_low"] = check.low_flag(r.get(sample), SAMPLE_MIN)
+            rec["_low"] = low
         if heat:
-            rec["_shade"] = check.shade(r.get(y), lo, hi)
+            rec["_shade"] = check.shade(r.get(y), lo, hi, low)
         out.append(rec)
     return out
 
@@ -116,7 +117,9 @@ def _bar(s: rules.Shape, rows, labels):
     top = max(rows, key=lambda r: plain(r.get(y)) if r.get(y) is not None else float("-inf"))
     desc = (f"Bar chart of {label(y, labels).lower()} by {label(x, labels).lower()}. "
             f"Highest: {top[x]}, {show(top[y], f)}.")
-    chart = alt.layer(*layers).properties(width="container", height=alt.Step(ROW_STEP))
+    # Room on the right for the value label of the longest bar.
+    chart = alt.layer(*layers).properties(width="container", height=alt.Step(ROW_STEP),
+                                          padding={"left": 0, "top": 4, "bottom": 4, "right": 52})
     return chart, desc, [(x, "N"), (y, f)] + ([(s.sample, ",d")] if s.sample else [])
 
 

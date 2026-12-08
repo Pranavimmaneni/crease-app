@@ -58,7 +58,7 @@ export function chartConfig(mode: Mode): Config {
     titleFont: FONT,
     labelFontSize: 11,
     titleFontSize: 11,
-    titleFontWeight: 700,
+    titleFontWeight: 700 as const,
   }
   return {
     background: t.surface,
