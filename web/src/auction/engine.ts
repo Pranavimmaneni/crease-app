@@ -128,7 +128,7 @@ export interface AuctionReason {
   alternatives: number | null // good players still to come for this gap (p_sell >= 0.5)
   factors: { label: string; factor: number }[] // the multipliers on P50, in order
   cap: { by: 'p90' | 'target' | 'budget' | 'purse' | 'no_rival' | null; value_cr: number }
-  pass?: 'market' | 'squad_full' | 'overseas_full' | 'reserve' | 'no_need' | 'below_base'
+  pass?: 'market' | 'squad_full' | 'overseas_full' | 'reserve' | 'no_need' | 'below_base' | 'accelerated_no_need'
 }
 
 export interface LotEvent {
@@ -640,12 +640,14 @@ export function startLot(a: Auction): LiveLot | null {
   if (!lot) return null
   const rng = rngFrom(mix(a.seed, lot.no, a.round === 'main' ? 1 : 2))
   const p = lot.player
-  // Market gate: a separate seeded stream, so the gate does not shift the other draws. p_sell is the chance to be
-  // sold at the auction, not at one lot, so the draw is the same in both rounds: a player with no market in the
-  // main round has none in the accelerated round (except for a team that must reach the minimum squad).
+  // Market gate: a separate seeded stream, so the gate does not shift the other draws (main round).
+  // X-2 accelerated round: no draw. An unsold player comes back once; a team bids only when it still needs his role
+  // and has purse room (it can pay the base price and keep the reserve for the minimum squad). A team that must still
+  // reach the minimum squad bids too. All other teams pass.
   const draw = rngFrom(mix(a.seed, lot.no, 11))()
   const pSell = p.p_sell ?? 1
-  const market = { p_sell: pSell, draw: round2(draw), open: draw <= pSell }
+  const accel = a.round === 'accelerated'
+  const market = { p_sell: pSell, draw: round2(draw), open: accel || draw <= pSell }
   const limits: Record<string, number> = {}
   const enforcer: Record<string, number> = {}
   const reasons: Record<string, AuctionReason> = {}
@@ -654,6 +656,19 @@ export function startLot(a: Auction): LiveLot | null {
     if (t.isUser) continue
     reasons[code] = decide(a, t, p, rng)
     limits[code] = reasons[code].limit_cr
+    if (accel) {
+      const short = t.squad < a.rules.squad_min
+      const gap = gapFor(t, p)
+      if (!short && !gap) {
+        limits[code] = 0
+        reasons[code] = { ...reasons[code], kind: 'pass', limit_cr: 0, pass: 'accelerated_no_need' }
+      } else if (gap && limits[code] < p.base_cr && canAfford(t, p, p.base_cr, a.rules)) {
+        limits[code] = p.base_cr // still needs the role: at least the base price
+        reasons[code] = { ...reasons[code], kind: 'interest', limit_cr: p.base_cr, pass: undefined,
+          factors: [...reasons[code].factors, { label: `accelerated round: open ${gap.role} gap`, factor: 1 }] }
+      }
+      continue
+    }
     if (!market.open) {
       // No market for him, except a team that must still reach the minimum squad in the accelerated round.
       const short = a.round === 'accelerated' && t.squad < a.rules.squad_min

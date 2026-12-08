@@ -361,6 +361,10 @@ def test_gameplan_endpoint_streams_inputs_then_a_checked_plan(tx_client, monkeyp
     x = gi.get_gameplan_inputs(22, 70, "2026-05-01", wh=warehouse())  # CSK at Wankhede
     monkeypatch.setattr(route, "LazyProvider", lambda: FakeProvider([[("submit_plan", _plan_for(x))]]))
     monkeypatch.setattr(route.llm, "configured", lambda: True)
+    # analyst mode off, whatever the database says (L's item 6: the demo DB has it on, which adds a stage)
+    real_get = route.appsettings.get
+    monkeypatch.setattr(route.appsettings, "get",
+                        lambda conn, key: False if key == "agent_gameplan_analyst" else real_get(conn, key))
     finished = []  # the stream logs on its own pooled connection, which cannot see this test's rows
     monkeypatch.setattr(route, "_finish", lambda *a, **k: finished.append(a[1]))
     make_user(tx_client.conn, "planner@crease.test")

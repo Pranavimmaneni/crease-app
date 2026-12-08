@@ -7,11 +7,14 @@ POST /api/auction/runs            signed-in: save a finished run
 POST /api/auction/assistant       signed-in, switch agent_auction_assistant: the AI plans one team's auction
                                   (app/analyst/auction.py; streams NDJSON; uses a daily game plan when it works)
 POST /api/auction/question        signed-in: one question about the pool (W-20; one Ask question when it works)
+GET  /api/auction/plan/{plan_id}  signed-in, owner: the newest version of an AI plan, its versions and chat turns
+POST /api/auction/plan/{plan_id}/chat  signed-in, owner: one chat turn (a question or a change; plan v4 X-5)
 Admin: pool versions, CSV upload, team plans (generate, review) under /api/admin/auction.
 """
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 
@@ -26,6 +29,7 @@ from app.accounts import User, current_user, require_admin, require_csrf_header,
 from app.analyst import auction as auction_agent
 from app.ask import pipeline
 from app.ask.agent_step import log_agent_run, set_mode
+from app.auction import plan_chat
 from app.auction import plans as plans_mod
 from app.auction import pool as pool_mod
 from app.db import connection, get_conn
@@ -33,6 +37,7 @@ from app.llm import LazyProvider, spend
 from app.routers import gameplan as gameplan_router
 from app.routers.ask import visitor_id
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/auction")
 admin = APIRouter(prefix="/api/admin/auction", dependencies=[Depends(require_admin)])
 _lock = threading.Lock()
@@ -341,7 +346,8 @@ def assistant(body: AssistantBody, visitor: str = Depends(visitor_id), user: Use
                           "pool_version": pool["pool_version"], "pool_label": pool["label"], "model": model_ready,
                           "brief": brief, "cached": off_reason == "cached"}) + "\n"
         if off_reason == "cached":
-            yield json.dumps({"stage": "plan", **cached, "model_used": True, "counted": False, "cached": True,
+            ref = _first_version(user, team, pool, cached.get("plan"), {"cached": True})
+            yield json.dumps({"stage": "plan", **cached, **ref, "model_used": True, "counted": False, "cached": True,
                               "reason": "cached", "message": ASSISTANT_CACHED,
                               "ms": int((time.monotonic() - started) * 1000)}, default=str) + "\n"
             return
@@ -365,7 +371,9 @@ def assistant(body: AssistantBody, visitor: str = Depends(visitor_id), user: Use
             _assistant_finish(query_id, "ok", None, started, r, _assistant_record(r, brief), slot=slot)
             runcache.put("auction_assistant", cache_req, {"plan": r.plan, "models": r.models,
                                                           "questions": r.questions, "dropped": len(r.dropped)})
-            yield _assistant_event(r, started)
+            ref = _first_version(user, team, pool, r.plan, {"clean": not r.problems, "problems": r.problems,
+                                                            "dropped": r.dropped})
+            yield _assistant_event(r, started, extra=ref)
             return
         reason = r.error_kind if r.status == "model_error" else r.status
         detail = r.error if r.status == "model_error" else "; ".join(r.problems[:10])
@@ -465,8 +473,181 @@ def question_box(body: QuestionBody, visitor: str = Depends(visitor_id), user: U
 
 
 def _assistant_event(r: auction_agent.AuctionResult, started: float, reason: str | None = None,
-                     message: str | None = None) -> str:
+                     message: str | None = None, extra: dict | None = None) -> str:
     return json.dumps({"stage": "plan", "plan": r.plan, "model_used": r.status == "ok", "counted": r.status == "ok",
                        "reason": reason, "message": message, "questions": r.questions,
-                       "dropped": len(r.dropped), "models": r.models,
+                       "dropped": len(r.dropped), "models": r.models, **(extra or {}),
                        "ms": int((time.monotonic() - started) * 1000)}, default=str) + "\n"
+
+
+# ---------------------------------------------------------------- plan chat (plan v4 X-5)
+
+def _first_version(user: User, team: str, pool: dict, plan: dict | None, checks: dict) -> dict:
+    """Store an AI plan as version 1 of a new plan, so the user can chat with it. {} when there is no AI plan or no
+    chat table (the assistant works as before)."""
+    if not plan or not plan.get("agent"):
+        return {}
+    try:
+        with connection() as c:
+            if not plan_chat.available(c):
+                return {}
+            plan_id, version = plan_chat.save_version(c, plan_id=None, user_id=user.user_id, team=team,
+                                                      pool_version=pool["pool_version"], source="assistant",
+                                                      plan=plan, checks=checks)
+            return {"plan_id": plan_id, "version": version, "chat": _chat_quota(c, user)}
+    except Exception:  # noqa: BLE001 - the plan still shows; only the chat is missing
+        log.exception("plan chat: could not store version 1")
+        return {}
+
+
+def _chat_quota(conn: Connection, user: User) -> dict:
+    limit = plan_chat.turn_limit(conn, user.role)
+    used = plan_chat.turns_used(conn, user.user_id, pipeline.quota_timezone())
+    return {"used": used, "limit": limit, "left": None if limit is None else max(limit - used, 0)}
+
+
+def _owned_plan(conn: Connection, plan_id: str, user: User) -> dict:
+    if not plan_chat.available(conn):
+        raise HTTPException(status_code=404, detail="The plan chat is not on yet.")
+    row = plan_chat.latest(conn, plan_id, user.user_id)
+    if row is None:  # another user's plan looks the same as no plan
+        raise HTTPException(status_code=404, detail="No such plan.")
+    return row
+
+
+@router.get("/plan/{plan_id}")
+def plan_view(plan_id: str, user: User = Depends(require_user), conn: Connection = Depends(get_conn)) -> dict:
+    """The newest version of the user's AI plan, all its versions and the chat turns."""
+    row = _owned_plan(conn, plan_id, user)
+    return {"plan_id": plan_id, "team": row["team"], "version": row["version"], "plan": row["plan"],
+            "versions": plan_chat.versions(conn, plan_id, user.user_id),
+            "turns": plan_chat.turns(conn, plan_id, user.user_id), "chat": _chat_quota(conn, user)}
+
+
+class ChatBody(BaseModel):
+    message: str = Field(min_length=2, max_length=plan_chat.CHAT_MAX_CHARS)
+
+
+CHAT_FAIL = {
+    "rejected": "The AI's answer did not pass the player and number checks, so it is not shown.",
+    "no_submit": "The AI stopped before it answered.",
+    "timeout": f"The AI did not finish within {plan_chat.CHAT_DEADLINE_S} s.",
+}
+CHAT_NOT_COUNTED = " This turn was not counted."
+CHAT_CACHED = "Saved answer: the same message on the same plan. It was not counted."
+
+
+@router.post("/plan/{plan_id}/chat", dependencies=[Depends(require_csrf_header)])
+def plan_chat_turn(plan_id: str, body: ChatBody, user: User = Depends(require_user),
+                   conn: Connection = Depends(get_conn)):
+    """One chat turn on the user's AI plan: a question (the answer, numbers checked) or a change (a new version when
+    the new plan passes the checks; refused with the broken rules when it breaks the purse or the slots). Streams
+    NDJSON: inputs, the work, then {"stage": "turn"}. CHAT_TURNS a day; a saved answer is free and needs no model."""
+    row = _owned_plan(conn, plan_id, user)
+    if not row["plan"].get("agent"):
+        raise HTTPException(status_code=400, detail="The chat works on an AI plan only.")
+    pool = pool_mod.active_pool(conn)
+    if pool["pool_version"] != row["pool_version"]:
+        raise HTTPException(status_code=409, detail="The auction pool changed after this plan was made. Make a new "
+                                                    "plan.")
+    text = body.message.strip()
+    cache_req = {"chat": runcache.normalize_text(text), "plan": plan_chat.plan_hash(row["plan"]),
+                 "pool_version": pool["pool_version"], "team": row["team"]}
+    cached = runcache.get("auction_assistant", cache_req)
+    slot = None
+    tz = pipeline.quota_timezone()
+    if cached is None:
+        if not appsettings.get(conn, "agent_auction_assistant"):
+            raise HTTPException(status_code=404, detail="The auction assistant is not on.")
+        if not llm.configured():
+            raise HTTPException(status_code=503, detail="The plan chat needs the AI, and the AI is not on now.")
+        limit = plan_chat.turn_limit(conn, user.role)
+        if limit is not None and plan_chat.turns_used(conn, user.user_id, tz) >= limit:
+            raise HTTPException(status_code=429, detail=f"You have used today's {limit} plan chat turns.")
+        try:
+            slot = spend.start_run(conn, "auction_chat", tz, user_id=user.user_id)
+        except spend.CapRefused:
+            raise HTTPException(status_code=503, detail="The AI has reached today's spend limit for the app. Try "
+                                                        "again tomorrow.") from None
+    try:
+        history = [t for t in plan_chat.turns(conn, plan_id, user.user_id) if t["status"] != "running"]
+        turn = plan_chat.start_turn(conn, plan_id, user.user_id, text, cached is not None)
+    except BaseException:
+        if slot is not None:
+            slot.release()
+        raise
+    teams = pool_mod.team_state()
+
+    def stream():
+        try:
+            yield from _chat_stream()
+        finally:
+            if slot is not None:
+                slot.release()
+
+    def _finish(status: str, result: dict, version: int | None, cost: float) -> None:
+        with connection() as c:
+            plan_chat.end_turn(c, plan_id, turn, status, version, cost, result)
+
+    def _new_version(plan: dict, checks: dict) -> tuple[int, dict]:
+        with connection() as c:
+            _, v = plan_chat.save_version(c, plan_id=plan_id, user_id=user.user_id, team=row["team"],
+                                          pool_version=row["pool_version"], source="chat", plan=plan, checks=checks,
+                                          parent=row["version"])
+        return v, plan_chat.plan_diff(row["plan"]["agent"], plan["agent"])
+
+    def _chat_stream():
+        started = time.monotonic()
+        yield json.dumps({"stage": "inputs", "plan_id": plan_id, "version": row["version"], "turn": turn,
+                          "team": row["team"], "cached": cached is not None}) + "\n"
+        if cached is not None:
+            result = dict(cached)
+            plan, checks = result.pop("plan", None), result.pop("checks", None)
+            version = None
+            if result["status"] == "change":
+                version, result["diff"] = _new_version(plan, checks)
+            _finish(result["status"], result, version, 0.0)
+            with connection() as c:
+                quota = _chat_quota(c, user)
+            yield json.dumps({"stage": "turn", **result, "plan": plan, "version": version, "parent": row["version"],
+                              "counted": False, "cached": True, "message": CHAT_CACHED, "chat": quota,
+                              "ms": int((time.monotonic() - started) * 1000)}, default=str) + "\n"
+            return
+        held: dict = {}
+        cancel = threading.Event()
+        try:
+            provider = gameplan_router.CancelProvider(slot.wrap(LazyProvider()), cancel)
+            yield from gameplan_router.stream_events(lambda emit: held.__setitem__("r", plan_chat.chat_turn(
+                text, row["plan"], row["team"], pool, provider, teams=teams, history=history, emit=emit)), cancel)
+            r = held["r"]
+        except Exception as error:  # noqa: BLE001 - a fault in our code: not counted
+            r = plan_chat.ChatResult("failed", reason="error", error=f"{type(error).__name__}: {error}"[:500])
+        ms = int((time.monotonic() - started) * 1000)
+        record = [{"record": "auction_chat", "plan_id": plan_id, "turn": turn, "status": r.status,
+                   "reason": r.reason, "problems": r.problems[:30], "turns": r.turns,
+                   "submits": r.submits}] + r.tool_calls
+        while len(record) > 1 and len(json.dumps(record, default=str)) > gameplan_router.RUN_LOG_MAX_CHARS:
+            record.pop()
+        with connection() as c:
+            log_agent_run(c, None, "auction_chat", ", ".join(r.models) or "none", r.usage, r.cost_usd, record,
+                          r.status if r.status != "failed" else f"failed:{r.reason}", ms)
+        slot.logged(r.cost_usd)
+        result: dict = {"status": r.status, "reason": r.reason, "answer": r.answer, "problems": r.problems,
+                        "models": r.models}
+        version, message = None, None
+        if r.status == "change":
+            version, result["diff"] = _new_version(r.plan, r.checks)
+        elif r.status == "refused":
+            message = plan_chat.REFUSED_HEAD
+        elif r.status == "failed":
+            message = (CHAT_FAIL.get(r.reason) or gameplan_router.failure_message(r.reason)) + CHAT_NOT_COUNTED
+        _finish(r.status, result, version, r.cost_usd)
+        if r.status in ("answer", "change", "refused"):
+            runcache.put("auction_assistant", cache_req, {**result, "plan": r.plan, "checks": r.checks})
+        with connection() as c:
+            quota = _chat_quota(c, user)
+        yield json.dumps({"stage": "turn", **result, "plan": r.plan, "version": version, "parent": row["version"],
+                          "counted": r.status != "failed", "cached": False, "message": message, "chat": quota,
+                          "ms": ms}, default=str) + "\n"
+
+    return StreamingResponse(stream(), media_type="application/x-ndjson")

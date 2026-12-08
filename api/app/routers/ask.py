@@ -17,12 +17,15 @@ from pydantic import BaseModel, Field
 
 from app import accounts
 from app.accounts import User, current_user, require_csrf_header
-from app.ask import pipeline
+import logging
+
+from app.ask import chart_data, pipeline
 from app.ask.model import Model
 from app.db import get_conn
 from app.llm import LazyProvider
 
 router = APIRouter(prefix="/api/ask")
+log = logging.getLogger(__name__)
 VISITOR_COOKIE = "crease_visitor"
 
 
@@ -50,6 +53,18 @@ class AskBody(BaseModel):
 ANALYST_ROLES = ("analyst", "admin")
 
 
+def answer_chart(result) -> dict | None:
+    """A-1 (plan v4): a chart above the table when the answer has 2 or more rows and a chart rule fits.
+    Code makes it from the SQL rows; the model never gives a chart value. A chart error never stops the answer."""
+    if result.status != "ok" or len(result.rows) < 2:
+        return None
+    try:
+        return chart_data.spec_for(result.columns, result.rows, sql=result.sql)
+    except Exception:  # noqa: BLE001 - the table is still there
+        log.exception("Ask chart failed")
+        return None
+
+
 @router.post("", dependencies=[Depends(require_csrf_header)])
 def ask(body: AskBody, request: Request, visitor: str = Depends(visitor_id),
         user: User | None = Depends(current_user), model: Model = Depends(get_model),
@@ -60,6 +75,7 @@ def ask(body: AskBody, request: Request, visitor: str = Depends(visitor_id),
                           model=model if user else None, role=user.role if user else "guest",
                           mode=body.mode)
     out = result.to_dict()
+    out["chart"] = answer_chart(result)
     out["can_export"] = bool(user and user.role in ANALYST_ROLES and result.sql and result.status == "ok")
     if not (user and user.role in ANALYST_ROLES):
         out["balls_sql"] = None  # the SQL behind the sample is an Analyst feature (PRD v2 section 3)

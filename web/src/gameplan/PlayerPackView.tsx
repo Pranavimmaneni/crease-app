@@ -1,8 +1,11 @@
-// The player plan (plan v3 W-9, W-17, W-61): the data pack in sections 1-9 and the written section 6.
+// The player plan (plan v3 W-9, W-17, W-61; plan v4 A-2, A-3): a summary card, the written section 6 (at most 6
+// bullets), 4 code-made charts, then the data pack sections 1-9, each closed behind Details.
 // Phone first: lists, no wide tables. Rules on this page: under 30 balls, counts only (no strike rate, economy or
 // percentage); dismissals are always counts. Every number comes from the pack (SQL); section 6 text was checked by
 // code against the cited cells before it came here.
 import type { ReactNode } from 'react'
+import Chart from '../charts/Chart'
+import { Badge, Details, InfoTip, SummaryCard, type Stat } from '../ui'
 import { PastReportsBlock } from './DataView'
 import type { CountLine, FieldTemplate, LengthRow, PackEvent, PlayerPlanEvent, Reports9, Section6, Section6Type, ZoneSide } from './playerTypes'
 
@@ -54,15 +57,21 @@ function Sample({ balls }: { balls: number }) {
   )
 }
 
-function Section({ id, n, title, note, children }: { id: string; n: string; title: string; note?: ReactNode; children: ReactNode }) {
+function Section({ id, n, title, note, children, open = false }: { id: string; n: string; title: string; note?: ReactNode; children: ReactNode; open?: boolean }) {
   return (
-    <section id={id} className="mt-8 scroll-mt-20" aria-labelledby={`${id}-t`}>
-      <p className="label text-[10px] text-volt">Section {n}</p>
-      <h2 id={`${id}-t`} className="display text-[28px] uppercase lg:text-[36px]">
-        {title}
-      </h2>
-      {note && <p className="mt-1 text-xs text-muted">{note}</p>}
-      <div className="mt-3">{children}</div>
+    <section id={id} className="scroll-mt-20" aria-label={`Section ${n}: ${title}`}>
+      <Details
+        open={open}
+        summary={
+          <>
+            <span className="text-muted">{n} · </span>
+            <h2 className="inline text-[11px]">{title}</h2>
+          </>
+        }
+      >
+        {note && <p className="text-xs text-muted">{note}</p>}
+        <div className="mt-2">{children}</div>
+      </Details>
     </section>
   )
 }
@@ -341,15 +350,21 @@ function Options5({ e }: { e: PackEvent }) {
 function Plan6({ e, plan, writing, templates }: { e: PackEvent; plan: PlayerPlanEvent | undefined; writing: boolean; templates: FieldTemplate[] }) {
   const s: Section6 | null | undefined = plan?.section6
   return (
-    <Section
-      id="pp-6"
-      n="6"
-      title="The plan"
-      note="Written by the model from sections 1-5 and 7-8 only. Code checked every number against the cited cells."
-    >
+    <section id="pp-6" className="mt-6 scroll-mt-20" aria-labelledby="pp-6-t">
+      <div className="flex items-center gap-1">
+        <h2 id="pp-6-t" className="display text-[28px] uppercase lg:text-[36px]">
+          The plan
+        </h2>
+        <InfoTip label="How the plan is made">
+          The model writes it from sections 1-5 and 7-8 only: at most 6 bullets of at most 20 words. Code checks every number against the
+          cited cells and drops an item that fails.
+          {templates.length > 0 && ' A field template is a suggestion, not this captain’s data.'}
+        </InfoTip>
+        {plan?.cached && <Badge tone="data">Earlier run</Badge>}
+      </div>
       {!plan && (
         <p role="status" className="bg-surface p-3 text-sm text-muted">
-          {e.model ? (writing ? 'The model is writing the plan. This takes up to 60 s.' : 'Waiting for the plan…') : 'Waiting for the result…'}
+          {e.model ? (writing ? 'The model is writing the plan (up to 60 s).' : 'Waiting for the plan…') : 'Waiting for the result…'}
         </p>
       )}
       {plan && !s && (
@@ -360,28 +375,47 @@ function Plan6({ e, plan, writing, templates }: { e: PackEvent; plan: PlayerPlan
       )}
       {s && (
         <>
-          {plan?.cached && <p className="mb-2 text-xs text-muted">From an earlier run for the same match and data. Not counted.</p>}
-          {s.summary && <p className="text-[17px]">{s.summary.text}</p>}
-          <ul className="mt-3 space-y-2">
+          <ul className="mt-2 space-y-2">
             {s.items.map((it) => (
               <li key={it.type} className="border-l-[3px] border-volt bg-surface p-3">
-                <p className="label text-[10px] text-volt">{S6_LABEL[it.type] ?? it.type}</p>
-                <p className="mt-1">{it.text}</p>
-                {it.type === 'field' && templates.length > 0 && (
-                  <p className="mt-1 text-xs text-muted">Field template: suggested, not this captain's data.</p>
-                )}
-                <p className="mt-1 text-[11px] text-muted">Evidence: {it.evidence.map((x) => x.cell_id).join(', ')}</p>
+                <p className="label flex items-center justify-between text-[10px] text-volt">
+                  {S6_LABEL[it.type] ?? it.type}
+                  <InfoTip label="Evidence">{it.evidence.map((x) => x.cell_id).join(', ')}</InfoTip>
+                </p>
+                <p>{it.text}</p>
               </li>
             ))}
           </ul>
           {s.missing.length > 0 && (
-            <p className="mt-2 text-xs text-muted">
-              Not in this plan (no item passed the check, or not enough data): {s.missing.map((m) => S6_LABEL[m]).join('; ')}.
-            </p>
+            <p className="mt-2 text-xs text-muted">Not in this plan: {s.missing.map((m) => S6_LABEL[m]).join('; ')}.</p>
           )}
         </>
       )}
-    </Section>
+    </section>
+  )
+}
+
+/** A-2: the 4 code-made charts (heat map kind x phase, outs by kind, zones, venue par), then the extra ones. */
+function PackCharts({ e }: { e: PackEvent }) {
+  const c = e.charts
+  if (!c || (!c.charts.length && !c.more.length)) return null
+  return (
+    <section className="mt-6" aria-label="Charts">
+      <div className="grid gap-3 lg:grid-cols-2">
+        {c.charts.map((x) => (
+          <Chart key={x.id} spec={x.spec} title={x.title} />
+        ))}
+      </div>
+      {c.more.length > 0 && (
+        <Details summary="More charts" count={c.more.length}>
+          <div className="grid gap-3 lg:grid-cols-2">
+            {c.more.map((x) => (
+              <Chart key={x.id} spec={x.spec} title={x.title} />
+            ))}
+          </div>
+        </Details>
+      )}
+    </section>
   )
 }
 
@@ -483,31 +517,44 @@ function Reports9View({ r }: { r: Reports9 | undefined }) {
   )
 }
 
-const NAV = ['1 Snapshot', '2 Kinds', '3 Outs', '4 Zones', '5 Bowlers', '6 Plan', '7 Ground', '8 Unknown', '9 Reports']
-
 export default function PlayerPackView({ e, plan, writing }: { e: PackEvent; plan: PlayerPlanEvent | undefined; writing: boolean }) {
+  const t = e.pack.sections['1_snapshot'].total
+  const u = e.pack.sections['8_unknown']
+  const stats: [Stat, Stat, Stat] = [
+    t.balls >= MIN_BALLS && t.sr != null ? { value: n1(t.sr), label: 'Strike rate' } : { value: String(t.runs), label: 'Runs' },
+    { value: String(t.balls), label: 'Balls', badge: t.balls < MIN_BALLS ? <Badge tone="low">Low sample</Badge> : undefined },
+    { value: String(t.outs), label: 'Outs' },
+  ]
   return (
     <div className="mt-6">
-      <p className="label text-[11px] text-muted">
-        {e.competition} · v {e.opponent} · {e.venue} · {e.date}
+      <SummaryCard
+        kicker={`${e.player} · v ${e.opponent}`}
+        stats={stats}
+        sentence={plan?.section6?.summary?.text ?? undefined}
+        badges={
+          <>
+            <Badge tone="data">{e.competition}</Badge>
+            {u.data_to && <Badge tone="data">Data to {u.data_to}</Badge>}
+            {plan?.section6 && <Badge tone="good">Checked</Badge>}
+          </>
+        }
+      />
+      <p className="mt-2 text-xs text-muted">
+        {e.venue} · {e.date} · all T20 in the window
       </p>
-      <h2 className="display mt-1 text-[36px] uppercase lg:text-[56px]">{e.player}</h2>
-      <nav aria-label="Plan sections" className="scroll-x -mx-4 mt-2 flex gap-2 px-4 lg:mx-0 lg:px-0">
-        {NAV.map((x, i) => (
-          <a key={x} href={`#pp-${i + 1}`} className="label flex h-11 shrink-0 items-center border border-line-strong px-3 text-[11px]">
-            {x}
-          </a>
-        ))}
-      </nav>
-      <Snapshot1 e={e} />
-      <Matchups2 e={e} />
-      <Dismissals3 e={e} />
-      <Zones4 e={e} />
-      <Options5 e={e} />
       <Plan6 e={e} plan={plan} writing={writing} templates={e.field_templates} />
-      <Venue7 e={e} />
-      <Unknown8 e={e} />
-      <Reports9View r={e.pack.sections['9_reports']} />
+      <PackCharts e={e} />
+      <div className="mt-6">
+        <p className="label mb-1 text-[10px] text-muted">The data pack</p>
+        <Snapshot1 e={e} />
+        <Matchups2 e={e} />
+        <Dismissals3 e={e} />
+        <Zones4 e={e} />
+        <Options5 e={e} />
+        <Venue7 e={e} />
+        <Unknown8 e={e} />
+        <Reports9View r={e.pack.sections['9_reports']} />
+      </div>
     </div>
   )
 }
