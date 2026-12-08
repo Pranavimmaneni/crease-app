@@ -1,6 +1,8 @@
 // The plan: one card per item, grouped Toss and conditions -> Phase plan -> Batters (batting order) -> Threats.
-// Each card shows a big figure from its evidence numbers, a sample label, tags, the text and its evidence cells.
+// Each card shows a big figure from its evidence numbers, a sample label, the text and its evidence cells.
+// Plan v4 A-3: a summary card first; method text in InfoTips; at most 5 cards a group before "Show more".
 import { Link } from 'react-router-dom'
+import { Badge, InfoTip, ShowMore, SummaryCard } from '../ui'
 import { contextLine, figure, NUMBER_NAMES, parseCell, phaseName, sampleLabel } from './figures'
 import type { InputsEvent, Plan, PlanItem } from './types'
 
@@ -117,7 +119,7 @@ function PhaseRows({ it, who, own }: { it: PlanItem; who: Names; own: Names }) {
   )
 }
 
-function Card({ it, inputs, pageIds, who, own }: { it: PlanItem; inputs: InputsEvent; pageIds: Record<string, number>; who: Names; own: Names }) {
+function Card({ it, inputs, pageIds, who, own, mixed }: { it: PlanItem; inputs: InputsEvent; pageIds: Record<string, number>; who: Names; own: Names; mixed: boolean }) {
   const fig = figure(it)
   const sample = sampleLabel(it)
   const ctx = contextLine(it)
@@ -139,7 +141,7 @@ function Card({ it, inputs, pageIds, who, own }: { it: PlanItem; inputs: InputsE
         <p className="label text-[10px] text-muted">{kicker}</p>
         <div className="flex flex-wrap gap-1">
           {it.low_sample && <SmallTag tone="amber">Low sample</SmallTag>}
-          <SmallTag tone={it.text_source === 'model' ? 'volt' : 'muted'}>{it.text_source === 'model' ? 'Written by AI' : 'Written by code'}</SmallTag>
+          {mixed && it.text_source !== 'model' && <SmallTag>Code text</SmallTag>}
         </div>
       </div>
       {fig && (
@@ -156,11 +158,11 @@ function Card({ it, inputs, pageIds, who, own }: { it: PlanItem; inputs: InputsE
       {it.type === 'phase' && <PhaseRows it={it} who={who} own={own} />}
       <p className="mt-3 text-[14px] leading-snug">{it.text}</p>
       {link && (
-        <div className="mt-3">
+        <div className="mt-2 flex items-center">
           <Link to={link.to} target="_blank" className="label inline-flex min-h-11 items-center text-[11px] text-volt underline underline-offset-4">
             {link.label} (new tab) →
           </Link>
-          <p className="text-[11px] text-muted">{link.note}</p>
+          <InfoTip label="About this link">{link.note}</InfoTip>
         </div>
       )}
       <details className="mt-2">
@@ -198,42 +200,44 @@ export default function PlanCards({ plan, inputs, pageIds }: { plan: Plan; input
   const byModel = plan.writer === 'model'
   return (
     <section className="mt-8" aria-labelledby="plan-title">
-      <div className="bg-blue p-4 lg:p-6">
-        <p className="label text-[11px] text-white/80">
-          Game plan · {inputs.opponent} at {inputs.venue} · {inputs.date}
-        </p>
-        <h2 id="plan-title" className="display mt-2 text-[40px] uppercase lg:text-[64px]">
-          The plan
-        </h2>
-        <p className="mt-2 max-w-[760px] text-[14px]">
-          Every number on these cards comes from the data cells shown under Evidence.{' '}
-          {byModel
-            ? 'The AI chose the points and wrote this plan from the data. Code checked every card: a number that is not in the card’s cells, an ID or a date removes the card.'
-            : anyModel
-              ? 'Model text is checked against its own card: a number that is not in the card’s cells, an ID or a date is rejected, and the card keeps the data text.'
-              : 'Code chose the points by fixed rules and wrote every card from those numbers, with no model.'}
-        </p>
-        <p className="mt-2 text-[12px] text-white/80">
-          SR = strike rate shrunk toward the batter’s own level (60-ball prior). Expected = the league rate for the same
-          competition, season, bowler kind and phase. Data from {inputs.window.from} to the day before the match.
-        </p>
-      </div>
-      {plan.summary && (
-        <div className="mt-4 border-l-4 border-volt bg-surface p-4">
-          <p className="label text-[10px] text-muted">The plan in brief · Written by AI</p>
-          <p className="mt-2 text-[16px] leading-snug">{plan.summary.text}</p>
-        </div>
-      )}
+      <h2 id="plan-title" className="sr-only">
+        The plan
+      </h2>
+      <SummaryCard
+        tone="blue"
+        kicker={`The plan · v ${inputs.opponent} · ${inputs.date}`}
+        sentence={plan.summary?.text}
+        badges={
+          <>
+            <Badge tone={byModel || anyModel ? 'estimate' : 'data'}>{byModel ? 'Written by AI' : anyModel ? 'AI + code' : 'Written by code'}</Badge>
+            <Badge tone="good">Checked</Badge>
+            <span className="inline-flex items-center">
+              <InfoTip label="How the plan is made">
+                Every number on these cards comes from the data cells under Evidence.{' '}
+                {byModel
+                  ? 'The AI chose the points and wrote the plan. Code checked every card: a number that is not in the card’s cells, an ID or a date removes the card.'
+                  : anyModel
+                    ? 'Model text is checked against its own card: a number that is not in the card’s cells, an ID or a date is rejected, and the card keeps the data text.'
+                    : 'Code chose the points by fixed rules and wrote every card from those numbers, with no model.'}{' '}
+                SR = strike rate shrunk toward the batter’s own level (60-ball prior). Expected = the league rate for the same competition,
+                season, bowler kind and phase. Data from {inputs.window.from} to the day before the match, at {inputs.venue}.
+              </InfoTip>
+            </span>
+          </>
+        }
+      />
       {SECTIONS.map((s) => {
         const items = ordered(plan, inputs, s.types)
         if (!items.length) return null
         return (
           <div key={s.key} className="mt-6">
-            <h3 className="display text-[28px] uppercase lg:text-[36px]">{s.title}</h3>
-            <div className="mt-3 grid gap-3 lg:grid-cols-2">
-              {items.map((it) => (
-                <Card key={it.id} it={it} inputs={inputs} pageIds={pageIds} who={who} own={own} />
-              ))}
+            <h3 className="display text-[24px] uppercase lg:text-[32px]">{s.title}</h3>
+            <div className="mt-3">
+              <ShowMore
+                items={items}
+                className="grid gap-3 lg:grid-cols-2"
+                render={(it) => <Card it={it} inputs={inputs} pageIds={pageIds} who={who} own={own} mixed={anyModel} />}
+              />
             </div>
           </div>
         )

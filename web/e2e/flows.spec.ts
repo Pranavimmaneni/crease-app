@@ -32,7 +32,8 @@ test('game plan: a signed-in user gets the data pack, then a plan or a clear mes
   await make.click()
   await expect(page.getByRole('region', { name: 'Plan progress' })).toBeVisible()
   await expect(page.locator('#data-title')).toBeVisible({ timeout: 45_000 })
-  await expect(page.getByText(/Likely XI ·/)).toBeVisible()
+  // A-3 (plan v4): the data pack is behind a closed Details, so it is in the page but not visible
+  await expect(page.getByText(/Likely XI ·/)).toBeAttached()
   // Replay with no recording: an error notice with "Try again"; with a recording: the plan cards.
   await expect(page.getByRole('button', { name: 'Try again' }).or(page.getByRole('heading', { name: /plan/i }).nth(1)))
     .toBeVisible({ timeout: 60_000 })
@@ -93,7 +94,8 @@ test('auction plan: a signed-in user sees the assistant form or "not on yet", an
   const box = page.getByRole('textbox', { name: 'Your question about the auction pool' })
   if (await box.count()) {
     await box.fill('best overseas finisher available')
-    await page.getByRole('region', { name: 'Ask about the pool' }).getByRole('button', { name: 'Ask' }).click()
+    // exact: X-6 added an info button "About: Ask about the pool" in the same region
+    await page.getByRole('region', { name: 'Ask about the pool' }).getByRole('button', { name: 'Ask', exact: true }).click()
     // Replay with no recording: an alert or a status line; with a recording: the checked answer.
     await expect(page.getByRole('region', { name: 'Ask about the pool' }).getByRole('alert')
       .or(page.getByRole('region', { name: 'Ask about the pool' }).getByRole('status'))

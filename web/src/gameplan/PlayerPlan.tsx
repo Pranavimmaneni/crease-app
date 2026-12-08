@@ -87,11 +87,12 @@ function PlayerPicker({ value, onPick, disabled }: { value: PlayerPlanRequest; o
 }
 
 function quotaLine(q: Quota | null | undefined): string {
-  if (!q) return 'A plan that fails on our side is not counted.'
-  if (q.limit === null) return 'No daily limit on plans for your account. The data pack is always free.'
+  if (!q) return 'A failed plan is not counted.'
+  // L-3: "Data pack free" is on the "Data pack only" button (title); the line keeps it only when no plan is left.
+  if (q.limit === null) return 'No daily limit.'
   const left = q.left ?? 0
-  if (left <= 0) return `0 of ${q.limit} plans left today. The data pack is free.`
-  return `${left} of ${q.limit} plan${q.limit === 1 ? '' : 's'} left today. Only a written plan (section 6) uses one.`
+  if (left <= 0) return `0 of ${q.limit} plans left. Data pack free.`
+  return `${left} of ${q.limit} plans left.`
 }
 
 export default function PlayerPlan({
@@ -218,16 +219,12 @@ export default function PlayerPlan({
 
   return (
     <div>
-      <p className="mt-4 max-w-[760px] text-muted">
-        A plan against one batter: how he scores and gets out, by bowler kind and phase, the opponent’s bowlers, the ground, and match reports. Only
-        data from before the match date is used.
-      </p>
       <form onSubmit={submit} className="mt-4" aria-describedby="pp-quota">
         <div className="grid gap-3 lg:grid-cols-2">
           <PlayerPicker value={form} disabled={busy} onPick={(id, name) => setForm((f) => ({ ...f, player_id: id, player_name: name }))} />
           {fixtures.length > 0 && (
             <label htmlFor="pp-fixture" className="flex flex-col gap-1">
-              <span className="label text-[10px] text-muted">Upcoming fixture (optional)</span>
+              <span className="label text-[10px] text-muted">Fixture (optional)</span>
               <select
                 id="pp-fixture"
                 value={fixtureValue}
@@ -238,7 +235,7 @@ export default function PlayerPlan({
                 }}
                 className={field}
               >
-                <option value="">Pick a fixture, or fill the fields below</option>
+                <option value="">Pick a fixture</option>
                 {fixtures.map((c) => (
                   <option key={c.value} value={c.value}>
                     {c.label}
@@ -301,13 +298,14 @@ export default function PlayerPlan({
         </div>
         <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
           <button disabled={busy || !ready} className="display h-12 bg-volt px-6 text-[22px] text-ink uppercase disabled:opacity-50">
-            {busy ? 'Working' : noneLeft ? 'Make data pack' : 'Make player plan'}
+            {busy ? 'Working' : noneLeft ? 'Make data pack' : 'Make plan'}
           </button>
           {!noneLeft && (
             <button
               type="button"
               disabled={busy || !ready}
               onClick={() => run(true)}
+              title="Free: the data pack does not use a plan."
               className="display h-12 border border-line-strong px-5 text-[20px] uppercase disabled:opacity-50"
             >
               Data pack only
@@ -317,12 +315,14 @@ export default function PlayerPlan({
             {quotaLine(quota)}
           </p>
         </div>
+        {!form.player_id && (
         <div className="mt-2 flex flex-wrap items-center gap-x-3 text-xs text-muted">
           <span>Try:</span>
           <button type="button" disabled={busy} onClick={() => setForm(EXAMPLE)} className="min-h-11 underline">
             {EXAMPLE.label}
           </button>
         </div>
+        )}
       </form>
 
       {stop?.kind === 'quota' && <QuotaNotice limit={quota?.limit ?? null} onDataOnly={() => run(true)} />}

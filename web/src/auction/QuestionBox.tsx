@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from '../lib/auth'
 import { readStream } from '../gameplan/types'
+import { InfoTip } from '../ui'
 
 interface Evidence { id: string; label: string }
 interface AnswerPlayer {
@@ -87,10 +88,12 @@ export default function QuestionBox({ team }: { team: string }) {
   const a = result?.answer
   return (
     <section className="mt-6 bg-surface p-4" aria-labelledby="qbox-title">
-      <h2 id="qbox-title" className="display text-[28px] uppercase">Ask about the pool</h2>
-      <p className="mt-1 text-[13px] text-muted">
-        One question about the players in the auction. Code checks every player and number in the answer.
-      </p>
+      <h2 id="qbox-title" className="display flex items-center text-[28px] uppercase">
+        Ask about the pool
+        <InfoTip label="Ask about the pool">
+          One question about the players in the auction. Code checks every player and number in the answer.
+        </InfoTip>
+      </h2>
       <form
         className="mt-3 flex flex-col gap-2 sm:flex-row"
         onSubmit={(e) => {

@@ -608,6 +608,7 @@ class Review:
     problems: list[str] = field(default_factory=list)  # each one the model can fix
     dropped: list[dict] = field(default_factory=list)
     usable: bool = False  # the budget checks pass and at least one need is left
+    budget_problems: list[str] = field(default_factory=list)  # X-5: purse, slots, backups (the plan chat refuses)
 
     @property
     def clean(self) -> bool:
@@ -666,6 +667,7 @@ class Checker:
         elif bid > self.w.cap_cr:
             probs.append(f"{p['name']}: the maximum bid {bid} cr is above the team's limit {self.w.cap_cr} cr")
         ids = [i for i in (x.get("evidence_ids") or []) if isinstance(i, str)]
+        cited = list(dict.fromkeys([f"P{p['id']}"] + ids))  # the pick's own row once (X-5: the chat round trip)
         own = _numbers(pool_row(self.w, p), set())
         probs += [f"{p['name']}: {e}" for e in self.text_problems(x.get("reason"), ids, own | plan_numbers,
                                                                   {(p["role"], p["overseas"])})]
@@ -674,7 +676,7 @@ class Checker:
         return {"player_id": p["id"], "name": p["name"], "role": p["role"], "bowl": p.get("bowl"),
                 "overseas": p["overseas"], "age": p.get("age"), "base_cr": p["base_cr"],
                 "price_band_cr": [p["p10"], p["p50"], p["p90"]], "p_sell": p["p_sell"], "max_bid_cr": bid,
-                "reason": x["reason"].strip(), "evidence": self.reg.evidence([f"P{p['id']}"] + ids),
+                "reason": x["reason"].strip(), "evidence": self.reg.evidence(cited),
                 "bat2y": (self.w.facts.get(p["player_id"]) or {}).get("bat") if p.get("player_id") else None,
                 "bowl2y": (self.w.facts.get(p["player_id"]) or {}).get("bowl") if p.get("player_id") else None}, []
 
@@ -761,6 +763,7 @@ def review_plan(body: dict, w: World, checker: Checker) -> Review:
             continue
         risks.append({"text": x["text"].strip(), "evidence": checker.reg.evidence(ids)})
     r.problems += [f"summary: {p}" for p in s_probs] + budget_probs
+    r.budget_problems = list(budget_probs)
     r.usable = not budget_probs and not s_probs and bool(needs)
     if r.usable:
         r.plan = {"summary": {"text": summary["text"].strip(), "evidence": checker.reg.evidence(s_ids)},

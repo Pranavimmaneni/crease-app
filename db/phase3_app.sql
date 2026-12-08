@@ -90,3 +90,37 @@ CREATE INDEX IF NOT EXISTS ix_auction_runs_user ON auction_runs (user_id, create
 
 GRANT SELECT, INSERT, UPDATE ON auction_pools, auction_team_plans TO crease_app;
 GRANT SELECT, INSERT, DELETE ON auction_runs TO crease_app;
+
+-- 6. Plan chat (plan v4 X-5; same text as app/auction/plan_chat.py TABLES_SQL). One row for each version of a user's AI auction plan, and one for each chat turn.
+CREATE TABLE IF NOT EXISTS auction_plan_versions (
+    plan_id      text NOT NULL,
+    version      integer NOT NULL,
+    parent       integer,
+    user_id      integer NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
+    team         text NOT NULL,
+    pool_version integer NOT NULL,
+    source       text NOT NULL CHECK (source IN ('assistant', 'chat')),
+    plan         jsonb NOT NULL,                -- the plan as the page and the engine read it
+    checks       jsonb NOT NULL,                -- the checks result: clean, problems, dropped picks
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (plan_id, version)
+);
+CREATE INDEX IF NOT EXISTS ix_auction_plan_versions_user ON auction_plan_versions (user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS auction_plan_chat (
+    plan_id    text NOT NULL,
+    turn       integer NOT NULL,
+    user_id    integer NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
+    message    text NOT NULL,
+    status     text NOT NULL,                   -- running, answer, change, refused, failed
+    version    integer,                         -- the version a change made
+    cached     boolean NOT NULL DEFAULT false,
+    cost_usd   numeric(8,5),
+    result     jsonb,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (plan_id, turn)
+);
+CREATE INDEX IF NOT EXISTS ix_auction_plan_chat_user ON auction_plan_chat (user_id, created_at);
+
+GRANT SELECT, INSERT, DELETE ON auction_plan_versions TO crease_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON auction_plan_chat TO crease_app;

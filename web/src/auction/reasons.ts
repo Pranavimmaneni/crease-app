@@ -37,6 +37,7 @@ const PASS: Record<NonNullable<AuctionReason['pass']>, string> = {
   reserve: 'must keep purse for the minimum squad',
   no_need: 'no gap for this role and the squad is set',
   below_base: 'values him below the base price',
+  accelerated_no_need: 'accelerated round: no open gap for this role',
 }
 export const passText = (r: AuctionReason) => (r.pass ? PASS[r.pass] : 'no interest')
 
@@ -53,7 +54,7 @@ export function needText(r: AuctionReason): string {
   const parts = [
     r.fit.gap ? `needs ${article(gapName(r.fit.gap))} ${gapName(r.fit.gap)} (${r.fit.priority})` : 'depth buy',
     r.fit.sub ? r.fit.sub : null,
-    r.fit.tier ? `shortlist tier ${r.fit.tier}` : null,
+    r.fit.first ? 'first choice' : r.fit.tier ? `shortlist tier ${r.fit.tier}` : null,
   ]
   return parts.filter(Boolean).join(' · ')
 }

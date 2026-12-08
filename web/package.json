@@ -14,9 +14,9 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-router-dom": "7.18.7",
-    "vega": "5.33.0",
-    "vega-embed": "6.29.0",
-    "vega-lite": "5.23.0"
+    "vega": "6.4.0",
+    "vega-embed": "7.4.0",
+    "vega-lite": "6.5.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.25.0",

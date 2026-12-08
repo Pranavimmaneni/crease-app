@@ -123,8 +123,19 @@ def check(spec: dict, rows: list[dict], *, extra_numbers: tuple[float, ...] = ()
                 problems.append("data must be inline values only")
             else:
                 datas.append(node["values"])
+        if key == "sort" and isinstance(node, list):
+            # A fixed order: each number must be a row value; each text is checked like a title.
+            known = {_key(v) for r in rows for v in r.values()}
+            for item in node:
+                if isinstance(item, bool) or not isinstance(item, (int, float, str)):
+                    problems.append(f"sort value {item!r} is not allowed")
+                elif isinstance(item, str):
+                    if text_numbers_ok(item, rows, (sample_min, *extra_numbers)):
+                        problems.append(f"sort value {item!r} has numbers not in the rows")
+                elif _key(item) not in known:
+                    problems.append(f"sort value {item} is not in the rows")
         if isinstance(node, (int, float)) and not isinstance(node, bool) and "values" not in path \
-                and "usermeta" not in path:
+                and "usermeta" not in path and "sort" not in path:
             k = path[-1] if path else None
             # A number in a list (strokeDash [4, 3]) belongs to the key above it.
             owner = next((p for p in reversed(path) if isinstance(p, str)), None)

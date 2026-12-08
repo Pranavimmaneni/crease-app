@@ -1,3 +1,4 @@
+import type { ChartSpec } from '../charts/chartData'
 // Player plan stream types (POST /api/gameplan/player; api/app/gameplan/player_plan.py, reports.py,
 // player_writer.py). The stream sends `pack` first (sections 1-5, 7, 8, 9 from SQL and the text index, about 1 s),
 // then `plan` (section 6: one model call, checked by code; null when the model is off or fails).
@@ -304,6 +305,14 @@ export interface PackEvent {
   competition: string
   pack: PlayerPack
   field_templates: FieldTemplate[]
+  /** A-2 (plan v4): chart specs made by code from the pack (api/app/gameplan/plan_charts.py) */
+  charts?: { charts: PackChart[]; more: PackChart[] }
+}
+
+export interface PackChart {
+  id: string
+  title: string
+  spec: ChartSpec
 }
 
 export type Section6Type = 'plan_a' | 'plan_b' | 'first_over' | 'field' | 'death'

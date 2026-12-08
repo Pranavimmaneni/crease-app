@@ -228,7 +228,7 @@ export function WarRoom({ a, team, retained, onStart, onBack }: {
   const shortlist = [...me.shortlist.entries()]
     .map(([id, s]) => ({ p: byId.get(id)!, ...s }))
     .filter((x) => x.p)
-    .sort((x, y) => x.tier - y.tier || y.p.p50 - x.p.p50)
+    .sort((x, y) => Number(!!y.first) - Number(!!x.first) || x.tier - y.tier || y.score - x.score)
   const groups = ['keeper', 'batter', 'allrounder', 'bowler'].map((role) => ({ role, list: retained.filter((r) => r.role === role) }))
   const rivals = me.needs
     .filter((g) => g.count > 0)
@@ -296,12 +296,15 @@ export function WarRoom({ a, team, retained, onStart, onBack }: {
 
         <section>
           <h2 className="display text-[28px] uppercase">Shortlist</h2>
-          <p className="text-[12px] text-muted">Best fits for your gaps: P50 × market interest. Tier 1 = as many as each gap needs.</p>
+          <p className="text-[12px] text-muted">
+            Best fits for your gaps: P50 × market interest, less when the price is high for your purse per slot. Tier 1 =
+            as many as each gap needs.
+          </p>
           <ul className="mt-2 divide-y divide-line text-[13px]">
-            {shortlist.slice(0, 12).map(({ p, tier, gap }) => (
+            {shortlist.slice(0, 12).map(({ p, tier, gap, first }) => (
               <li key={p.id} className="flex items-baseline justify-between gap-2 py-1.5">
                 <span>
-                  <span className={`label mr-1 text-[10px] ${tier === 1 ? 'text-volt' : 'text-muted'}`}>T{tier}</span>
+                  <span className={`label mr-1 text-[10px] ${tier === 1 ? 'text-volt' : 'text-muted'}`}>{first ? '1st' : `T${tier}`}</span>
                   <b>{p.name}</b>
                   {p.overseas ? ' *' : ''} <span className="text-muted">{gapName(gap)}</span>
                 </span>
