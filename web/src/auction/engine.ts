@@ -139,7 +139,8 @@ export interface LotEvent {
 
 export interface Lot {
   no: number
-  set: string
+  set: string // the official set code (BA1, AL1, ...), or a P50 set name for a pool with no official sets
+  setNo?: number // X-1: the official set number (1, 2, ...)
   player: Player
 }
 
@@ -330,7 +331,7 @@ export function lotOrder(players: Player[], seed: number, marquee = 12, setSize 
     for (const no of [...official.keys()].sort((a, b) => a - b)) {
       const inSet = official.get(no)!.sort((a, b) => (a.list_sr_no ?? 0) - (b.list_sr_no ?? 0) || a.id - b.id)
       const name = inSet[0].set_code ?? `Set ${no}`
-      for (const p of shuffle(inSet, rng)) lots.push({ no: lots.length + 1, set: name, player: p })
+      for (const p of shuffle(inSet, rng)) lots.push({ no: lots.length + 1, set: name, setNo: no, player: p })
     }
     const rest = players.filter((p) => p.set_no == null)
     for (const l of rest.length ? p50Lots(rest, rng, 0, setSize) : []) lots.push({ ...l, no: lots.length + 1 })
