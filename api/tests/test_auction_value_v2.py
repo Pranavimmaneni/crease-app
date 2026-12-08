@@ -168,3 +168,52 @@ def test_mark_unsold_last():
     assert not one.unsold_last  # sold in 2025
     assert two.unsold_last and two.called_unsold_last  # on the 2024 list, called and not sold since
     assert not three.unsold_last  # on no recent list
+
+
+# ---------------------------------------------------------------- 8 Dec: Indian conditions and the SMAT scouting rule
+
+def irow(days_before: int, in_india=1, v_india=0, smat=0, runs=30, balls=20, bb=0, br=0, wk=0):
+    return [D - days_before, in_india, v_india, smat, runs, balls, bb, br, wk]
+
+
+def test_india_facts_use_only_the_windows_before_the_date():
+    rows = np.array([irow(100, runs=60, balls=30), irow(800, runs=99, balls=10),  # 800 days: outside 2 years
+                     irow(-3, runs=99, balls=10),  # after the date
+                     irow(200, in_india=0, v_india=1, runs=40, balls=20), irow(400, in_india=0, v_india=1)],
+                    dtype=float)  # 400 days: T20I v India outside 12 months
+    f = v2.india_facts(rows, D)
+    assert (f["india_runs"], f["india_balls"]) == (60.0, 30.0)
+    assert (f["v_india_matches"], f["v_india_runs"], f["v_india_balls"]) == (1, 40.0, 20.0)
+    assert v2.india_facts(None, D)["india_balls"] == 0.0
+
+
+def test_india_features_are_shrunk_to_par_and_par_without_data():
+    a = v2.AuctionCtx(2026, DATE, 500.0, [reg(1), reg(2)],
+                      india={1: np.array([irow(50, runs=200, balls=100)], dtype=float)})
+    h = history({1: [row(50, 2)], 2: [row(50, 2)]})
+    i = v2.SELL_FEATURES.index("india_sr_z")
+    x1, f1 = v2.features(h, a.regs[0], a, {2: 1.0}, 0, 0)
+    x2, _ = v2.features(h, a.regs[1], a, {2: 1.0}, 0, 0)
+    sr = 100 * (200 + 1.35 * 30) / 130  # 30-ball prior at par 135
+    assert math.isclose(x1[i], (sr - 135) / 20) and 0 < x1[i] < (200 - 135) / 20
+    assert x2[i] == 0.0 and f1["india_balls"] == 100.0
+    assert len(x1) == len(v2.PRICE_FEATURES) and set(v2.SELL_FEATURES) <= set(v2.LABELS)
+
+
+def test_smat_scouting_rule_and_lift():
+    from app.auction import scouting
+
+    india = {1: np.array([irow(30, smat=1, runs=300, balls=160)], dtype=float),  # strong bat
+             2: np.array([irow(30, smat=1, runs=120, balls=110)], dtype=float),  # SR 109: not strong
+             3: np.array([irow(30, smat=1, runs=0, balls=0, bb=150, br=150, wk=9)], dtype=float),  # strong bowl
+             4: np.array([irow(400, smat=1, runs=300, balls=160)], dtype=float),  # older than 12 months
+             5: np.array([irow(30, smat=1, runs=300, balls=160)], dtype=float)}  # capped: not eligible
+    players = [{"id": i, "player_id": i, "name": f"P{i}", "overseas": False, "capped": i == 5} for i in range(1, 6)]
+    got = scouting.scouts(players, india, DATE)
+    assert {x["player"]["id"] for x in got} == {1, 3}
+    assert [x["smat"]["score"] for x in got] == sorted((x["smat"]["score"] for x in got), reverse=True)
+    s1 = next(x["smat"] for x in got if x["player"]["id"] == 1)
+    assert s1["strong_bat"] and not s1["strong_bowl"] and s1["smat_sr"] == 187.5
+    assert "300 runs from 160 balls" in scouting.reason(s1)
+    assert scouting.lift(0.3) > 0.3 and math.isclose(scouting.lift(0.3), 0.463, abs_tol=0.002)
+    assert scouting.lift(0.99) < 1.0

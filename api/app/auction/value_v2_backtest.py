@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from app.auction import official, sell
+from app.auction import scouting
 from app.auction import valuation as val
 from app.auction import value_v2 as v2
 from app.data.warehouse import page_warehouse
@@ -44,11 +45,11 @@ def load(wh=None) -> dict:
     ids = {y: {r.player_id for r in rows if r.player_id is not None} for y, rows in regs.items()}
     v2.mark_unsold_last(regs, sold, v2.read_called_unsold(), ids)
     money = v2.read_money()
-    return {"h": h, "wh": wh, "sold": sold, "dates": dates, "regs": regs, "money": money}
+    return {"h": h, "wh": wh, "sold": sold, "dates": dates, "regs": regs, "money": money, "india": v2.load_india(wh)}
 
 
 def v2_rows(d: dict, season: int, include_unlinked: bool = False) -> list[dict]:
-    ctx = v2.AuctionCtx(season, d["dates"][season], d["money"][season], d["regs"][season])
+    ctx = v2.AuctionCtx(season, d["dates"][season], d["money"][season], d["regs"][season], d.get("india"))
     return v2.auction_rows(d["h"], ctx, d["sold"].get(season, {}), include_unlinked=include_unlinked)
 
 
@@ -152,11 +153,22 @@ def pool_2027(d: dict, state_path: Path) -> tuple[dict, list[dict]]:
                                                                      "w_matches_1y", "prev_max_cr", "alternatives",
                                                                      "age")},
                         "unsold_last": rows[i]["reg"].unsold_last})
-    state["value_model"] = {"version": 2, "trained": "registers 2023-2026", "made": dt.date.today().isoformat()}
+    # SMAT scouting rule (scouting.py): a lift on the sell chance of strong uncapped Indian SMAT players
+    scouted = scouting.scouts(state["players"], d.get("india") or {}, d["dates"][2027])
+    for x in scouted:
+        pl = x["player"]
+        before = pl["p_sell"]
+        pl["p_sell"] = scouting.lift(before)
+        pl["scout"] = {**x["smat"], "reason": scouting.reason(x["smat"]), "p_sell_before": before}
+    state["value_model"] = {"version": 2, "trained": "registers 2023-2026", "made": dt.date.today().isoformat(),
+                            "smat_scouts": len(scouted)}
     card = {"inner_cv": m.choice, "sell_coefficients_per_sd": {f: round(float(w), 3) for f, w in zip(v2.SELL_FEATURES, m.sell_model.w)},
             "train_rows": len(train), "train_sold": sum(1 for r in train if r["sold"]),
             "expected_sold_2027": round(float(p.sum()), 1), "players_2027": len(rows),
-            "matched_in_state": len(changed)}
+            "matched_in_state": len(changed), "smat_scouts": [
+                {"name": x["player"]["name"], "p_sell": x["player"]["p_sell"],
+                 "p_sell_before": x["player"]["scout"]["p_sell_before"], "reason": x["player"]["scout"]["reason"]}
+                for x in scouted]}
     return {"state": state, "card": card}, changed
 
 
