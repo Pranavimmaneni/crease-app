@@ -10,6 +10,10 @@
 // Strategy (Day 2): each AI team has a shortlist for its gaps (tier 1 = the best fits, as many as the gap count),
 // sub-needs (no wrist spinner, few left-hand batters), and reads its rivals at each lot: the other teams (the user's
 // too) that need this role and can pay P50. Few good players left for a gap (scarcity) raises the limit.
+// X-4 (team demand): each team scores players with its own view (gap priority, sub-needs, what it can pay for each
+// open slot, its age horizon, and a seeded "own view"). Teams build their shortlists one by one, the team with the
+// most purse to spend first; a player that earlier teams already have in tier 1 is worth less to the next team
+// (it expects to be outbid), and no player is the first choice of more than MAX_FIRST teams.
 // Every AI decision has a reason (AuctionReason): the gap, slots, purse per slot, rivals and the factors used.
 // Every random number comes from a seeded generator, so a run with the same seed gives the same result.
 // Plain TypeScript with no imports: Node runs the tests on this file directly (web/tests/engine.test.ts).
@@ -100,6 +104,14 @@ export interface Buy {
   auto?: boolean
 }
 
+export interface ShortlistEntry {
+  tier: number
+  gap: string
+  score: number // the team's own score for this player (cr), after the rival discount
+  rivals: number // teams that chose before this one and have him in tier 1
+  first?: boolean // the team's first choice
+}
+
 export interface TeamState {
   code: string
   name: string
@@ -111,7 +123,8 @@ export interface TeamState {
   start: Gap[] // the gaps when the auction opened (for the report card)
   plan: Plan | null
   targets: Map<number, { tier: number; max: number }>
-  shortlist: Map<number, { tier: number; gap: string }> // built from the gaps when there is no reviewed plan
+  shortlist: Map<number, ShortlistEntry> // built from the gaps when there is no reviewed plan
+  first: number | null // X-4: the player id of the team's first choice (from the shortlist)
   sub: { wrist_spin: number; left_bat: number }
   bought: Buy[]
   isUser: boolean
@@ -122,7 +135,7 @@ export interface AuctionReason {
   team: string
   kind: 'interest' | 'pass'
   limit_cr: number
-  fit: { gap: string | null; priority: 'high' | 'medium' | 'depth'; sub: string | null; tier: number | null }
+  fit: { gap: string | null; priority: 'high' | 'medium' | 'depth'; sub: string | null; tier: number | null; first?: boolean }
   slots: { open: number; must: number; overseas_open: number; purse_cr: number; purse_per_slot_cr: number }
   rivals: { team: string; purse_per_slot_cr: number }[]
   alternatives: number | null // good players still to come for this gap (p_sell >= 0.5)
@@ -227,6 +240,14 @@ export const TUNE = {
   NEW_TALENT: 3,
   NEW_P90_CAP: 1.6,
   DEPTH_AT_BASE: 0.35, // chance a team with spare slots buys an open-market depth player at the base price
+  // X-4 team demand: own-view spread (log), how many times its purse per open slot a team will plan for one player,
+  // the value discount for each richer team that already has the player in tier 1, the most teams with one first choice,
+  // and the discount for each team that already has him as its first choice
+  OWN_VIEW_SD: 0.4,
+  AFFORD_SLOTS: 2,
+  RIVAL_SHARE: 1,
+  MAX_FIRST: 2,
+  FIRST_SHARE: 1, // value discount for each AI team that already has the player as its first choice
 }
 const TIER_PREMIUM: Record<number, number> = { 1: 1.15, 2: 1.05 } // shortlist tier
 const SUB_PREMIUM = 1.1 // fills a sub-need (wrist spin, left-hand batter)
@@ -395,19 +416,80 @@ export function gapFor(t: TeamState, p: Player): Gap | null {
   return best
 }
 
-/** Shortlist per gap: the best fits by P50 x p_sell (tier 1 = as many as the gap count, tier 2 = the next 2 x). */
-export function buildShortlist(t: TeamState, players: Player[], overseasSlots: number): Map<number, { tier: number; gap: string }> {
-  const out = new Map<number, { tier: number; gap: string }>()
+/** X-4: the team's own score for a player who fits gap g (cr): P50 x sell chance x gap priority x sub-need x
+ *  what the team can pay x age horizon x its own view (a seeded draw for this team and player). */
+export function teamScore(t: TeamState, p: Player, g: Gap, rules: Rules, own: number): number {
+  const m = t.plan?.modifiers ?? DEFAULT_MODS
+  const perSlot = spendable(t, rules) / Math.max(1, rules.squad_max - t.squad)
+  const afford = Math.min(1, Math.sqrt((perSlot * TUNE.AFFORD_SLOTS) / Math.max(p.p50, MIN_PRICE)))
+  const age = p.age !== null && p.age > 30 + m.age_horizon_yrs ? 0.85 : 1
+  return p.p50 * (p.p_sell ?? 1) * (g.priority === 'high' ? 1 : 0.8) * (subNeed(t, p) ? SUB_PREMIUM : 1) * afford * age * own
+}
+
+/** Shortlist per gap for one team: tier 1 = as many as the gap count, tier 2 = the next 2 x. claims: for each
+ *  player, the teams that chose before this one and have him in tier 1 (each one lowers his score). */
+export function buildShortlist(
+  t: TeamState,
+  players: Player[],
+  overseasSlots: number,
+  rules: Rules = { squad_min: 18, squad_max: 25, overseas_max: 8, increments: [] },
+  own: (p: Player) => number = () => 1,
+  claims: Map<number, number> = new Map(),
+): Map<number, ShortlistEntry> {
+  const out = new Map<number, ShortlistEntry>()
   for (const g of t.needs) {
     if (g.count <= 0) continue
     const fits = players
       .filter((p) => fitsGap(p, g.role) && (!p.overseas || overseasSlots > 0) && !out.has(p.id))
-      .map((p) => ({ p, score: p.p50 * (p.p_sell ?? 1) * (subNeed(t, p) ? SUB_PREMIUM : 1) }))
+      .map((p) => {
+        const n = claims.get(p.id) ?? 0
+        return { p, n, score: teamScore(t, p, g, rules, own(p)) / (1 + TUNE.RIVAL_SHARE * n) }
+      })
       .sort((x, y) => y.score - x.score || x.p.name.localeCompare(y.p.name))
       .slice(0, 3 * g.count)
-    fits.forEach((f, i) => out.set(f.p.id, { tier: i < g.count ? 1 : 2, gap: g.role }))
+    fits.forEach((f, i) => out.set(f.p.id, { tier: i < g.count ? 1 : 2, gap: g.role, score: round2(f.score), rivals: f.n }))
   }
   return out
+}
+
+/** X-4: shortlists for every team with no plan targets, one team at a time (most spendable purse first; the user's
+ *  team last, and it does not count as a rival). Sets each team's first choice: its best tier-1 player that fewer
+ *  than MAX_FIRST AI teams already have as first choice (tier 2 when every tier-1 player is taken). */
+export function buildShortlists(
+  teams: Record<string, TeamState>,
+  order: string[],
+  players: Player[],
+  overseasSlots: Record<string, number>,
+  rules: Rules,
+  seed: number,
+): void {
+  const claims = new Map<number, number>()
+  const firsts = new Map<number, number>()
+  const codes = order
+    .filter((c) => !teams[c].targets.size)
+    .sort((x, y) => Number(teams[x].isUser) - Number(teams[y].isUser) ||
+      spendable(teams[y], rules) - spendable(teams[x], rules) || x.localeCompare(y))
+  for (const code of codes) {
+    const t = teams[code]
+    const k = order.indexOf(code)
+    // the user's shortlist is advice: no random own view
+    const own = (p: Player) => (t.isUser ? 1 : Math.exp(TUNE.OWN_VIEW_SD * normal(rngFrom(mix(seed, p.id, 31 + k)))))
+    const list = buildShortlist(t, players, overseasSlots[code], rules, own, t.isUser ? new Map() : claims)
+    // The first choice: tier 1 before tier 2; a player who is already another team's first choice counts for less
+    // (FIRST_SHARE for each such team), and one held by MAX_FIRST teams is not open.
+    const eff = (id: number, e: ShortlistEntry) => (t.isUser ? e.score : e.score / (1 + TUNE.FIRST_SHARE * (firsts.get(id) ?? 0)))
+    const ranked = [...list.entries()]
+      .filter(([id]) => t.isUser || (firsts.get(id) ?? 0) < TUNE.MAX_FIRST)
+      .sort((x, y) => x[1].tier - y[1].tier || eff(y[0], y[1]) - eff(x[0], x[1]))
+    const pick = ranked[0]
+    if (pick) {
+      pick[1].first = true
+      t.first = pick[0]
+      if (!t.isUser) firsts.set(pick[0], (firsts.get(pick[0]) ?? 0) + 1)
+    }
+    if (!t.isUser) for (const [id, e] of list) if (e.tier === 1) claims.set(id, (claims.get(id) ?? 0) + 1)
+    t.shortlist = list
+  }
 }
 
 const GAP_ROLES = ['keeper', 'batter', 'allrounder', 'bowler', 'pace', 'spin']
@@ -448,12 +530,14 @@ export function createAuction(
       plan,
       targets: new Map((plan?.targets ?? []).map((x) => [x.player_id, { tier: x.tier, max: x.max_bid_cr }])),
       shortlist: new Map(),
+      first: null,
       sub: { ...(t.sub ?? { wrist_spin: 1, left_bat: LEFT_BAT_FEW + 1 }) },
       bought: [],
       isUser: t.team === opts.userTeam,
     }
-    if (!plan?.targets.length) teams[t.team].shortlist = buildShortlist(teams[t.team], init.players, t.overseas_slots)
   }
+  buildShortlists(teams, init.teams.map((t) => t.team), init.players,
+    Object.fromEntries(init.teams.map((t) => [t.team, t.overseas_slots])), init.rules, opts.seed)
   const lots = lotOrder(init.players, opts.seed)
   return {
     seed: opts.seed,
@@ -547,13 +631,14 @@ export function decide(a: Auction, t: TeamState, p: Player, rng: () => number): 
   const target = t.targets.get(p.id)
   const listed = t.shortlist.get(p.id)
   const tier = target?.tier ?? listed?.tier ?? null
+  const first = !target && !!listed?.first
   const left = Math.max(1, lotsLeft(a))
   const perSlot = spendable(t, rules) / Math.max(1, Math.min(open, left))
   const r: AuctionReason = {
     team: t.code,
     kind: 'pass',
     limit_cr: 0,
-    fit: { gap: gap?.role ?? null, priority: need >= 1 ? 'high' : need >= 0.6 ? 'medium' : 'depth', sub, tier },
+    fit: { gap: gap?.role ?? null, priority: need >= 1 ? 'high' : need >= 0.6 ? 'medium' : 'depth', sub, tier, first },
     slots: {
       open,
       must: short,

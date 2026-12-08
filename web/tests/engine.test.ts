@@ -22,6 +22,8 @@ import {
   simulateAll,
   startLot,
   summary,
+  teamScore,
+  TUNE,
   userBid,
   violations,
   type Player,
@@ -406,4 +408,75 @@ test('every AI decision has a reason that matches the engine', { skip: !real && 
       if (r.underbidder) assert.notEqual(r.underbidder.team, r.team)
     }
   }
+})
+
+// ---------------------------------------------------------------- X-4 team demand
+
+/** 10 AI teams with the same gaps and purse: without team views they would all pick the same first choice. */
+function sameNeeds(seed: number) {
+  const init = synthetic(seed)
+  return {
+    ...init,
+    teams: init.teams.map((t) => ({ ...t, purse_cr: 30, squad_size: 18, overseas_held: 5, slots: 7, overseas_slots: 3,
+      counts: { keeper: 1, batter: 4, allrounder: 3, bowler: 6, pace: 4, spin: 2 } })),
+  }
+}
+
+test('X-4: no player is the first choice of more than MAX_FIRST teams, and at least 2 in 3 first choices differ', () => {
+  for (let seed = 1; seed <= 50; seed++) {
+    const a = createAuction(sameNeeds(seed), { seed })
+    const count = new Map<number, number>()
+    let teams = 0
+    for (const code of a.order) {
+      const f = a.teams[code].first
+      assert.ok(f !== null, `${code} has no first choice`)
+      assert.ok(a.teams[code].shortlist.get(f!)?.first, 'the first choice is marked in the shortlist')
+      teams++
+      count.set(f!, (count.get(f!) ?? 0) + 1)
+    }
+    assert.ok(Math.max(...count.values()) <= TUNE.MAX_FIRST, `seed ${seed}: ${Math.max(...count.values())} teams on one player`)
+    assert.ok(count.size * 3 >= teams * 2, `seed ${seed}: ${count.size} different first choices for ${teams} teams`)
+  }
+})
+
+test('X-4: a team that cannot pay for a star scores him lower; its own view is seeded', () => {
+  const init = sameNeeds(3)
+  const a = createAuction(init, { seed: 3 })
+  const rich = a.teams[a.order[0]]
+  const poor = { ...rich, purse: 3 }
+  const star = init.players.filter((p) => p.role === 'batter').sort((x, y) => y.p50 - x.p50)[0]
+  const gap = rich.needs.find((g) => g.role === 'batter')!
+  assert.ok(teamScore(poor, star, gap, init.rules, 1) < teamScore(rich, star, gap, init.rules, 1))
+  const b = createAuction(init, { seed: 3 })
+  assert.deepEqual([...a.teams[a.order[0]].shortlist], [...b.teams[b.order[0]].shortlist])
+  assert.deepEqual(a.order.map((c) => a.teams[c].first), b.order.map((c) => b.teams[c].first))
+})
+
+test('X-4: the user team is not a rival when the AI teams build their shortlists', () => {
+  const init = sameNeeds(5)
+  const ai = createAuction(init, { seed: 5 })
+  const withUser = createAuction(init, { seed: 5, userTeam: init.teams[9].team })
+  const rivalsAi = ai.order.slice(0, 9).map((c) => [...ai.teams[c].shortlist.values()].map((e) => e.rivals))
+  const rivalsUser = withUser.order.slice(0, 9).map((c) => [...withUser.teams[c].shortlist.values()].map((e) => e.rivals))
+  // with a user, the 9 AI teams see at most the same claims as with 10 AI teams (the user's picks are not claims)
+  assert.ok(rivalsUser.flat().reduce((s, x) => s + x, 0) <= rivalsAi.flat().reduce((s, x) => s + x, 0))
+  const user = withUser.teams[init.teams[9].team]
+  assert.ok([...user.shortlist.values()].every((e) => e.rivals === 0), "the user's own shortlist has no rival discount")
+  assert.ok(user.first !== null)
+})
+
+test('X-4 on the real pool, 200 AI-only runs: first choices spread, W-48 numbers hold', { skip: !real && 'no state.json' }, () => {
+  const init = { ...real!, teams: real!.teams.map((t) => ({ ...t, plan: null })) }
+  const r = runProof(init, 200, 1)
+  assert.equal(r.violations, 0)
+  assert.ok(r.first_choice_max_teams <= 3, `${r.first_choice_max_teams} teams on one first choice`)
+  assert.ok(r.first_choice_distinct_min * 3 >= r.first_choice_teams * 2,
+    `${r.first_choice_distinct_min} different first choices for ${r.first_choice_teams} teams`)
+  const purse = init.teams.reduce((s, t) => s + t.purse_cr, 0)
+  const v = calibrationValues(r, purse)
+  // W-48 values before X-4 (official pool, 6 Dec): above P90 8.1%, median / P50 1.204, top 10 2.26, purse 0.659
+  assert.ok(v.above_p90_share >= 0.07, `above P90 ${v.above_p90_share}`)
+  assert.ok(v.median_over_p50 <= 1.25, `median / P50 ${v.median_over_p50}`)
+  assert.ok(v.top10_median_over_p50 >= 2.2, `top 10 ${v.top10_median_over_p50}`)
+  assert.ok(v.purse_spent_share >= 0.63, `purse spent ${v.purse_spent_share}`)
 })
