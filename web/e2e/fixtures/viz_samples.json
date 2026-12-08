@@ -1,0 +1,980 @@
+{
+ "charts": [
+  {
+   "kind": "bar",
+   "spec": {
+    "layer": [
+     {
+      "mark": {
+       "type": "bar",
+       "cornerRadiusEnd": 2,
+       "height": {
+        "band": 0.7
+       },
+       "strokeWidth": 1.5
+      },
+      "encoding": {
+       "fillOpacity": {
+        "condition": {
+         "test": "datum._low",
+         "value": 0
+        },
+        "value": 1
+       },
+       "strokeDash": {
+        "condition": {
+         "test": "datum._low",
+         "value": [
+          4,
+          3
+         ]
+        },
+        "value": [
+         1,
+         0
+        ]
+       },
+       "tooltip": [
+        {
+         "field": "bowling_type",
+         "title": "Bowling type",
+         "type": "nominal"
+        },
+        {
+         "field": "strike_rate",
+         "format": ",.2~f",
+         "title": "Strike rate",
+         "type": "quantitative"
+        },
+        {
+         "field": "balls",
+         "format": ",d",
+         "title": "Balls",
+         "type": "quantitative"
+        }
+       ],
+       "x": {
+        "axis": {
+         "format": ",.2~f",
+         "tickCount": 4
+        },
+        "field": "strike_rate",
+        "title": "Strike rate",
+        "type": "quantitative"
+       },
+       "y": {
+        "axis": {
+         "domain": false,
+         "labelLimit": 140,
+         "ticks": false
+        },
+        "field": "bowling_type",
+        "sort": "-x",
+        "title": null,
+        "type": "nominal"
+       }
+      }
+     },
+     {
+      "mark": {
+       "type": "text",
+       "align": "left",
+       "baseline": "middle",
+       "dx": 4
+      },
+      "encoding": {
+       "text": {
+        "field": "strike_rate",
+        "format": ",.2~f",
+        "type": "quantitative"
+       },
+       "tooltip": [
+        {
+         "field": "bowling_type",
+         "title": "Bowling type",
+         "type": "nominal"
+        },
+        {
+         "field": "strike_rate",
+         "format": ",.2~f",
+         "title": "Strike rate",
+         "type": "quantitative"
+        },
+        {
+         "field": "balls",
+         "format": ",d",
+         "title": "Balls",
+         "type": "quantitative"
+        }
+       ],
+       "x": {
+        "axis": {
+         "format": ",.2~f",
+         "tickCount": 4
+        },
+        "field": "strike_rate",
+        "title": "Strike rate",
+        "type": "quantitative"
+       },
+       "y": {
+        "axis": {
+         "domain": false,
+         "labelLimit": 140,
+         "ticks": false
+        },
+        "field": "bowling_type",
+        "sort": "-x",
+        "title": null,
+        "type": "nominal"
+       }
+      }
+     }
+    ],
+    "data": {
+     "values": [
+      {
+       "bowling_type": "left-arm wrist-spin",
+       "strike_rate": 147.55,
+       "balls": 143,
+       "_low": false
+      },
+      {
+       "bowling_type": "right-arm pace",
+       "strike_rate": 141.1,
+       "balls": 3224,
+       "_low": false
+      },
+      {
+       "bowling_type": "left-arm pace",
+       "strike_rate": 140.55,
+       "balls": 1021,
+       "_low": false
+      },
+      {
+       "bowling_type": "leg-spin",
+       "strike_rate": 135.96,
+       "balls": 926,
+       "_low": false
+      },
+      {
+       "bowling_type": "off-spin",
+       "strike_rate": 118.06,
+       "balls": 670,
+       "_low": false
+      },
+      {
+       "bowling_type": "left-arm orthodox",
+       "strike_rate": 115.85,
+       "balls": 940,
+       "_low": false
+      }
+     ]
+    },
+    "height": {
+     "step": 28
+    },
+    "padding": {
+     "left": 0,
+     "top": 4,
+     "bottom": 4,
+     "right": 52
+    },
+    "width": "container",
+    "description": "Bar chart of strike rate by bowling type. Highest: left-arm wrist-spin, 147.55.",
+    "usermeta": {
+     "crease": {
+      "kind": "bar",
+      "title": "Kohli in the IPL: strike rate by bowling type",
+      "caption": "Data to 31 May 2026",
+      "y": "strike_rate",
+      "sample": "balls",
+      "sample_min": 30,
+      "low_count": 0,
+      "rows": 6,
+      "columns": [
+       {
+        "field": "bowling_type",
+        "label": "Bowling type",
+        "format": "N"
+       },
+       {
+        "field": "strike_rate",
+        "label": "Strike rate",
+        "format": ",.2~f"
+       },
+       {
+        "field": "balls",
+        "label": "Balls",
+        "format": ",d"
+       }
+      ]
+     }
+    }
+   },
+   "why": ""
+  },
+  {
+   "kind": "line",
+   "spec": {
+    "layer": [
+     {
+      "mark": {
+       "type": "line",
+       "strokeWidth": 2
+      },
+      "encoding": {
+       "x": {
+        "axis": {
+         "labelAngle": 0,
+         "labelOverlap": true
+        },
+        "field": "season",
+        "title": "Season",
+        "type": "ordinal"
+       },
+       "y": {
+        "axis": {
+         "format": ",d",
+         "tickCount": 4
+        },
+        "field": "runs",
+        "title": "Runs",
+        "type": "quantitative"
+       }
+      }
+     },
+     {
+      "mark": {
+       "type": "point",
+       "filled": true,
+       "size": 64,
+       "strokeWidth": 1.5
+      },
+      "encoding": {
+       "fillOpacity": {
+        "condition": {
+         "test": "datum._low",
+         "value": 0
+        },
+        "value": 1
+       },
+       "tooltip": [
+        {
+         "field": "season",
+         "title": "Season",
+         "type": "ordinal"
+        },
+        {
+         "field": "runs",
+         "format": ",d",
+         "title": "Runs",
+         "type": "quantitative"
+        },
+        {
+         "field": "balls",
+         "format": ",d",
+         "title": "Balls",
+         "type": "quantitative"
+        }
+       ],
+       "x": {
+        "axis": {
+         "labelAngle": 0,
+         "labelOverlap": true
+        },
+        "field": "season",
+        "title": "Season",
+        "type": "ordinal"
+       },
+       "y": {
+        "axis": {
+         "format": ",d",
+         "tickCount": 4
+        },
+        "field": "runs",
+        "title": "Runs",
+        "type": "quantitative"
+       }
+      }
+     }
+    ],
+    "data": {
+     "values": [
+      {
+       "season": "2007-08",
+       "runs": 165,
+       "balls": 157,
+       "_low": false
+      },
+      {
+       "season": "2009",
+       "runs": 246,
+       "balls": 219,
+       "_low": false
+      },
+      {
+       "season": "2009-10",
+       "runs": 307,
+       "balls": 212,
+       "_low": false
+      },
+      {
+       "season": "2011",
+       "runs": 557,
+       "balls": 460,
+       "_low": false
+      },
+      {
+       "season": "2012",
+       "runs": 364,
+       "balls": 326,
+       "_low": false
+      },
+      {
+       "season": "2013",
+       "runs": 634,
+       "balls": 457,
+       "_low": false
+      },
+      {
+       "season": "2014",
+       "runs": 359,
+       "balls": 294,
+       "_low": false
+      },
+      {
+       "season": "2015",
+       "runs": 505,
+       "balls": 386,
+       "_low": false
+      },
+      {
+       "season": "2016",
+       "runs": 973,
+       "balls": 640,
+       "_low": false
+      },
+      {
+       "season": "2017",
+       "runs": 308,
+       "balls": 252,
+       "_low": false
+      },
+      {
+       "season": "2018",
+       "runs": 530,
+       "balls": 381,
+       "_low": false
+      },
+      {
+       "season": "2019",
+       "runs": 464,
+       "balls": 328,
+       "_low": false
+      },
+      {
+       "season": "2020-21",
+       "runs": 466,
+       "balls": 384,
+       "_low": false
+      },
+      {
+       "season": "2021",
+       "runs": 405,
+       "balls": 339,
+       "_low": false
+      },
+      {
+       "season": "2022",
+       "runs": 341,
+       "balls": 294,
+       "_low": false
+      },
+      {
+       "season": "2023",
+       "runs": 639,
+       "balls": 457,
+       "_low": false
+      },
+      {
+       "season": "2024",
+       "runs": 741,
+       "balls": 479,
+       "_low": false
+      },
+      {
+       "season": "2025",
+       "runs": 657,
+       "balls": 454,
+       "_low": false
+      },
+      {
+       "season": "2026",
+       "runs": 675,
+       "balls": 407,
+       "_low": false
+      }
+     ]
+    },
+    "height": 220,
+    "width": "container",
+    "description": "Line chart of runs by season, 2007-08 to 2026. Last value: 675.",
+    "usermeta": {
+     "crease": {
+      "kind": "line",
+      "title": "Kohli in the IPL: runs by season",
+      "caption": "Data to 31 May 2026",
+      "y": "runs",
+      "sample": "balls",
+      "sample_min": 30,
+      "low_count": 0,
+      "rows": 19,
+      "columns": [
+       {
+        "field": "season",
+        "label": "Season",
+        "format": "O"
+       },
+       {
+        "field": "runs",
+        "label": "Runs",
+        "format": ",d"
+       },
+       {
+        "field": "balls",
+        "label": "Balls",
+        "format": ",d"
+       }
+      ]
+     }
+    }
+   },
+   "why": ""
+  },
+  {
+   "kind": "heatmap",
+   "spec": {
+    "layer": [
+     {
+      "mark": {
+       "type": "rect"
+      },
+      "encoding": {
+       "color": {
+        "field": "strike_rate",
+        "legend": null,
+        "scale": {
+         "range": "heatmap"
+        },
+        "title": "Strike rate",
+        "type": "quantitative"
+       },
+       "fillOpacity": {
+        "condition": {
+         "test": "datum._low",
+         "value": 0.45
+        },
+        "value": 1
+       },
+       "strokeDash": {
+        "condition": {
+         "test": "datum._low",
+         "value": [
+          4,
+          3
+         ]
+        },
+        "value": [
+         1,
+         0
+        ]
+       },
+       "strokeWidth": {
+        "condition": {
+         "test": "datum._low",
+         "value": 1.5
+        },
+        "value": 0
+       },
+       "tooltip": [
+        {
+         "field": "bowling_type",
+         "title": "Bowling type",
+         "type": "nominal"
+        },
+        {
+         "field": "phase",
+         "title": "Phase",
+         "type": "nominal"
+        },
+        {
+         "field": "strike_rate",
+         "format": ",.2~f",
+         "title": "Strike rate",
+         "type": "quantitative"
+        },
+        {
+         "field": "balls",
+         "format": ",d",
+         "title": "Balls",
+         "type": "quantitative"
+        }
+       ],
+       "x": {
+        "axis": {
+         "domain": false,
+         "labelAngle": 0,
+         "orient": "top",
+         "ticks": false
+        },
+        "field": "phase",
+        "title": "Phase",
+        "type": "nominal"
+       },
+       "y": {
+        "axis": {
+         "domain": false,
+         "labelLimit": 140,
+         "ticks": false
+        },
+        "field": "bowling_type",
+        "title": null,
+        "type": "nominal"
+       }
+      }
+     },
+     {
+      "mark": {
+       "type": "text",
+       "baseline": "middle"
+      },
+      "encoding": {
+       "color": {
+        "field": "_shade",
+        "legend": null,
+        "scale": {
+         "domain": [
+          "lo",
+          "hi"
+         ],
+         "range": "ordinal"
+        },
+        "type": "nominal"
+       },
+       "text": {
+        "field": "strike_rate",
+        "format": ",.2~f",
+        "type": "quantitative"
+       },
+       "x": {
+        "axis": {
+         "domain": false,
+         "labelAngle": 0,
+         "orient": "top",
+         "ticks": false
+        },
+        "field": "phase",
+        "title": "Phase",
+        "type": "nominal"
+       },
+       "y": {
+        "axis": {
+         "domain": false,
+         "labelLimit": 140,
+         "ticks": false
+        },
+        "field": "bowling_type",
+        "title": null,
+        "type": "nominal"
+       }
+      }
+     }
+    ],
+    "data": {
+     "values": [
+      {
+       "bowling_type": "left-arm orthodox",
+       "phase": 1,
+       "strike_rate": 128.27,
+       "balls": 191,
+       "_low": false,
+       "_shade": "lo"
+      },
+      {
+       "bowling_type": "left-arm orthodox",
+       "phase": 2,
+       "strike_rate": 110.78,
+       "balls": 677,
+       "_low": false,
+       "_shade": "lo"
+      },
+      {
+       "bowling_type": "left-arm orthodox",
+       "phase": 3,
+       "strike_rate": 130.56,
+       "balls": 72,
+       "_low": false,
+       "_shade": "lo"
+      },
+      {
+       "bowling_type": "left-arm pace",
+       "phase": 1,
+       "strike_rate": 127.13,
+       "balls": 586,
+       "_low": false,
+       "_shade": "lo"
+      },
+      {
+       "bowling_type": "left-arm pace",
+       "phase": 2,
+       "strike_rate": 139.6,
+       "balls": 250,
+       "_low": false,
+       "_shade": "lo"
+      },
+      {
+       "bowling_type": "left-arm pace",
+       "phase": 3,
+       "strike_rate": 184.32,
+       "balls": 185,
+       "_low": false,
+       "_shade": "lo"
+      },
+      {
+       "bowling_type": "left-arm wrist-spin",
+       "phase": 1,
+       "strike_rate": 113.64,
+       "balls": 22,
+       "_low": true,
+       "_shade": "lo"
+      },
+      {
+       "bowling_type": "left-arm wrist-spin",
+       "phase": 2,
+       "strike_rate": 136.84,
+       "balls": 114,
+       "_low": false,
+       "_shade": "lo"
+      },
+      {
+       "bowling_type": "left-arm wrist-spin",
+       "phase": 3,
+       "strike_rate": 428.57,
+       "balls": 7,
+       "_low": true,
+       "_shade": "lo"
+      },
+      {
+       "bowling_type": "leg-spin",
+       "phase": 1,
+       "strike_rate": 136.57,
+       "balls": 134,
+       "_low": false,
+       "_shade": "lo"
+      },
+      {
+       "bowling_type": "leg-spin",
+       "phase": 2,
+       "strike_rate": 129.86,
+       "balls": 740,
+       "_low": false,
+       "_shade": "lo"
+      },
+      {
+       "bowling_type": "leg-spin",
+       "phase": 3,
+       "strike_rate": 221.15,
+       "balls": 52,
+       "_low": false,
+       "_shade": "lo"
+      },
+      {
+       "bowling_type": "off-spin",
+       "phase": 1,
+       "strike_rate": 91.98,
+       "balls": 187,
+       "_low": false,
+       "_shade": "lo"
+      },
+      {
+       "bowling_type": "off-spin",
+       "phase": 2,
+       "strike_rate": 122.41,
+       "balls": 415,
+       "_low": false,
+       "_shade": "lo"
+      },
+      {
+       "bowling_type": "off-spin",
+       "phase": 3,
+       "strike_rate": 163.24,
+       "balls": 68,
+       "_low": false,
+       "_shade": "lo"
+      },
+      {
+       "bowling_type": "right-arm pace",
+       "phase": 1,
+       "strike_rate": 134.76,
+       "balls": 1562,
+       "_low": false,
+       "_shade": "lo"
+      },
+      {
+       "bowling_type": "right-arm pace",
+       "phase": 2,
+       "strike_rate": 128.98,
+       "balls": 1211,
+       "_low": false,
+       "_shade": "lo"
+      },
+      {
+       "bowling_type": "right-arm pace",
+       "phase": 3,
+       "strike_rate": 195.57,
+       "balls": 451,
+       "_low": false,
+       "_shade": "lo"
+      }
+     ]
+    },
+    "height": {
+     "step": 36
+    },
+    "width": "container",
+    "description": "Heat map of strike rate by bowling type and phase. Highest: left-arm wrist-spin, 3, 428.57.",
+    "usermeta": {
+     "crease": {
+      "kind": "heatmap",
+      "title": "Kohli in the IPL: strike rate by bowling type and phase",
+      "caption": "Data to 31 May 2026 \u00b7 Dashed cells: under 30 balls (low sample).",
+      "y": "strike_rate",
+      "sample": "balls",
+      "sample_min": 30,
+      "low_count": 2,
+      "rows": 18,
+      "columns": [
+       {
+        "field": "bowling_type",
+        "label": "Bowling type",
+        "format": "N"
+       },
+       {
+        "field": "phase",
+        "label": "Phase",
+        "format": "N"
+       },
+       {
+        "field": "strike_rate",
+        "label": "Strike rate",
+        "format": ",.2~f"
+       },
+       {
+        "field": "balls",
+        "label": "Balls",
+        "format": ",d"
+       }
+      ]
+     }
+    }
+   },
+   "why": ""
+  },
+  {
+   "kind": "range",
+   "spec": {
+    "layer": [
+     {
+      "mark": {
+       "type": "bar",
+       "cornerRadius": 2,
+       "height": {
+        "band": 0.45
+       },
+       "opacity": 0.45
+      },
+      "encoding": {
+       "tooltip": [
+        {
+         "field": "season",
+         "title": "Season",
+         "type": "nominal"
+        },
+        {
+         "field": "floor",
+         "format": ",.2~f",
+         "title": "Floor (P10)",
+         "type": "quantitative"
+        },
+        {
+         "field": "mid",
+         "format": ",.2~f",
+         "title": "Mid (P50)",
+         "type": "quantitative"
+        },
+        {
+         "field": "ceiling",
+         "format": ",.2~f",
+         "title": "Ceiling (P90)",
+         "type": "quantitative"
+        }
+       ],
+       "x": {
+        "axis": {
+         "format": ",.2~f",
+         "tickCount": 4
+        },
+        "field": "floor",
+        "title": "Floor (P10) \u2013 Ceiling (P90)",
+        "type": "quantitative"
+       },
+       "x2": {
+        "field": "ceiling"
+       },
+       "y": {
+        "axis": {
+         "domain": false,
+         "labelLimit": 140,
+         "ticks": false
+        },
+        "field": "season",
+        "sort": null,
+        "title": null,
+        "type": "nominal"
+       }
+      }
+     },
+     {
+      "mark": {
+       "type": "tick",
+       "size": 22,
+       "thickness": 3
+      },
+      "encoding": {
+       "tooltip": [
+        {
+         "field": "season",
+         "title": "Season",
+         "type": "nominal"
+        },
+        {
+         "field": "floor",
+         "format": ",.2~f",
+         "title": "Floor (P10)",
+         "type": "quantitative"
+        },
+        {
+         "field": "mid",
+         "format": ",.2~f",
+         "title": "Mid (P50)",
+         "type": "quantitative"
+        },
+        {
+         "field": "ceiling",
+         "format": ",.2~f",
+         "title": "Ceiling (P90)",
+         "type": "quantitative"
+        }
+       ],
+       "x": {
+        "field": "mid",
+        "type": "quantitative"
+       },
+       "y": {
+        "axis": {
+         "domain": false,
+         "labelLimit": 140,
+         "ticks": false
+        },
+        "field": "season",
+        "sort": null,
+        "title": null,
+        "type": "nominal"
+       }
+      }
+     }
+    ],
+    "data": {
+     "values": [
+      {
+       "season": "2021",
+       "floor": 5.0,
+       "mid": 25.0,
+       "ceiling": 52.2
+      },
+      {
+       "season": "2022",
+       "floor": 0.0,
+       "mid": 12.0,
+       "ceiling": 53.0
+      },
+      {
+       "season": "2023",
+       "floor": 2.5,
+       "mid": 52.0,
+       "ceiling": 94.60000000000002
+      },
+      {
+       "season": "2024",
+       "floor": 19.2,
+       "mid": 42.0,
+       "ceiling": 88.4
+      },
+      {
+       "season": "2025",
+       "floor": 9.0,
+       "mid": 51.0,
+       "ceiling": 68.8
+      },
+      {
+       "season": "2026",
+       "floor": 7.5,
+       "mid": 37.5,
+       "ceiling": 78.0
+      }
+     ]
+    },
+    "height": {
+     "step": 28
+    },
+    "width": "container",
+    "description": "Range chart of mid (p50) with floor (p10) and ceiling (p90) by season. Highest mid (p50): 2023, 52.",
+    "usermeta": {
+     "crease": {
+      "kind": "range",
+      "title": "Kohli in the IPL: runs per innings, recent seasons",
+      "caption": "Data to 31 May 2026",
+      "y": "mid",
+      "sample": null,
+      "sample_min": 30,
+      "low_count": 0,
+      "rows": 6,
+      "columns": [
+       {
+        "field": "season",
+        "label": "Season",
+        "format": "N"
+       },
+       {
+        "field": "floor",
+        "label": "Floor (P10)",
+        "format": ",.2~f"
+       },
+       {
+        "field": "mid",
+        "label": "Mid (P50)",
+        "format": ",.2~f"
+       },
+       {
+        "field": "ceiling",
+        "label": "Ceiling (P90)",
+        "format": ",.2~f"
+       }
+      ]
+     }
+    }
+   },
+   "why": ""
+  }
+ ]
+}

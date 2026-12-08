@@ -8,6 +8,7 @@ from app.ask.runner import close_ask_pool
 from app.data import warehouse
 from app.db import close_pool, connection
 from app.routers import admin, admin_ops, ask, auction, auth, fantasy, gameplan, info, pages
+from app.viz.router import router as viz_router
 
 
 @asynccontextmanager
@@ -30,6 +31,7 @@ app.include_router(auction.router)
 app.include_router(auction.admin)
 app.include_router(fantasy.router)
 app.include_router(info.router)
+app.include_router(viz_router)  # plan v4 P-1: GET /api/viz/samples (admin only)
 
 
 @app.get("/api/health")

@@ -30,6 +30,7 @@ import {
 } from '../src/auction/engine.ts'
 import { CALIBRATION, calibrationValues, runProof } from '../src/auction/proof.ts'
 import { resultText, teamReports } from '../src/auction/result.ts'
+import { setLabel } from '../src/auction/reasons.ts'
 
 const RULES: Rules = {
   squad_min: 18,
@@ -227,7 +228,18 @@ test('set order on the real pool: official sets in set_no order when the pool ha
     const sets = lots.filter((l) => l.player.set_no != null).map((l) => l.player.set_no!)
     assert.ok(sets.every((n, i) => i === 0 || sets[i - 1] <= n))
     assert.equal(lots[0].player.set_no, Math.min(...sets))
+    assert.ok(lots.every((l) => l.player.set_no == null || setLabel(l).startsWith(`Set ${l.player.set_no} · `))) // X-1
   } else assert.equal(lots[0].set, 'Marquee')
+})
+
+test('X-1 set label: the official set number, code and name on every lot', () => {
+  assert.equal(setLabel({ set: 'AL1', setNo: 2 }), 'Set 2 · AL1 · Capped all-rounders')
+  assert.equal(setLabel({ set: 'UFA2', setNo: 16 }), 'Set 16 · UFA2 · Uncapped fast bowlers')
+  assert.equal(setLabel({ set: 'Capped batters 1' }), 'Capped batters 1') // a pool with no official sets
+  const players = synthetic(3).players.slice(0, 12).map((p, i) => ({ ...p, set_no: i < 5 ? 1 : 2, set_code: i < 5 ? 'BA1' : 'AL1', list_sr_no: i + 1 }))
+  const lots = lotOrder(players, 9)
+  assert.deepEqual(lots.slice(0, 5).map((l) => setLabel(l)), Array(5).fill('Set 1 · BA1 · Capped batters'))
+  assert.ok(lots.slice(5).every((l) => setLabel(l) === 'Set 2 · AL1 · Capped all-rounders'))
 })
 
 test('shuffle test: each team buys for its own needs, not like a random team', { skip: !real && 'no state.json' }, () => {

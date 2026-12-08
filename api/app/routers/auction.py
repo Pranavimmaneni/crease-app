@@ -98,6 +98,9 @@ def save_run(body: RunBody, user: User = Depends(require_user), conn: Connection
         raise HTTPException(status_code=409, detail="Saved runs are not set up yet (the Phase 3 migration).")
     if body.team not in pool_mod.TEAM_IDS:
         raise HTTPException(status_code=422, detail="Unknown team.")
+    teams = body.summary.get("teams")  # the saved-runs list reads summary.teams (engine.ts summary())
+    if not isinstance(teams, list) or not all(isinstance(t, dict) for t in teams):
+        raise HTTPException(status_code=422, detail="The run summary has no list of teams.")
     try:
         size = len(json.dumps(body.summary, allow_nan=False))
     except ValueError:
