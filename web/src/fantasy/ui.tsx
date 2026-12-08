@@ -42,6 +42,11 @@ export function short(team: string): string {
   return teamShort(team)
 }
 
+/** "2026-12-04" gives "4 Dec" (badges; the year is in the title). */
+export function dayMonth(iso: string): string {
+  return new Date(`${iso.slice(0, 10)}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+}
+
 /** "Mitchell Marsh" gives "M Marsh" for the small pitch chips. One-word names stay. */
 export function chipName(name: string): string {
   const parts = name.trim().split(/\s+/)

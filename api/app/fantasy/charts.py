@@ -92,7 +92,7 @@ def xi_range_spec(rows: dict, data_to=None) -> dict | None:
     because the chart core's hollow mark counts balls, not matches."""
     data = [{"player": _who(r), "floor": r["floor"], "mid": r["projection"], "ceiling": r["ceiling"]}
             for r in rows["rows"]]
-    return spec.build(data, kind="range", title="Projected points: floor to ceiling",
+    return spec.build(data, kind="range", title="Projected points range",
                       labels={"player": "Player", "floor": "Floor (P20)", "mid": "Projected",
                               "ceiling": "Ceiling (P80)"},
                       as_of=_date(data_to))

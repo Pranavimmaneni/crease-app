@@ -1,4 +1,6 @@
 // Shapes of /api/fantasy/* (api/app/fantasy/pool.py). Every number comes from SQL on the server.
+import type { ChartSpec } from '../charts/chartData'
+
 export type Role = 'WK' | 'BAT' | 'AR' | 'BOWL'
 export type Side = 'team1' | 'team2'
 
@@ -62,6 +64,9 @@ export interface FantasyFixture {
   source_url: string | null
 }
 
+/** Chart specs made by the API (app/viz) from SQL rows. null = the chart check failed: show no chart. */
+export type Charts<K extends string> = Partial<Record<K, ChartSpec | null>>
+
 export interface FantasyDefault {
   fixture: FantasyFixture
   start: { ground_time: string | null; ground_tz: string | null; utc: string | null }
@@ -82,6 +87,7 @@ export interface FantasyDefault {
   notes: string[]
   texts: { credits: string; disclaimer: string; squads: string }
   confirmed: { set_at: string; team1: number[]; team2: number[]; badge: string; note: string } | null
+  charts?: Charts<'h2h' | 'gl'>
 }
 
 export interface SwapResult {
@@ -89,6 +95,7 @@ export interface SwapResult {
   swapped: { out: number; in: number }
   team: FantasyTeam
   notes: string[]
+  charts?: Charts<'xi'>
 }
 
 export interface Last10Match {
@@ -123,6 +130,7 @@ export interface Last10 {
   matches: Last10Match[]
   n_shown: number
   note: string | null
+  charts?: Charts<'last10'>
 }
 
 export interface IndiaPool {
@@ -145,6 +153,7 @@ export interface Backtest {
   method: string
   note: string
   data_version: string
+  charts?: Charts<'backtest'>
   summary: {
     ours: BacktestStats
     hindsight: BacktestStats
