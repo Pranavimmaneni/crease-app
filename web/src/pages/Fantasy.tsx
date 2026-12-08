@@ -1,4 +1,6 @@
 // Fantasy (W-34): the default XI for the next BBL match, swaps, H2H/GL, "Last 10 matches", India pool.
+// Plan v4 F-2 (U1 declutter): a summary card (2 numbers, badges, 1 main action) and the pitch first; the range
+// chart (F-1) next; squads, backtest and the India pool behind Details; method text behind 1 InfoTip.
 // Code only, no model: every number comes from /api/fantasy/* (SQL). Guests get all of it; only "Ask about this"
 // needs an account.
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -6,7 +8,10 @@ import { useSearchParams } from 'react-router-dom'
 import { useApi } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { DASH, num, shortDate } from '../lib/format'
-import { ErrorBox, Hero, Loading, Page, SectionTitle, SubTabs, Tag } from '../components/ui'
+import { ErrorBox, Hero, Loading, Page, SubTabs } from '../components/ui'
+import Chart from '../charts/Chart'
+import type { ChartSpec } from '../charts/chartData'
+import { Badge, Details, InfoTip, SummaryCard } from '../ui'
 import { SwapRuleError, swapPlayer } from '../fantasy/api'
 import { AdminXi } from '../fantasy/AdminXi'
 import { BacktestSection } from '../fantasy/Backtest'
@@ -15,7 +20,7 @@ import { Pitch } from '../fantasy/Pitch'
 import { PoolTable } from '../fantasy/PoolTable'
 import { startLines } from '../fantasy/time'
 import type { FantasyDefault, FantasyPlayer, FantasyTeam, IndiaPool } from '../fantasy/types'
-import { dayDate, pts } from '../fantasy/ui'
+import { dayDate, dayMonth, pts } from '../fantasy/ui'
 
 type Mode = 'h2h' | 'gl'
 
@@ -61,17 +66,31 @@ export default function Fantasy() {
 
   const [mode, setMode] = useState<Mode>('h2h')
   const [teams, setTeams] = useState<Record<Mode, FantasyTeam | null>>({ h2h: null, gl: null })
+  const [charts, setCharts] = useState<Record<Mode, ChartSpec | null>>({ h2h: null, gl: null })
+  const [swapping, setSwapping] = useState(false)
   const [swapOut, setSwapOut] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ tone: 'rule' | 'note'; text: string } | null>(null)
   const [open, setOpen] = useState<number | null>(null)
-  const [showIndia, setShowIndia] = useState(false)
+
+  const stopSwap = useCallback(() => {
+    setSwapping(false)
+    setSwapOut(null)
+  }, [])
 
   useEffect(() => {
-    if (data) setTeams({ h2h: data.h2h, gl: data.gl })
-    setSwapOut(null)
+    if (data) {
+      setTeams({ h2h: data.h2h, gl: data.gl })
+      setCharts({ h2h: data.charts?.h2h ?? null, gl: data.charts?.gl ?? null })
+    }
+    stopSwap()
     setMessage(null)
-  }, [data])
+  }, [data, stopSwap])
+
+  // After the player to take out is picked, go to the squads (they have the "Bring in" buttons).
+  useEffect(() => {
+    if (swapOut !== null) document.getElementById('fantasy-squads')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [swapOut])
 
   const byId = useMemo(() => {
     const map = new Map<number, FantasyPlayer>()
@@ -101,8 +120,10 @@ export default function Fantasy() {
         maxPerSide,
       })
       setTeams((t) => ({ ...t, [mode]: { ...result.team, same_as_h2h: false, note: null } }))
-      setSwapOut(null)
+      setCharts((c) => ({ ...c, [mode]: result.charts?.xi ?? null }))
+      stopSwap()
       setMessage(result.notes.length ? { tone: 'note', text: result.notes.join(' ') } : null)
+      document.getElementById('fantasy-team')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     } catch (e) {
       setMessage({ tone: 'rule', text: e instanceof SwapRuleError ? e.message : (e as Error).message })
     } finally {
@@ -113,7 +134,8 @@ export default function Fantasy() {
   const resetTeam = () => {
     if (!data) return
     setTeams((t) => ({ ...t, [mode]: data[mode] }))
-    setSwapOut(null)
+    setCharts((c) => ({ ...c, [mode]: data.charts?.[mode] ?? null }))
+    stopSwap()
     setMessage(null)
   }
 
@@ -124,96 +146,133 @@ export default function Fantasy() {
   const fx = data.fixture
   const inTeam = new Set(team?.player_ids ?? [])
   const changed = team && data[mode] && team.player_ids.join(',') !== data[mode]!.player_ids.join(',')
+  const starts = startLines(data.start, fx.match_date)
+  const m = data.rules.multipliers
+  const noDataNotes = data.notes.filter((n) => n.includes('no data'))
+
+  const about = (
+    <InfoTip label="How this team is made">
+      <p>
+        {mode === 'h2h' ? 'H2H team: the 11 with the highest projected points.' : 'GL team: the 11 with the highest ceiling (GL score), for big contests.'}{' '}
+        C = highest score (×{m.captain}), VC = second (×{m.vice_captain}).
+      </p>
+      <p className="mt-2">{data.rules.projection}</p>
+      <p className="mt-2">{data.texts.credits}</p>
+      <p className="mt-2">
+        Points from matches before {dayDate(data.as_of)}. Data {data.data_version}. {data.rules.label}.
+      </p>
+      {data.confirmed && <p className="mt-2">{data.confirmed.note}</p>}
+      <p className="mt-2 font-semibold">{fx.venue_name ?? 'Venue to be confirmed'}{data.venue?.city ? `, ${data.venue.city}` : ''}</p>
+      {data.venue?.note && <p className="mt-1 text-orange">{data.venue.note}</p>}
+      {data.venue && data.venue.matches_before.length > 0 && (
+        <p className="mt-1">
+          Matches at this ground in our data: {data.venue.matches_before.map((v) => `${v.competition} ${num(v.matches)}`).join(' · ')}.
+        </p>
+      )}
+      <ul className="mt-2">
+        {starts.map((s) => (
+          <li key={s.label}>{s.label}: {s.text}</li>
+        ))}
+      </ul>
+    </InfoTip>
+  )
+
+  // During a swap the user is at the squads table, so a broken rule shows there.
+  const messageBox = message && (
+    <p role={message.tone === 'rule' ? 'alert' : 'status'} className={`border p-3 text-sm ${message.tone === 'rule' ? 'border-orange text-orange' : 'border-line-strong text-muted'}`}>
+      {message.text}
+    </p>
+  )
+
+  const swapStatus = swapOut !== null
+    ? <>Take out <strong>{byId.get(swapOut)?.name}</strong>: pick who comes in from the squads.</>
+    : 'Tap the player to take out.'
 
   return (
     <div>
       <Page className="pt-4">
         <Hero color="purple">
-          <div className="p-5 lg:p-8">
-            <div className="flex flex-wrap gap-2">
-              <Tag>Fantasy</Tag>
-              <Tag tone="green">Free · no account needed</Tag>
-            </div>
-            <p className="label mt-4 text-[12px] text-white/80">
-              {fx.league} {fx.season_key} · Match {fx.match_no ?? DASH}
+          <div className="p-4 lg:p-6">
+            <p className="label text-[11px] text-white/80">
+              Fantasy · {fx.league} {fx.season_key} · Match{' '}{fx.match_no ?? DASH}
             </p>
-            <h1 className="display mt-1 text-[36px] leading-[0.95] uppercase sm:text-[56px] lg:text-[80px]">
+            <h1 className="display mt-1 text-[32px] leading-[0.95] uppercase sm:text-[48px] lg:text-[56px]">
               {fx.team1_name} <span className="text-volt">v</span> {fx.team2_name}
             </h1>
-            <p className="mt-2 text-[15px] font-semibold">
-              {dayDate(fx.match_date)} · {fx.venue_name ?? 'Venue to be confirmed'}
-              {data.venue?.city ? `, ${data.venue.city}` : ''}
+            <p className="mt-2 text-sm font-semibold">
+              {starts[0].text}{data.venue?.city ? ` · ${data.venue.city}` : ''}
             </p>
-            <dl className="mt-3 grid gap-1 text-sm sm:grid-cols-3">
-              {startLines(data.start, fx.match_date).map((s) => (
-                <div key={s.label}>
-                  <dt className="label text-[10px] text-white/70">{s.label}</dt>
-                  <dd>{s.text}</dd>
-                </div>
-              ))}
-            </dl>
           </div>
         </Hero>
 
-        {/* As-of bar */}
-        <div role="note" className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-l-4 border-volt bg-surface px-3 py-2 text-xs">
-          <span>Data to {data.data_to ? dayDate(data.data_to) : DASH}</span>
-          <span>Points from matches before {dayDate(data.as_of)}</span>
-          <span>Data {data.data_version}</span>
-          <span>{data.rules.label}</span>
-        </div>
-        {data.venue?.note && <p className="mt-2 text-sm text-orange">{data.venue.note}</p>}
-        {data.venue && data.venue.matches_before.length > 0 && (
-          <p className="mt-1 text-xs text-muted">
-            Matches at this ground in our data:{' '}
-            {data.venue.matches_before.map((v) => `${v.competition} ${num(v.matches)}`).join(' · ')}.
-          </p>
-        )}
-
-        <SectionTitle note={data.texts.credits}>Your team</SectionTitle>
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          {data.confirmed ? (
-            <>
-              <Tag tone="green">{data.confirmed.badge}</Tag>
-              <span className="text-xs text-muted">{data.confirmed.note}</span>
-            </>
-          ) : (
-            <span className="text-xs text-muted">Playing XIs not named yet: the team is picked from the squads.</span>
-          )}
-        </div>
-        <SubTabs tabs={MODES} active={mode} onChange={(m) => { setMode(m); setSwapOut(null); setMessage(null) }} />
-        <p className="mt-2 text-xs text-muted">
-          {mode === 'h2h'
-            ? 'H2H team: the 11 with the highest projected points.'
-            : 'GL team: the 11 with the highest ceiling (GL score), for big contests.'}{' '}
-          C = highest score (×{data.rules.multipliers.captain}), VC = second (×{data.rules.multipliers.vice_captain}).
-        </p>
-        {mode === 'gl' && team?.note && <p className="mt-1 text-sm text-volt">{team.note}</p>}
-
-        {!team ? (
-          <p className="mt-4 text-sm text-orange">{data.notes[0] ?? 'No team.'}</p>
-        ) : (
-          <div className="mt-3 grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
-            <Pitch
-              team={team}
-              byId={byId}
-              scoreLabel={mode === 'gl' ? 'GL score' : 'Projected'}
-              score={score}
-              swapOut={swapOut}
-              onOpen={setOpen}
-              onSwap={(id) => { setSwapOut(swapOut === id ? null : id); setMessage(null) }}
+        <div id="fantasy-team" className="mt-3 grid scroll-mt-20 gap-3 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start lg:gap-4">
+          <div className="flex flex-col gap-3 lg:col-start-2 lg:row-start-1">
+            <SummaryCard
+              kicker={mode === 'gl' ? 'Your GL team' : 'Your team'}
+              badges={
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge tone="data" title={data.data_to ? `Data to ${dayDate(data.data_to)}` : undefined}>Data to {data.data_to ? dayMonth(data.data_to) : DASH}</Badge>
+                  <Badge tone="estimate" title="An estimate from past matches">Estimate</Badge>
+                  {data.confirmed ? <Badge tone="good">{data.confirmed.badge}</Badge> : <Badge tone="info" title="The team is picked from the squads.">XIs not named</Badge>}
+                  {data.venue?.note && <Badge tone="warn" title={data.venue.note}>New ground</Badge>}
+                  {about}
+                </div>
+              }
+              stats={team ? [
+                { value: pts(team.projected_points), label: 'Projected points' },
+                { value: pts(team.gl_points), label: 'Ceiling' },
+              ] : undefined}
+              sentence={team ? 'Tap a player: last 10 matches.' : (data.notes[0] ?? 'No team.')}
+              action={team && (
+                <div className="flex flex-wrap gap-2">
+                  {swapping ? (
+                    <button onClick={stopSwap} className="label h-11 border border-volt px-4 text-[11px] text-volt">
+                      Cancel the swap
+                    </button>
+                  ) : (
+                    <button onClick={() => { setSwapping(true); setMessage(null) }} className="label h-11 bg-volt px-4 text-[11px] text-ink hover:bg-paper">
+                      Swap a player
+                    </button>
+                  )}
+                  {changed && !swapping && (
+                    <button onClick={resetTeam} className="label h-11 border border-line-strong px-4 text-[11px] hover:text-volt">
+                      Back to the default
+                    </button>
+                  )}
+                </div>
+              )}
             />
-            <aside className="flex flex-col gap-2">
-              <div className="bg-surface p-4">
-                <p className="label text-[11px] text-muted">{mode === 'gl' ? 'GL points (ceiling)' : 'Projected points'}</p>
-                <p className="display text-[56px] text-volt">{pts(mode === 'gl' ? team.gl_points : team.projected_points)}</p>
-                <p className="text-xs text-muted">With C and VC. An estimate from past matches.</p>
+            {swapping && (
+              <p role="status" className="border border-volt p-3 text-sm">{swapStatus}</p>
+            )}
+            {message && swapOut === null && messageBox}
+          </div>
+
+          <div className="lg:col-start-1 lg:row-span-2 lg:row-start-1">
+            <SubTabs tabs={MODES} active={mode} onChange={(next) => { setMode(next); stopSwap(); setMessage(null) }} />
+            {mode === 'gl' && team?.note && <p className="mt-2 text-sm text-volt">{team.note}</p>}
+            {team && (
+              <div className="mt-3">
+                <Pitch
+                  team={team}
+                  byId={byId}
+                  scoreLabel={mode === 'gl' ? 'GL score' : 'Projected'}
+                  score={score}
+                  swapOut={swapOut}
+                  swapping={swapping}
+                  onOpen={setOpen}
+                  onSwap={(id) => setSwapOut(swapOut === id ? null : id)}
+                />
               </div>
-              <div className="bg-surface p-4 text-sm">
-                <p>
-                  {Object.entries(team.role_counts).map(([r, n]) => `${r} ${n}`).join(' · ')}
-                </p>
-                <p className="mt-1">
+            )}
+          </div>
+
+          {team && (
+            <div className="lg:col-start-2">
+              {charts[mode] && <Chart spec={charts[mode]!} />}
+              <Details summary="Team balance">
+                <p className="text-sm">{Object.entries(team.role_counts).map(([r, n]) => `${r} ${n}`).join(' · ')}</p>
+                <p className="mt-1 text-sm">
                   {fx.team1_name} {team.side_counts.team1} · {fx.team2_name} {team.side_counts.team2}
                 </p>
                 <label className="mt-3 flex items-center gap-2 text-xs text-muted">
@@ -221,66 +280,45 @@ export default function Fantasy() {
                   <select
                     value={maxPerSide}
                     onChange={(e) => setMaxPerSide(Number(e.target.value))}
-                    className="h-9 border border-line-strong bg-transparent px-2 text-sm text-paper"
+                    className="h-11 border border-line-strong bg-transparent px-2 text-sm text-paper"
                   >
                     {Array.from({ length: data.rules.max_per_side_allowed - 6 }, (_, i) => 7 + i).map((n) => (
                       <option key={n} value={n}>{n}</option>
                     ))}
                   </select>
                 </label>
-              </div>
-              {changed && (
-                <button onClick={resetTeam} className="label h-11 border border-line-strong text-[11px] hover:text-volt">
-                  Back to the default team
-                </button>
-              )}
-            </aside>
-          </div>
-        )}
+              </Details>
+            </div>
+          )}
+        </div>
 
-        {swapOut !== null && (
-          <p role="status" className="mt-3 border border-volt p-3 text-sm">
-            Swap out <strong>{byId.get(swapOut)?.name}</strong>: pick a player with “Bring in” in the table below.{' '}
-            <button onClick={() => setSwapOut(null)} className="underline">Cancel</button>
-          </p>
-        )}
-        {message && (
-          <p role={message.tone === 'rule' ? 'alert' : 'status'} className={`mt-3 border p-3 text-sm ${message.tone === 'rule' ? 'border-orange text-orange' : 'border-line-strong text-muted'}`}>
-            {message.text}
-          </p>
-        )}
-
-        <SectionTitle note={`${data.players.length} squad players. Tap a name for the last 10 matches.`}>Squads</SectionTitle>
-        {data.notes.filter((n) => n.includes('no data')).map((n) => (
-          <p key={n} className="mb-2 text-xs text-muted">{n}</p>
-        ))}
-        <PoolTable
-          players={data.players}
-          inTeam={inTeam}
-          roleRule={data.rules.role_rule}
-          swapping={swapOut !== null}
-          busy={busy}
-          onOpen={setOpen}
-          onBringIn={bringIn}
-        />
-        <details className="mt-3 text-xs text-muted">
-          <summary className="cursor-pointer text-paper">How roles and projections work</summary>
-          <p className="mt-2">{data.rules.role_rule}</p>
-          <p className="mt-2">{data.rules.projection}</p>
-          <p className="mt-2">{data.texts.squads}</p>
-        </details>
-
-        <SectionTitle note="Would this default team have worked last season?">Backtest</SectionTitle>
-        <BacktestSection />
-
-        <SectionTitle>India pool</SectionTitle>
-        {showIndia ? (
+        <div id="fantasy-squads" className="mt-4 scroll-mt-20">
+          <Details summary="Squads" count={data.players.length} open={swapOut !== null}>
+            <p className="mb-2 text-xs text-muted">
+              Tap a name for the last 10 matches.{swapOut === null ? ' To change the team, use “Swap a player”.' : ''}
+            </p>
+            {swapOut !== null && <div className="mb-2">{messageBox}</div>}
+            {noDataNotes.map((n) => (
+              <p key={n} className="mb-2 text-xs text-muted">{n}</p>
+            ))}
+            <PoolTable
+              players={data.players}
+              inTeam={inTeam}
+              roleRule={data.rules.role_rule}
+              swapping={swapOut !== null}
+              busy={busy}
+              onOpen={setOpen}
+              onBringIn={bringIn}
+            />
+            <p className="mt-3 text-xs text-muted">{data.rules.role_rule} {data.texts.squads}</p>
+          </Details>
+        </div>
+        <Details summary="Backtest: would this team have worked?">
+          <BacktestSection />
+        </Details>
+        <Details summary="India T20I pool (a list, not a team)">
           <IndiaPoolList />
-        ) : (
-          <button onClick={() => setShowIndia(true)} className="label h-11 border border-line-strong px-4 text-[11px] hover:text-volt">
-            Show the India T20I pool (a list, not a team)
-          </button>
-        )}
+        </Details>
 
         {user?.role === 'admin' && <AdminXi key={data.confirmed?.set_at ?? 'none'} data={data} onSaved={() => setReload((n) => n + 1)} />}
 

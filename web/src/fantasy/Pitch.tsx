@@ -1,4 +1,5 @@
-// Pitch view: the 11 in rows by role. Tap a name for the "Last 10 matches" panel; "Swap" starts a swap.
+// Pitch view: the 11 in rows by role. Tap a player for the "Last 10 matches" panel. In swap mode (the page's
+// "Swap a player" button), a tap picks the player to take out.
 import type { FantasyPlayer, FantasyTeam } from './types'
 import { CaptainBadge, ROLE_ORDER, chipName, pts, short } from './ui'
 
@@ -8,6 +9,7 @@ export function Pitch({
   scoreLabel,
   score,
   swapOut,
+  swapping,
   onOpen,
   onSwap,
 }: {
@@ -16,6 +18,7 @@ export function Pitch({
   scoreLabel: string
   score: (p: FantasyPlayer) => number | null
   swapOut: number | null
+  swapping: boolean
   onOpen: (id: number) => void
   onSwap: (id: number) => void
 }) {
@@ -30,34 +33,26 @@ export function Pitch({
           if (!row.length) return null
           return (
             <div key={role}>
-              <p className="label mb-1 text-center text-[10px] text-white/80">
-                {role} · {row.length}
-              </p>
+              <p className="label mb-1 text-center text-[10px] text-white/80">{role}</p>
               <ul className="flex flex-wrap justify-center gap-2">
                 {row.map((p) => {
                   const id = p.player_id as number
                   const kind = id === team.captain ? 'C' : id === team.vice_captain ? 'VC' : null
                   const picked = swapOut === id
                   return (
-                    <li key={id} className={`w-[84px] sm:w-[110px] ${picked ? 'outline-3 outline-volt' : ''}`}>
+                    <li key={id} className="w-[84px] sm:w-[110px]">
                       <button
-                        onClick={() => onOpen(id)}
-                        className="flex w-full flex-col items-center bg-ink/85 px-1 pt-1.5 pb-1 text-center hover:bg-ink"
-                        aria-label={`${p.name}, ${p.team}, ${role}. ${scoreLabel} ${pts(score(p))}. Open last 10 matches`}
+                        onClick={() => (swapping ? onSwap(id) : onOpen(id))}
+                        aria-pressed={swapping ? picked : undefined}
+                        className={`flex min-h-11 w-full flex-col items-center px-1 pt-1.5 pb-1 text-center ${picked ? 'bg-volt text-ink' : 'bg-ink/85 hover:bg-ink'} ${swapping && !picked ? 'outline-1 outline-dashed outline-volt' : ''}`}
+                        aria-label={`${p.name}, ${p.team}, ${role}. ${scoreLabel} ${pts(score(p))}. ${swapping ? 'Take out' : 'Open last 10 matches'}`}
                       >
                         <span className="flex h-5 items-center gap-1">
                           {kind && <CaptainBadge kind={kind} />}
-                          <span className="label text-[9px] text-muted">{short(p.team)}</span>
+                          <span className={`label text-[9px] ${picked ? 'text-ink' : 'text-muted'}`}>{short(p.team)}</span>
                         </span>
                         <span className="mt-0.5 w-full truncate text-[12px] font-semibold sm:text-[13px]">{chipName(p.name)}</span>
-                        <span className="display text-[18px] text-volt">{pts(score(p))}</span>
-                      </button>
-                      <button
-                        onClick={() => onSwap(id)}
-                        aria-pressed={picked}
-                        className={`label h-8 w-full text-[10px] ${picked ? 'bg-volt text-ink' : 'bg-surface text-paper hover:text-volt'}`}
-                      >
-                        {picked ? 'Pick who comes in' : 'Swap'}
+                        <span className={`display text-[18px] ${picked ? 'text-ink' : 'text-volt'}`}>{pts(score(p))}</span>
                       </button>
                     </li>
                   )

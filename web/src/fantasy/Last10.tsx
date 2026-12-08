@@ -1,9 +1,12 @@
 // "Last 10 matches" panel: the matches behind the projection (SQL, all before the match date).
+// Plan v4: a line chart of the points (app/viz, from the SQL rows) first; the match table is behind Details.
 import { useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { useApi } from '../lib/api'
 import { DASH } from '../lib/format'
 import { ErrorBox, Loading } from '../components/ui'
+import Chart from '../charts/Chart'
+import { Badge, Details } from '../ui'
 import { askLink } from './api'
 import type { Last10, Last10Match } from './types'
 import { RoleBadge, dayDate, pts } from './ui'
@@ -83,7 +86,11 @@ export function Last10Panel({
             {data.matches.length === 0 ? (
               <p className="mt-4 text-sm text-muted">No match for this player in our data before {dayDate(data.as_of)}.</p>
             ) : (
-              <div className="scroll-x -mx-4 mt-4 lg:mx-0">
+              <>
+              {data.matches.length < 6 && <p className="mt-3"><Badge tone="low">Low sample: {data.matches.length} matches</Badge></p>}
+              {data.charts?.last10 && <Chart spec={data.charts.last10} className="mt-3" />}
+              <Details summary="Match by match" count={data.matches.length} open={!data.charts?.last10}>
+              <div className="scroll-x -mx-4 lg:mx-0">
                 <table className="w-full min-w-[640px] border-collapse text-sm">
                   <thead className="border-b border-line">
                     <tr>
@@ -115,6 +122,8 @@ export function Last10Panel({
                   </tbody>
                 </table>
               </div>
+              </Details>
+              </>
             )}
             <p className="mt-3 text-xs text-muted">
               All T20 matches in our data before {dayDate(data.as_of)}. Bat = runs (balls), * = not out. Bowl = wickets/runs (overs).
