@@ -4,6 +4,17 @@ import type { AuctionReason, LiveLot, LotEvent, LotResult, Player } from './engi
 
 export const cr = (x: number | null | undefined) => (x === null || x === undefined ? '–' : `₹${x.toFixed(2)} cr`)
 const n2 = (x: number) => x.toFixed(2)
+
+// X-1: the official set codes (BA1 = capped batters, set 1 of them; UFA2 = uncapped fast bowlers, set 2; ...)
+const SET_KINDS: Record<string, string> = {
+  BA: 'batters', AL: 'all-rounders', WK: 'wicketkeepers', FA: 'fast bowlers', SP: 'spinners',
+}
+/** 'Set 2 · AL1 · Capped all-rounders' for an official set; the P50 set name for a pool with no official sets. */
+export function setLabel(lot: { set: string; setNo?: number }): string {
+  const m = /^(U?)(BA|AL|WK|FA|SP)\d+$/.exec(lot.set)
+  if (lot.setNo == null || !m) return lot.set
+  return `Set ${lot.setNo} · ${lot.set} · ${m[1] ? 'Uncapped' : 'Capped'} ${SET_KINDS[m[2]]}`
+}
 /** W-62: ' · salary ₹18.00 cr (capped)' when an overseas price is above the salary cap; else ''. */
 export const salaryText = (price: number | null | undefined, salary: number | null | undefined) =>
   price != null && salary != null && salary < price - 1e-9 ? ` · salary ${cr(salary)} (capped)` : ''

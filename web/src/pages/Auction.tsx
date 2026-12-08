@@ -22,7 +22,7 @@ import {
   type Rules,
   type TeamInit,
 } from '../auction/engine'
-import { buyText, priceVsBand, salaryText, unsoldText } from '../auction/reasons'
+import { buyText, priceVsBand, salaryText, setLabel, unsoldText } from '../auction/reasons'
 import { ReportCard } from '../auction/report'
 import { Feed, PlayerCard, Rivals, SoldBanner, WarRoom } from '../auction/ui'
 import { getFresh, postJson, useApi } from '../lib/api'
@@ -469,7 +469,7 @@ function Live({ data, team, seconds, seed, onDone }: {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="label text-[11px] text-muted">
           {a.round === 'accelerated' ? 'Accelerated round' : `Lot ${Math.min(a.next + 1, total)} of ${total}`}
-          {live ? ` · ${live.lot.set}` : ''}
+          {live ? ` · ${setLabel(live.lot)}` : ''}
         </p>
         <div className="flex gap-2">
           {mode === 'fast' ? (
@@ -506,6 +506,7 @@ function Live({ data, team, seconds, seed, onDone }: {
             </div>
           ) : (
             <>
+              <p className="label mb-2 text-[11px] text-volt" data-testid="lot-set">{setLabel(live.lot)}</p>
               <PlayerCard p={live.lot.player} price={live.price} />
               <div className="mt-5 grid gap-5 md:grid-cols-2">
                 <div>
