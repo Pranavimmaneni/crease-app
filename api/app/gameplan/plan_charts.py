@@ -13,6 +13,8 @@ dict per row, field -> the path in the pack that holds the value. check() proves
 """
 from __future__ import annotations
 
+import re
+
 LOW_SAMPLE = 30
 
 _KIND_ORDER = ("right-arm pace", "left-arm pace", "off-spin", "leg-spin", "left-arm orthodox",
@@ -172,10 +174,32 @@ def check(chart: dict, pack: dict) -> list[str]:
     return problems
 
 
+def caption_numbers(chart: dict) -> tuple[float, ...]:
+    """The numbers in a chart caption made here (window date, "from N balls with location data", outs). They come
+    from pack cells, so P's text check may allow them."""
+    return tuple(float(x) for x in re.findall(r"\d+(?:\.\d+)?", chart.get("caption") or ""))
+
+
+def _order_and_hide_low(spec: dict, chart: dict) -> None:
+    """2 changes that P's check allows: the fixed order of the categories (powerplay, middle, death; the bowler
+    kinds in the usual order), and on a heat map no value text on a low-sample cell (the pack has no rate there:
+    the cell shows a dashed outline and the counts are in the tooltip and the table)."""
+    order = chart.get("order") or {}
+    for layer in spec.get("layer") or [spec]:
+        enc = layer.get("encoding") or {}
+        for ch in ("x", "y"):
+            f = (enc.get(ch) or {}).get("field")
+            if f in order:
+                enc[ch]["sort"] = list(order[f])
+        if chart["kind"] == "heatmap" and chart.get("sample") and "text" in enc:
+            enc["text"] = {"condition": {"test": "!datum._low", **enc["text"]}, "value": ""}
+
+
 def specs(pack: dict) -> dict:
     """A-2: Vega-Lite specs (P-1 app.viz.spec) for the charts that pass both checks: every number is its pack cell
     (check above) and P's check.py on the spec. {"charts": [{"id", "title", "caption", "spec"}], "more": [...]}."""
     from app.ask.chart_data import viz_fields
+    from app.viz import check as viz_check
     from app.viz import spec as viz
 
     def one(chart: dict) -> dict | None:
@@ -187,8 +211,13 @@ def specs(pack: dict) -> dict:
         out, _why = viz.make(records, kind=chart["kind"], fields=fields, labels=labels)
         if out is None:
             return None
+        _order_and_hide_low(out, chart)
+        if viz_check.check(out, records):  # the changed spec must still pass P's check
+            out, _why = viz.make(records, kind=chart["kind"], fields=fields, labels=labels)
         meta = out["usermeta"]["crease"]
         meta["caption"] = " · ".join(p for p in (chart.get("caption"), meta["caption"]) if p)
+        if viz_check.check(out, records, extra_numbers=caption_numbers(chart)):
+            return None
         return {"id": chart["id"], "title": chart["title"], "spec": out}
 
     data = plan_charts(pack)

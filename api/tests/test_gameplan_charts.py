@@ -96,3 +96,15 @@ def test_specs_pass_p1_checks_and_keep_the_pack_values(pack):
         assert v["sr"] == cells[(v["kind"], v["phase"])]["sr"] and v["_low"] == (v["balls"] < 30)
     assert "under 30 balls" in heat["usermeta"]["crease"]["caption"]
     assert [c["id"] for c in out["more"]] == ["pp_chart:length"]
+
+
+def test_heatmap_spec_keeps_phase_order_and_hides_low_values(pack):
+    from app.viz import check as viz_check
+    heat = pc.specs(pack)["charts"][0]["spec"]
+    text = next(layer["encoding"]["text"] for layer in heat["layer"] if "text" in layer["encoding"])
+    assert text["condition"]["test"] == "!datum._low" and text["value"] == ""
+    assert all(layer["encoding"]["x"]["sort"] == ["powerplay", "middle", "death"] for layer in heat["layer"])
+    records = [{k: v for k, v in r.items() if not k.startswith("_")} for r in heat["data"]["values"]]
+    chart = pc.kind_phase_heatmap(pack)
+    assert viz_check.check(heat, records, extra_numbers=pc.caption_numbers(chart)) == []
+    assert viz_check.check(heat, records)  # without the pack caption numbers the check refuses the date

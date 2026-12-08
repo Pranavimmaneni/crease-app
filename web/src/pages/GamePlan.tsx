@@ -9,6 +9,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { getFresh, useApi } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { Empty, Page, SubTabs } from '../components/ui'
+import { InfoTip } from '../ui'
 import DataView, { XiNotice } from '../gameplan/DataView'
 import { ErrorNotice, PlanNotice, QuotaNotice, RequestNotice } from '../gameplan/Notices'
 import PlanCards from '../gameplan/PlanCards'
@@ -123,16 +124,17 @@ export default function GamePlan() {
   return (
     <Page className="py-6">
       <p className="label text-[11px] text-volt">Game plan</p>
-      <h1 className="display mt-2 text-[44px] uppercase lg:text-[80px]">{tab === 'player' ? 'Plan v a batter' : 'Plan a match'}</h1>
+      <div className="mt-2 flex items-center gap-1">
+        <h1 className="display text-[44px] uppercase lg:text-[80px]">{tab === 'player' ? 'Plan v a batter' : 'Plan a match'}</h1>
+        <InfoTip label={tab === 'player' ? 'About the player plan' : 'About the game plan'}>
+          {tab === 'player'
+            ? 'A plan against one batter: how he scores and gets out, by bowler kind and phase, the opponent’s bowlers, the ground, and match reports. Only data from before the match date is used.'
+            : 'Pick the opponent, the ground and the match date. Crease reads only data from before that date: their likely XI, where each batter is weakest, their bowlers by phase, and the ground’s record.'}
+        </InfoTip>
+      </div>
       <div className="mt-3">
         <SubTabs tabs={TABS} active={tab} onChange={setTab} />
       </div>
-      {tab === 'team' && (
-        <p className="mt-4 max-w-[760px] text-muted">
-          Pick the opponent, the ground and the match date. Crease reads only data from before that date: their likely XI,
-          where each batter is weakest, their bowlers by phase, and the ground’s record.
-        </p>
-      )}
       {ready && !user ? (
         <div className="mt-6 bg-surface p-5">
           <p>Sign in to make a game plan.</p>
