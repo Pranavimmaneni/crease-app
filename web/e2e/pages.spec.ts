@@ -111,6 +111,8 @@ test('a home chip asks a popular question and shows the answer with its SQL', as
   await expect(page.getByText(/Chasing sides won \d+ of \d+ (results|matches with a result) at Wankhede Stadium/)).toBeVisible()
   // A-3: a closed Details summary now (visible, closed)
   await expect(page.getByText('How we got this', { exact: true })).toBeVisible()
+  // A-3 fold cuts (fb268da): CSV and the flag are inside "How we got this"; open it as a user does
+  await page.getByText('How we got this', { exact: true }).click()
   await expect(page.getByRole('button', { name: 'Wrong answer? Tell us' })).toBeVisible()
   await noSidewaysScroll(page)
   await shot(page, 'ask')

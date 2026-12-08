@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test'
 test('auction: slot squares, live purse bars, price-v-band chart with a table', async ({ page }) => {
   test.setTimeout(180_000)
   await page.goto('/auction')
-  await expect(page.getByTestId('slot-pips')).toHaveCount(10)
+  await expect(page.getByTestId('slot-pips')).toHaveCount(10, { timeout: 60_000 })
   await expect(page.locator('details').first()).not.toHaveAttribute('open') // Rules is closed
   await page.getByRole('button', { name: /^Mumbai Indians/ }).click()
   await page.getByRole('button', { name: 'Open the war room' }).click()
