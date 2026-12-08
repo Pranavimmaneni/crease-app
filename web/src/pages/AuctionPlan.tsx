@@ -11,6 +11,7 @@ import { Empty, Page, Tag } from '../components/ui'
 import Questions, { questionsFromEvents } from '../gameplan/Questions'
 import { readStream, type Question } from '../gameplan/types'
 import QuestionBox from '../auction/QuestionBox'
+import PlanChat, { type ChatQuota } from '../auction/PlanChat'
 
 interface TeamOption { team: string; name: string; purse_cr: number; slots: number; overseas_slots: number }
 interface Info { on: boolean; teams: TeamOption[]; deadline_s: number }
@@ -68,7 +69,18 @@ interface InputsEv {
   model: boolean
   quota_left: number | null
 }
-interface PlanEv { stage: 'plan'; plan: TeamPlan; model_used: boolean; counted: boolean; message: string | null; questions: Question[]; ms: number }
+interface PlanEv {
+  stage: 'plan'
+  plan: TeamPlan
+  model_used: boolean
+  counted: boolean
+  message: string | null
+  questions: Question[]
+  ms: number
+  plan_id?: string // X-5: an AI plan is version 1; the chat makes the next versions
+  version?: number
+  chat?: ChatQuota
+}
 interface ErrorEv { stage: 'error'; message: string }
 type Ev = InputsEv | PlanEv | ErrorEv | { stage: string; [k: string]: unknown }
 
@@ -154,10 +166,12 @@ function BudgetBox({ b }: { b: Budget }) {
   )
 }
 
-function AgentPlanView({ plan }: { plan: AgentPlan }) {
+function AgentPlanView({ plan, version }: { plan: AgentPlan; version?: number }) {
   return (
     <section className="mt-6" aria-labelledby="plan-title">
-      <h2 id="plan-title" className="display text-[32px] uppercase">The plan</h2>
+      <h2 id="plan-title" className="display text-[32px] uppercase">
+        The plan{version ? <span className="label ml-3 align-middle text-[11px] text-volt" data-testid="plan-version">Version {version}</span> : null}
+      </h2>
       <p className="label mt-1 text-[10px] text-volt">Written by AI · every player, bid and number checked by code</p>
       <div className="mt-3 bg-surface p-4">
         <p className="text-[15px]">{plan.summary.text}</p>
@@ -240,7 +254,9 @@ export default function AuctionPlan() {
   const [events, setEvents] = useState<Ev[]>([])
   const [busy, setBusy] = useState(false)
   const [stop, setStop] = useState<string | null>(null)
+  const [edited, setEdited] = useState<{ plan: TeamPlan; version: number } | null>(null) // X-5: the newest version
   const abort = useRef<AbortController | null>(null)
+  const onPlan = useCallback((p: unknown, version: number) => setEdited({ plan: p as TeamPlan, version }), [])
   useEffect(() => () => abort.current?.abort(), [])
 
   const submit = useCallback(async () => {
@@ -249,6 +265,7 @@ export default function AuctionPlan() {
     abort.current = ctl
     setEvents([])
     setStop(null)
+    setEdited(null)
     setBusy(true)
     try {
       const response = await fetch('/api/auction/assistant', {
@@ -284,6 +301,8 @@ export default function AuctionPlan() {
   const failed = events.find((e): e is ErrorEv => e.stage === 'error')
   const asked = plan?.questions?.length ? plan.questions : questionsFromEvents(events)
   const picked = info.data?.teams.find((t) => t.team === team)
+  const shown = edited?.plan ?? plan?.plan
+  const version = edited?.version ?? plan?.version
 
   return (
     <Page className="py-6">
@@ -352,7 +371,7 @@ export default function AuctionPlan() {
         </form>
       )}
 
-      {ready && user && <QuestionBox team={team} />}
+      {ready && user && !plan?.plan_id && <QuestionBox team={team} />}
 
       {stop && (
         <div role="alert" className="mt-4 border border-orange p-4 text-sm text-orange">
@@ -377,12 +396,13 @@ export default function AuctionPlan() {
           {failed.message}
         </div>
       )}
-      {plan && (plan.plan.agent ? <AgentPlanView plan={plan.plan.agent} /> : <RulesPlanView plan={plan.plan} />)}
-      {plan && !!plan.plan.data_limits?.length && (
+      {shown && (shown.agent ? <AgentPlanView plan={shown.agent} version={version} /> : <RulesPlanView plan={shown} />)}
+      {plan?.plan_id && <PlanChat planId={plan.plan_id} quota={plan.chat ?? null} onPlan={onPlan} />}
+      {shown && !!shown.data_limits?.length && (
         <div className="mt-4 border border-amber p-4 text-[13px]">
           <h3 className="label text-[11px] text-amber">What the data cannot say yet</h3>
           <ul className="mt-2 list-disc space-y-1 pl-5">
-            {plan.plan.data_limits.map((t) => (
+            {shown.data_limits.map((t) => (
               <li key={t}>{t}</li>
             ))}
           </ul>
