@@ -283,6 +283,65 @@ test('market gate: a player the market does not want gets no AI bid, but the use
   assert.ok(r.sold && r.team === 'TA' && r.price === live.lot.player.base_cr)
 })
 
+test('X-2 accelerated round: an unsold player comes back once and sells to a team that still needs his role', () => {
+  const init = synthetic(5)
+  init.players = init.players.map((p) => ({ ...p, p_sell: 0 })) // no market in the main round: every lot is unsold
+  const a = createAuction(init, { seed: 5 })
+  while (a.round === 'main') {
+    const live = startLot(a)!
+    assert.equal(aiStep(a, live), null)
+    closeLot(a, live)
+  }
+  assert.equal(a.round, 'accelerated')
+  assert.ok(a.accelerated.length > 0 && a.accelerated.length <= 30)
+  const back = new Set(a.accelerated.map((l) => l.player.id))
+  let sold = 0
+  while (a.round === 'accelerated') {
+    const live = startLot(a)!
+    assert.equal(live.market.open, true) // no market draw in the accelerated round
+    for (const [code, r] of Object.entries(live.reasons)) {
+      const t = a.teams[code]
+      const short = t.squad < a.rules.squad_min
+      if (r.pass === 'accelerated_no_need') assert.ok(!short, `${code} is short of the minimum squad but passes`)
+      if (r.kind === 'interest' && !short) assert.ok(r.fit.gap, `${code} bids with no open gap`)
+    }
+    for (let g = 0; g < 400; g++) if (!aiStep(a, live)) break
+    const r = closeLot(a, live)
+    assert.equal(r.round, 'accelerated')
+    if (r.sold) sold += 1
+  }
+  assert.ok(sold > 0, 'no unsold player sold in the accelerated round')
+  // each player comes back once: no player has two accelerated results
+  const accel = a.results.filter((r) => r.round === 'accelerated')
+  assert.equal(new Set(accel.map((r) => r.player_id)).size, accel.length)
+  assert.ok(accel.every((r) => back.has(r.player_id)))
+  assert.deepEqual(violations(a), [])
+})
+
+test('X-2: a team with no open gap for the role passes in the accelerated round', () => {
+  const init = synthetic(6)
+  init.players = init.players.map((p) => ({ ...p, p_sell: 0 }))
+  const a = createAuction(init, { seed: 6 })
+  while (a.round === 'main') closeLot(a, startLot(a)!)
+  let checked = 0
+  while (a.round === 'accelerated') {
+    const live = startLot(a)!
+    for (const [code, r] of Object.entries(live.reasons)) {
+      const t = a.teams[code]
+      const open = t.needs.some((g) => g.count > 0 && (g.role === live.lot.player.role ||
+        ((g.role === 'pace' || g.role === 'spin') && live.lot.player.bowl === g.role &&
+          (live.lot.player.role === 'bowler' || live.lot.player.role === 'allrounder'))))
+      if (!open && t.squad >= a.rules.squad_min) {
+        assert.equal(r.pass, 'accelerated_no_need', `${code}`)
+        assert.equal(live.limits[code], 0)
+        checked += 1
+      }
+    }
+    closeLot(a, live)
+  }
+  assert.ok(checked > 0)
+})
+
 test('realism gates on the real pool, 200 AI-only runs (the proof tab numbers)', { skip: !real && 'no state.json' }, () => {
   const init = { ...real!, teams: real!.teams.map((t) => ({ ...t, plan: null })) } // as live: no reviewed plans
   const r = runProof(init, 200, 1)
