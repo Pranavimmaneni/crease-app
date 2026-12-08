@@ -36,6 +36,7 @@ TYPES = ("plan_a", "plan_b", "first_over", "field", "death")
 MIN_ITEMS = 3
 MAX_ITEMS = 8
 MAX_TEXT_CHARS = 500
+MAX_WORDS = 20  # plan v4 U1: section 6 is at most 6 bullets (summary + 5 items) of at most 20 words
 MAX_CITES = 8
 DEATH_MIN_BALLS = LOW_SAMPLE  # under this many death balls: "not enough data", no death plan
 
@@ -76,7 +77,7 @@ Rules (code checks each item and drops an item that breaks one):
 3. Under {low} balls a cell has no rate: give the counts (balls, runs, outs), never a strike rate or an economy.
 4. Dismissals are counts ("4 of his 32 outs").
 5. A pitch fact cites the reports ID and says "past reports at this venue". The data has no ball speeds.
-6. Plain words, short sentences. Each text at most 3 sentences."""
+6. Plain words, short sentences. Each text (the summary too) at most {max_words} words."""
 
 # Every object has additionalProperties false: strict tool use refuses the call without it (400, found by the W-29
 # run on 6 Dec; before it, every player plan fell back to the data pack).
@@ -96,6 +97,26 @@ SUBMIT_SCHEMA = {
     },
     "required": ["summary", "items"],
 }
+
+
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
+def short_text(text: str, max_words: int = MAX_WORDS) -> str:
+    """The text cut to whole sentences of at most max_words words in all. When the first sentence alone is longer,
+    the text stays as it is (the check then refuses it). Code checks the cut text, so a label or a name that was
+    only in a cut sentence is missing and the check says so."""
+    text = text.strip()
+    if len(text.split()) <= max_words:
+        return text
+    kept, words = [], 0
+    for sentence in _SENTENCE_END.split(text):
+        n = len(sentence.split())
+        if words + n > max_words:
+            break
+        kept.append(sentence)
+        words += n
+    return " ".join(kept) if kept else text
 
 
 _DATE_VALUE = re.compile(r"^(19|20)\d\d([-/]\d\d)?")
@@ -166,6 +187,8 @@ class PlayerChecker:
             return ["empty text"]
         if len(text) > MAX_TEXT_CHARS:
             return [f"text longer than {MAX_TEXT_CHARS} characters"]
+        if len(text.split()) > MAX_WORDS:
+            return [f"at most {MAX_WORDS} words (the first sentence is longer)"]
         problems = []
         if _YEAR.search(text):
             problems.append("no years in the plan")
@@ -193,9 +216,9 @@ class PlayerChecker:
         ev, problems = self.evidence(raw.get("evidence_ids"))
         if problems:
             return None, problems
-        text = (raw.get("text") or "").strip() if isinstance(raw.get("text"), str) else raw.get("text")
+        text = short_text(raw.get("text")) if isinstance(raw.get("text"), str) else raw.get("text")
         card = {"type": kind, "text": text, "text_source": "model", "evidence": ev}
-        problems = self.text(raw.get("text"), card)
+        problems = self.text(text, card)
         cited = [e["cell_id"] for e in ev]
         if kind == "first_over":
             bid = raw.get("bowler_id")
@@ -246,8 +269,9 @@ def review(body: dict, checker: PlayerChecker) -> tuple[dict | None, list[str], 
     if isinstance(raw_s, dict):
         ev, problems = checker.evidence(raw_s.get("evidence_ids"))
         if not problems:
-            summary = {"text": (raw_s.get("text") or "").strip(), "evidence": ev}
-            problems = checker.text(raw_s.get("text"), summary)
+            text = short_text(raw_s.get("text")) if isinstance(raw_s.get("text"), str) else raw_s.get("text")
+            summary = {"text": text, "evidence": ev}
+            problems = checker.text(text, summary)
         if problems:
             rejected.append({"id": "summary", "problems": problems[:5]})
             summary = None
@@ -288,7 +312,7 @@ def write_section6(pack: dict, provider, *, field_templates: list[dict], competi
                                "cells.", SUBMIT_SCHEMA, lambda ctx, **body: {"received": True})
     system = [RULES.format(team=team or pack.get("opponent") or "the bowling side",
                            player=pack["sections"]["1_snapshot"].get("name"), death_min=DEATH_MIN_BALLS,
-                           low=LOW_SAMPLE)]
+                           low=LOW_SAMPLE, max_words=MAX_WORDS)]
     user = ("Write section 6 from this data pack (JSON):\n"
             + json.dumps(model_payload(pack, field_templates, competition), default=str, separators=(",", ":")))
     deadline = time.monotonic() + deadline_s if deadline_s else None
