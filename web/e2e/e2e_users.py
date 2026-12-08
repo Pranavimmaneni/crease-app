@@ -91,6 +91,12 @@ def cleanup() -> None:
             if conn.execute("SELECT to_regclass('app_agent_runs') IS NOT NULL").fetchone()[0]:  # game plan, auction runs
                 conn.execute(f"DELETE FROM app_agent_runs WHERE query_id IN ({mine})", {"ids": ids})
             conn.execute("DELETE FROM query_log WHERE user_id = ANY(%(ids)s)", {"ids": ids})
+            # Rows an e2e admin changed stay; only the name of who changed them goes (7 Dec: a local setting
+            # changed by the e2e admin stopped the cleanup with a foreign-key error).
+            for table, col in (("app_settings", "updated_by"), ("auction_pools", "created_by"),
+                               ("auction_team_plans", "reviewed_by"), ("pipeline_runs", "started_by")):
+                if conn.execute("SELECT to_regclass(%(t)s) IS NOT NULL", {"t": table}).fetchone()[0]:
+                    conn.execute(f"UPDATE {table} SET {col} = NULL WHERE {col} = ANY(%(ids)s)", {"ids": ids})
             conn.execute("DELETE FROM users WHERE user_id = ANY(%(ids)s)", {"ids": ids})  # sessions cascade
         conn.execute("DELETE FROM ask_cache WHERE body_hash IN "
                      "(SELECT body_hash FROM question_texts WHERE body LIKE 'e2e review:%%')")

@@ -216,14 +216,20 @@ function SavedRuns() {
       <h2 className="display text-[28px] uppercase">Your saved runs</h2>
       <ul className="mt-3 divide-y divide-line">
         {runs.slice(0, 10).map((r) => {
-          const mine = r.summary.teams.find((t) => t.team === r.team)
+          // A run saved by an older build (or by hand) can have no team list: show the row, never stop the page.
+          const teams = Array.isArray(r.summary?.teams) ? r.summary.teams : []
+          const mine = teams.find((t) => t?.team === r.team)
           return (
             <li key={r.run_id} className="flex flex-wrap items-baseline gap-x-4 py-2 text-sm">
               <span className="font-bold">{r.team}</span>
               <span className="text-muted">{new Date(r.created_at).toLocaleString()}</span>
-              <span>
-                {mine?.buys.length ?? 0} buys, {cr(mine?.spend_cr)} spent, squad {mine?.squad}
-              </span>
+              {mine ? (
+                <span>
+                  {Array.isArray(mine.buys) ? mine.buys.length : 0} buys, {cr(mine.spend_cr)} spent, squad {mine.squad ?? '–'}
+                </span>
+              ) : (
+                <span className="text-muted">No team summary saved</span>
+              )}
               <span className="text-muted">seed {r.seed}</span>
             </li>
           )

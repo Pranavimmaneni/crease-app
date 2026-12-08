@@ -61,6 +61,23 @@ test('auction: pick a franchise page, then watch the AI teams bid', async ({ pag
   await shot(page, 'auction-live')
 })
 
+// Plan v4 X-1 (session X): the active pool is the official list, so lots come in the official set order.
+test('auction: the first lot is from set 1 (BA1) and the set label shows', async ({ page, request }) => {
+  const state = await (await request.get('/api/auction/state')).json()
+  const players = state.players as { set_no?: number | null }[]
+  expect(players.length).toBe(282)
+  expect(players.every((p) => typeof p.set_no === 'number')).toBe(true)
+  const set1 = players.filter((p) => p.set_no === 1).length
+  await page.goto('/auction')
+  await page.getByRole('button', { name: 'Watch the AI teams only' }).click()
+  const label = page.getByTestId('lot-set')
+  await expect(label).toBeVisible({ timeout: 20_000 })
+  await expect(label).toHaveText(/^Set 1 · BA1 · Capped batters$/)
+  // The market gate can skip a lot, but the first open lot is still inside set 1.
+  const lotNo = Number(/Lot (\d+) of/.exec((await page.getByText(/^Lot \d+ of \d+/).textContent())!)![1])
+  expect(lotNo).toBeLessThanOrEqual(set1)
+})
+
 test('auction: the proof page shows the checks', async ({ page }) => {
   await page.goto('/auction/proof')
   await expect(page.getByRole('heading', { name: 'Does the AI work?' })).toBeVisible()
