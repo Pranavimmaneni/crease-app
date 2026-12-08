@@ -22,7 +22,7 @@ import {
   type Rules,
   type TeamInit,
 } from '../auction/engine'
-import { buyText, priceVsBand, salaryText, unsoldText } from '../auction/reasons'
+import { buyText, priceVsBand, salaryText, setLabel, unsoldText } from '../auction/reasons'
 import { ReportCard } from '../auction/report'
 import { Feed, PlayerCard, Rivals, SoldBanner, WarRoom } from '../auction/ui'
 import { getFresh, postJson, useApi } from '../lib/api'
@@ -216,14 +216,20 @@ function SavedRuns() {
       <h2 className="display text-[28px] uppercase">Your saved runs</h2>
       <ul className="mt-3 divide-y divide-line">
         {runs.slice(0, 10).map((r) => {
-          const mine = r.summary.teams.find((t) => t.team === r.team)
+          // A run saved by an older build (or by hand) can have no team list: show the row, never stop the page.
+          const teams = Array.isArray(r.summary?.teams) ? r.summary.teams : []
+          const mine = teams.find((t) => t?.team === r.team)
           return (
             <li key={r.run_id} className="flex flex-wrap items-baseline gap-x-4 py-2 text-sm">
               <span className="font-bold">{r.team}</span>
               <span className="text-muted">{new Date(r.created_at).toLocaleString()}</span>
-              <span>
-                {mine?.buys.length ?? 0} buys, {cr(mine?.spend_cr)} spent, squad {mine?.squad}
-              </span>
+              {mine ? (
+                <span>
+                  {Array.isArray(mine.buys) ? mine.buys.length : 0} buys, {cr(mine.spend_cr)} spent, squad {mine.squad ?? '–'}
+                </span>
+              ) : (
+                <span className="text-muted">No team summary saved</span>
+              )}
               <span className="text-muted">seed {r.seed}</span>
             </li>
           )
@@ -469,7 +475,7 @@ function Live({ data, team, seconds, seed, onDone }: {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="label text-[11px] text-muted">
           {a.round === 'accelerated' ? 'Accelerated round' : `Lot ${Math.min(a.next + 1, total)} of ${total}`}
-          {live ? ` · ${live.lot.set}` : ''}
+          {live ? ` · ${setLabel(live.lot)}` : ''}
         </p>
         <div className="flex gap-2">
           {mode === 'fast' ? (
@@ -506,6 +512,7 @@ function Live({ data, team, seconds, seed, onDone }: {
             </div>
           ) : (
             <>
+              <p className="label mb-2 text-[11px] text-volt" data-testid="lot-set">{setLabel(live.lot)}</p>
               <PlayerCard p={live.lot.player} price={live.price} />
               <div className="mt-5 grid gap-5 md:grid-cols-2">
                 <div>

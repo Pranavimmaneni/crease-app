@@ -137,6 +137,10 @@ def test_auction_runs_and_plan_review(mig):
     assert mig.post("/api/auction/runs", json=body, headers=H).status_code == 200
     assert len(mig.get("/api/auction/runs").json()["runs"]) == 1
     assert mig.post("/api/auction/runs", json={**body, "team": "XYZ"}, headers=H).status_code == 422
+    # A summary with no list of teams once stopped the /auction page for its owner (saved-runs list)
+    for bad in ({"sold": 1}, {"teams": None}, {"teams": "MI"}, {"teams": [1, 2]}):
+        assert mig.post("/api/auction/runs", json={**body, "summary": bad}, headers=H).status_code == 422
+    assert len(mig.get("/api/auction/runs").json()["runs"]) == 1
     mig.post("/api/auth/signout", headers=H)
     sign_in(mig, "reviewer@crease.test", role="admin")
     assert mig.post("/api/admin/auction/plans/generate", headers=H).json()["stored"] == 10

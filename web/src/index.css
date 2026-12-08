@@ -82,6 +82,9 @@ input[type="search"]:focus-visible {
     clip-path: polygon(0 0, 100% 0, 100% calc(100% - 28px), calc(100% - 28px) 100%, 0 100%);
   }
   .scroll-x {
+    /* relative: an absolute child (for example an sr-only label in a wide table) stays inside the box and is
+       clipped; without it the child escapes and the whole page scrolls sideways on a phone (fantasy, 6 Dec) */
+    position: relative;
     overflow-x: auto;
     scrollbar-width: none;
   }
