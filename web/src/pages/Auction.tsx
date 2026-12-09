@@ -166,6 +166,7 @@ function Setup({ data, onStart }: { data: AuctionData; onStart: (team: string | 
           Watch the AI teams only
         </button>
       </div>
+      {!team && <p className="mt-2 text-sm text-muted">Tap a team above to open the war room.</p>}
 
       <div className="mt-6">
         <Details summary="Rules">

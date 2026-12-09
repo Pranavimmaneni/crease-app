@@ -25,10 +25,11 @@ test('game plan: a signed-in user gets the data pack, then a plan or a clear mes
   await page.goto('/gameplan')
   await expect(page.getByRole('heading', { name: 'Plan a match' })).toBeVisible()
   const make = page.getByRole('button', { name: /^Make (data-only )?plan$/ })
-  await expect(make).toBeEnabled()
+  await expect(make).toBeDisabled() // no opponent, ground or date yet
   // The first "Try:" example fills the teams, the ground and the date.
   const example = page.locator('form').getByRole('button').filter({ hasNotText: /plan|Working/i }).first()
   await example.click()
+  await expect(make).toBeEnabled()
   await make.click()
   await expect(page.getByRole('region', { name: 'Plan progress' })).toBeVisible()
   await expect(page.locator('#data-title')).toBeVisible({ timeout: 45_000 })

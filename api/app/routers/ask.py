@@ -59,7 +59,8 @@ def answer_chart(result) -> dict | None:
     if result.status != "ok" or len(result.rows) < 2:
         return None
     try:
-        return chart_data.spec_for(result.columns, result.rows, sql=result.sql)
+        return chart_data.spec_for(result.columns, result.rows, sql=result.sql,
+                                   value_name=getattr(result, "big_label", None) or None)
     except Exception:  # noqa: BLE001 - the table is still there
         log.exception("Ask chart failed")
         return None

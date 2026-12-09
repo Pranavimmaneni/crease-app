@@ -67,7 +67,7 @@ function DesktopSearch() {
       <input
         value={text}
         onChange={(e) => setText(e.target.value)}
-        placeholder="Search any player, team or ground"
+        placeholder="Search"
         aria-label="Search players, teams and grounds"
         className="w-full bg-transparent text-sm text-paper placeholder:text-muted focus:outline-none"
       />

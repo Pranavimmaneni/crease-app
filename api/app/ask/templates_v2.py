@@ -364,7 +364,7 @@ def scope_words(p: Parsed, *, with_kind=True) -> str:
     if p.comp or p.season_words:
         bits.append(f"in {p.comp or 'all T20 competitions'} {p.season_words}".strip())
     else:
-        bits.append("in all T20 competitions in the data")
+        bits.append("in all T20 competitions")
     if p.phase_words:
         bits.append(p.phase_words)
     if with_kind and p.kind_words:

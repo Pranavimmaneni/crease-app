@@ -93,6 +93,7 @@ export default function Venue() {
               {h.spin_wickets} spin wickets
             </p>
             <p className="mt-2 text-xs text-muted">
+              {h.matches > h.results && `${num(h.matches - h.results)} of ${num(h.matches)} matches had no winner. `}
               Chase % counts matches with a winner. First-innings average leaves out no-result and rain-rule (D/L, VJD) matches.
             </p>
 
@@ -132,11 +133,11 @@ export default function Venue() {
 
             <div className="grid gap-x-10 lg:grid-cols-2">
               <section>
-                <SectionTitle note="60+ balls here and elsewhere">Score faster here</SectionTitle>
+                <SectionTitle note="60+ balls here and elsewhere · biggest gain first">Score faster here</SectionTitle>
                 <PlayerList rows={v.score_faster} tone="text-green" filters={filters} />
               </section>
               <section>
-                <SectionTitle note="60+ balls here and elsewhere">Slow down here</SectionTitle>
+                <SectionTitle note="60+ balls here and elsewhere · biggest drop first">Slow down here</SectionTitle>
                 <PlayerList rows={v.slow_down} tone="text-purple" filters={filters} />
               </section>
             </div>

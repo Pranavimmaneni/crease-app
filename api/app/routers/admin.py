@@ -112,6 +112,7 @@ REVIEW_WHERE = """
     AND (q.flagged_wrong OR q.status IN ('failed', 'no_rows', 'time_limit')
          OR (q.status = 'refused' AND q.route = 'model'))
     AND NOT (q.error_text = 'in progress' AND q.created_at > now() - interval '1 minute')
+    AND position('replay_missing' in COALESCE(q.error_text, '')) = 0
 """
 KIND_WHERE = {
     "all": "true",

@@ -124,7 +124,8 @@ export default function PlayerPlan({
       [f.team2_id, f.team2, f.team1],
     ].map(([oppId, opp, own]) => ({
       value: `${f.fixture_id}:${oppId}`,
-      label: `${f.league}: ${own} v ${opp} (his side ${own}), ${shortDate(f.date)}, ${f.city ?? f.venue}`,
+      group: `${f.league}: ${f.team1} v ${f.team2}, ${shortDate(f.date)}, ${f.city ?? f.venue}`,
+      label: `He bats for ${own} (v ${opp})`,
       pick: {
         opponent: String(oppId),
         venue: String(f.venue_id),
@@ -236,10 +237,15 @@ export default function PlayerPlan({
                 className={field}
               >
                 <option value="">Pick a fixture</option>
-                {fixtures.map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.label}
-                  </option>
+                {/* One group per match, then the batter's side: each match is listed once (user review 9 Dec) */}
+                {[...new Set(fixtures.map((c) => c.group))].map((g) => (
+                  <optgroup key={g} label={g}>
+                    {fixtures.filter((c) => c.group === g).map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
             </label>

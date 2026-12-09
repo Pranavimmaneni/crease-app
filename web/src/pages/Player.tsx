@@ -94,6 +94,7 @@ function useTab<T extends string>(fallback: T): [T, (t: T) => void] {
 }
 
 function LocationNote({ balls }: { balls: number }) {
+  if (balls === 0) return null // the empty state already says there is no data; "From 0 balls" adds nothing
   return <p className="mt-2 text-xs text-muted">From {num(balls)} balls with location data. Location data is missing for some matches (none for SMAT).</p>
 }
 
@@ -195,6 +196,10 @@ function BatOverview({ b, wagon, pitch, profile, filters }: { b: Batting; wagon?
         />
       </div>
 
+      {wagon && pitch && wagon.balls_with_location === 0 && pitch.balls_with_location === 0 ? (
+        // One line instead of two empty charts (user review 9 Dec, item 12)
+        <div className="mt-6"><Empty>No shot location data for this player under this filter. Location data is missing for some matches (none for SMAT).</Empty></div>
+      ) : (
       <div className="mt-6 grid gap-4 lg:grid-cols-[1fr_1fr]">
         <section className="bg-black p-5">
           <h2 className="display text-[26px] uppercase lg:text-[32px]">Where the boundaries go</h2>
@@ -230,6 +235,7 @@ function BatOverview({ b, wagon, pitch, profile, filters }: { b: Batting; wagon?
           {pitch && <LocationNote balls={pitch.balls_with_location} />}
         </section>
       </div>
+      )}
 
       <SectionTitle note={`${filterLabel(filters)} · * not out`}>
         Last {last.innings.length} innings · SR {sr(last.strike_rate)}

@@ -15,6 +15,7 @@ import {
 import { useAuth } from '../lib/auth'
 import { num, nyTime, plural } from '../lib/format'
 import { AdminAuction, AdminCoverage, AdminEvals, AdminSettings, AdminUsers } from './AdminOps'
+import { Details } from '../ui'
 
 function Shell({ children }: { children: ReactNode }) {
   const { signOut } = useAuth()
@@ -344,11 +345,14 @@ function ReviewCard({ item, onDone }: { item: ReviewItem; onDone: (message: stri
   )
 }
 
+const REVIEW_SHOWN = 5
+
 function AskReview() {
   const [kind, setKind] = useState<ReviewKind>('all')
   const [review, setReview] = useState<Review | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [allItems, setAllItems] = useState(false) // the phone page was 35,000 px tall with 22 open items
   const load = useCallback((k: ReviewKind) => {
     getFresh<Review>(`/api/admin/review?kind=${k}`).then(setReview).catch((e: Error) => setError(e.message))
   }, [])
@@ -374,10 +378,15 @@ function AskReview() {
       {review && review.items.length === 0 && <p className="mt-6 bg-[#f1f2f4] p-6 text-[#333a46]">Nothing to review here.</p>}
       {review && review.items.length > 0 && (
         <ul className="mt-6 space-y-4">
-          {review.items.map((item) => (
+          {(allItems ? review.items : review.items.slice(0, REVIEW_SHOWN)).map((item) => (
             <ReviewCard key={item.query_id} item={item} onDone={(message) => { setNotice(message); load(kind) }} />
           ))}
         </ul>
+      )}
+      {review && !allItems && review.items.length > REVIEW_SHOWN && (
+        <button type="button" onClick={() => setAllItems(true)} className="label mt-3 min-h-11 border border-ink px-4 text-[11px]">
+          Show all {review.items.length}
+        </button>
       )}
     </>
   )
@@ -401,16 +410,17 @@ export default function Admin() {
       <DataHealth />
       <Heading step="Ask" id="review">Ask review</Heading>
       <AskReview />
+      {/* Closed until tapped: open, the phone page was 30,000 px tall (user review 9 Dec, item 23) */}
       <Heading step="Data" id="coverage">Coverage</Heading>
-      <AdminCoverage />
+      <Details summary="Show coverage"><AdminCoverage /></Details>
       <Heading step="People" id="users">Users and roles</Heading>
       <AdminUsers />
       <Heading step="Limits" id="settings">Quotas and cap</Heading>
-      <AdminSettings />
+      <Details summary="Show quotas and spend"><AdminSettings /></Details>
       <Heading step="Quality" id="evals">Evals</Heading>
-      <AdminEvals />
+      <Details summary="Show eval suites and runs"><AdminEvals /></Details>
       <Heading step="Auction" id="auction">Auction pool and plans</Heading>
-      <AdminAuction />
+      <Details summary="Show pool, price model and team plans"><AdminAuction /></Details>
     </Shell>
   )
 }

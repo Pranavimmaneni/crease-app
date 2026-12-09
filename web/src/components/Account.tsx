@@ -16,7 +16,7 @@ export function AccountLink({ desktop = false }: { desktop?: boolean }) {
   }
   return (
     <Link to="/account" aria-label="My account" className="flex h-11 items-center gap-3 text-paper hover:text-volt">
-      {desktop && <span className="label text-[13px]">My account</span>}
+      {desktop && <span className="label whitespace-nowrap text-[13px]">My account</span>}
       <span className="flex h-9 w-9 items-center justify-center rounded-full bg-volt text-[15px] font-black text-ink uppercase">
         {user.email[0]}
       </span>

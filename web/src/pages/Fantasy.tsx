@@ -212,7 +212,6 @@ export default function Fantasy() {
               badges={
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Badge tone="data" title={data.data_to ? `Data to ${dayDate(data.data_to)}` : undefined}>Data to {data.data_to ? dayMonth(data.data_to) : DASH}</Badge>
-                  <Badge tone="estimate" title="An estimate from past matches">Estimate</Badge>
                   {data.confirmed ? <Badge tone="good">{data.confirmed.badge}</Badge> : <Badge tone="info" title="The team is picked from the squads.">XIs not named</Badge>}
                   {data.venue?.note && <Badge tone="warn" title={data.venue.note}>New ground</Badge>}
                   {about}

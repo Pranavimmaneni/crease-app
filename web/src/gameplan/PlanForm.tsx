@@ -160,7 +160,7 @@ export default function PlanForm({
       )}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:items-end">
         <Select id="gp-own" label="Your team" value={value.own_team} onChange={set('own_team')} disabled={loading || busy} required={false}>
-          <option value="">{loading ? 'Loading…' : 'None'}</option>
+          <option value="">{loading ? 'Loading…' : 'Pick one (optional)'}</option>
           <TeamOptions teams={teams} />
         </Select>
         <Select id="gp-opp" label="Opponent" value={value.opponent} onChange={set('opponent')} disabled={loading || busy} required>
@@ -193,7 +193,7 @@ export default function PlanForm({
       )}
       <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
         <button
-          disabled={busy || loading || !!optionsError || same}
+          disabled={busy || loading || !!optionsError || same || !value.opponent || !value.venue || !value.date}
           className="display h-12 bg-volt px-6 text-[22px] text-ink uppercase disabled:opacity-50 sm:w-auto"
         >
           {busy ? 'Working' : noneLeft ? 'Make data-only plan' : 'Make plan'}

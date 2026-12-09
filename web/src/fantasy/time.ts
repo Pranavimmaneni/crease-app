@@ -22,7 +22,8 @@ export function startLines(start: { ground_time: string | null; ground_tz: strin
     return [{ label: 'Ground time', text: start.ground_time ? `${matchDate}, ${start.ground_time}` : 'Start time not known' }]
   }
   return [
-    { label: 'Your time', text: at(start.utc, undefined, 'en-GB') },
+    // The browser's own locale: 'EST' in New York, not 'GMT-5' (user review 9 Dec)
+    { label: 'Your time', text: at(start.utc, undefined, navigator.language || 'en-GB') },
     { label: 'India (IST)', text: at(start.utc, 'Asia/Kolkata', 'en-IN') },
     { label: 'Melbourne', text: at(start.utc, 'Australia/Melbourne', 'en-AU') },
   ]

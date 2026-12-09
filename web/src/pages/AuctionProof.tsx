@@ -518,7 +518,7 @@ export default function AuctionProof() {
       <h1 className="display mt-2 text-[44px] uppercase lg:text-[80px]">Does the AI work?</h1>
       <p className="mt-3 max-w-[780px] text-[15px] text-muted">
         Your browser runs {RUNS} auctions with AI teams only, on the pool you play against, with the engine you bid
-        against. Each number has a target from the fix plan and, where the data has it, the same number for the real
+        against. Each number has a target we set before the test and, where the data has it, the same number for the real
         IPL auctions of 2024-2026. Seeds {seed} to {seed + RUNS - 1}: the same seeds give the same numbers.
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-2">

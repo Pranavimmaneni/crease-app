@@ -247,7 +247,7 @@ def viz_fields(chart: dict) -> list[str]:
 
 
 def spec_for(columns: list[str], rows: list[list], *, sql: str | None = None, title: str | None = None,
-             as_of=None) -> dict | None:
+             as_of=None, value_name: str | None = None) -> dict | None:
     """A-1: the Vega-Lite spec for an Ask answer (P-1 app.viz.spec), or None (the page shows the table only).
     2 checks: every chart value is in a SQL row (check above), and P's check.py on the spec."""
     chart = chart_for(columns, rows, sql=sql)
@@ -266,6 +266,8 @@ def spec_for(columns: list[str], rows: list[list], *, sql: str | None = None, ti
         records = [{(shown if k == value else k): v for k, v in r.items()} for r in records]
         fields = [shown if f == value else f for f in fields]
         labels = {shown: _title(value)}
+    elif value and value.lower() == "value" and value_name:  # templates name the number "value": say what it is
+        labels = {value: value_name.strip()[:1].upper() + value_name.strip()[1:].lower()}
     out, _why = spec.make(records, kind=chart["kind"], title=title, fields=fields, labels=labels, as_of=as_of)
     if out is None:
         return None
