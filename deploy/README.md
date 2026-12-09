@@ -17,6 +17,9 @@ Models: Sonnet 5.5, Haiku 5.5 router, Haiku ladder off, `LLM_REPLAY=off`. Branch
 Standard 2 GB, disk 2 GB at `/var/data`. Start command and the full variable list: `render.yaml`.
 Secrets (typed in the dashboard only): `DATABASE_URL_APP`, `DATABASE_URL_ASK` (crease-v2, direct hosts),
 `VISITOR_SALT`, `ANTHROPIC_API_KEY`, `CREASE_DATA_URL`, `CREASE_DATA_TOKEN`, `ORIGIN_SECRET`.
+Plain values in `render.yaml` include `ORIGIN_ONLY=on` (only requests with the origin secret reach `/api`; a
+direct call to the Render host gets 403; `/api/health` and `/api/ready` stay open; the API docs are off) and
+`SQUADS_MAPPED_CSV` (the squads file from R2, for fantasy and the player plan).
 `DATA_VERSION` is not set (the version comes from the data file, so each daily version gets new cache keys).
 Auto-deploy: "After CI Checks Pass" (from the end of the 9 Dec deploy).
 

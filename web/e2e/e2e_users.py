@@ -12,6 +12,7 @@ the e2e accounts with their sessions, log rows, agent runs and approved examples
 their saved answers, and the invite codes named "e2e ..." or made or used by an e2e account. It connects as the owner (DATABASE_URL_ADMIN).
 """
 import json
+import os
 import secrets
 import sys
 from pathlib import Path
@@ -36,9 +37,24 @@ INVITE_NAME = "e2e sign-up test"
 REVIEW_QUESTION = "e2e review: how many sixes has Andre Russell hit in T20s?"
 
 
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def admin_url() -> str:
+    """G37 (9 Dec): the tests write accounts, so they run only on a local database. .env points to Neon, so a run
+    without the 3 local DATABASE_URL_* variables wrote e2e users to Neon main twice. Now it stops instead."""
+    from urllib.parse import urlsplit
+    url = settings()["DATABASE_URL_ADMIN"]
+    host = urlsplit(url).hostname or ""
+    if host not in LOCAL_HOSTS and os.environ.get("E2E_ALLOW_REMOTE_DB") != "yes":
+        sys.exit(f"e2e_users: DATABASE_URL_ADMIN is not a local database (host {host}). Set the local "
+                 "DATABASE_URL_ADMIN, _APP and _ASK first (README, Playwright). Nothing was changed.")
+    return url
+
+
 def setup() -> None:
     password, user_password = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
-    with psycopg.connect(settings()["DATABASE_URL_ADMIN"]) as conn:
+    with psycopg.connect(admin_url()) as conn:
         set_password(conn, ADMIN_EMAIL, password, make_admin=True)
         with conn.transaction():
             conn.execute(
@@ -78,7 +94,7 @@ def setup() -> None:
 
 
 def cleanup() -> None:
-    with psycopg.connect(settings()["DATABASE_URL_ADMIN"]) as conn, conn.transaction():
+    with psycopg.connect(admin_url()) as conn, conn.transaction():
         ids = [r[0] for r in conn.execute("SELECT user_id FROM users WHERE email LIKE %(p)s", {"p": PATTERN})]
         if conn.execute("SELECT to_regclass('invite_codes') IS NOT NULL").fetchone()[0]:
             conn.execute("DELETE FROM invite_codes WHERE name LIKE 'e2e %%' OR created_by = ANY(%(ids)s) "
