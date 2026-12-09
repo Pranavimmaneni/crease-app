@@ -119,6 +119,7 @@ def make_manifest(out: Path) -> int:
     sources = [("warehouse/crease.duckdb", local / "warehouse" / "crease.duckdb")]
     index = local / "rag_lean_f2"
     sources += [(f"rag_lean_f2/{p.relative_to(index).as_posix()}", p) for p in sorted(index.rglob("*")) if p.is_file()]
+    sources.append(("squads/squads_upcoming_mapped.csv", Path(os.environ.get("CREASE_DATA_DIR") or Path.home() / "Downloads" / "crease-data") / "phase2" / "out" / "collect_20261205" / "squads_upcoming_mapped.csv"))  # fantasy, player plan
     sources.append(("auction/pool_v1_ref.json", local / "auction" / "pool_v1_ref.json"))
     files = [{"path": name, "size": p.stat().st_size, "sha256": sha256(p)} for name, p in sources]
     out.write_text(json.dumps({"files": files}, indent=1), encoding="utf-8")

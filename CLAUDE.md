@@ -15,11 +15,12 @@ Read these first, in this order:
 ## Repo layout (create it in M1–M3)
 ```
 api/        FastAPI app (Python 3.12)
-  app/routers/   pages.py, ask.py, auth.py, admin.py
-  app/ask/       pipeline.py, prompt.py, sqlcheck.py, templates.py, answer.py
+  app/routers/   pages, ask, auth, admin, admin_ops, gameplan, auction, fantasy, info
+  app/ask/       pipeline.py, templates_v2.py, agent_step.py, guard.py, sqlcheck.py (Phase 1 path: prompt, model, templates)
+  app/agents/    router, stats_agent, text_agent, answer_check
   tests/
 web/        React + Vite + TypeScript + Tailwind, vite-plugin-pwa
-db/         schema.sql, schema_additions.sql, roles.sql, views.sql, load.sql, checks.sql, seed_examples.sql
+db/         schema.sql, schema_additions.sql, roles.sql, views.sql, load.sql, checks.sql, seed_aliases.sql
 eval/       ask_questions.csv (30 questions + expected SQL), run_eval.py
 docs/
 ```
@@ -74,8 +75,8 @@ docs/
 - Admin account: `api/.venv/Scripts/python.exe api/scripts/create_admin.py` (password typed twice, never stored in files). Reset a password: `api/scripts/reset_password.py EMAIL`.
 - Playwright makes and removes its own `e2e-*@crease.test` accounts (`web/e2e/e2e_users.py`). Restart the API if a rerun hits the sign-in limit.
 - PWA test (production build): `cd web && npx playwright test -c playwright.pwa.config.ts`. Smoke test a site: `api/.venv/Scripts/python.exe api/scripts/smoke_test.py URL`.
-- Deploy: `render.yaml` (API on Render) and `web/vercel.json` (app on Vercel, rewrites `/api/*` to Render). Steps in README "PWA and deploy".
-- Ask eval: `api/.venv/Scripts/python.exe eval/run_eval.py --models gemini-3.5-flash-lite gemini-3.1-flash-lite` (free Gemini plan: about 15 calls a minute, so it pauses 4.5 s between questions).
+- Deploy: `render.yaml` (API on Render) and `web/vercel.json` (app on Vercel; `/api/*` goes through `web/api/origin-proxy.js` to Render). Steps in `deploy/README.md`.
+- Ask gate: `eval/run_gate.py` (see below). `eval/run_eval.py` is the Phase 1 Gemini eval; production does not use that path.
 
 ## Phase 3 commands (Session A, branch session-a)
 - Plan: `../crease-data/phase3/PRD_APP_BUILD.md` (PRD v2) wins over `docs/PRD.md`.

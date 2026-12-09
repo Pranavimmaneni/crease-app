@@ -30,6 +30,9 @@ services:
       # Vercel's /api function (web/api/origin-proxy.js) sends this secret; only then is x-real-ip trusted.
       - key: ORIGIN_SECRET
         sync: false
+      # Only requests with the origin secret reach /api (app/origin.py); the API docs are off.
+      - key: ORIGIN_ONLY
+        value: "on"
       - key: CLIENT_IP_HEADER
         value: x-real-ip
       - key: INVITE_REQUIRED
@@ -53,6 +56,8 @@ services:
         value: /var/data/crease/warehouse/crease.duckdb
       - key: RAG_INDEX_DIR
         value: /var/data/crease/rag_lean_f2
+      - key: SQUADS_MAPPED_CSV
+        value: /var/data/crease/squads/squads_upcoming_mapped.csv
       - key: RUNCACHE_DIR
         value: /var/data/runcache
       - key: FANTASY_CACHE_DIR
@@ -60,10 +65,9 @@ services:
       # Models: Anthropic only (plan v3, decision 6). Gemini variables removed. The key is typed into the dashboard.
       - key: MODEL_PROVIDER
         value: ANTHROPIC
-      # Production (Pranav, 9 Dec): Sonnet 5.5, Haiku 5.5 router (code defaults), Haiku ladder off, no replay.
+      # Production (Pranav, 9 Dec): Sonnet 5.5, Haiku 5.5 router (code defaults), no replay. The Haiku ladder is not
+      # wired into Ask (app/llm/ladder.py is used only by ladder_check.py), so it is off without a variable.
       - key: LLM_REPLAY
-        value: "off"
-      - key: ASK_LADDER
         value: "off"
       - key: ANTHROPIC_API_KEY
         sync: false

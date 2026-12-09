@@ -3,7 +3,7 @@
 Men's T20 cricket stats as a mobile-first web app (PWA), with a plain-English "Ask" box.
 Rutgers class project, Fall 2026. Owner: Pranav Immaneni.
 
-Live: https://crease-ashy.vercel.app (app, Vercel) · API: https://crease-api-9xrw.onrender.com (Render, free plan: wakes in about 1 minute).
+Live: https://crease-ashy.vercel.app (app, Vercel) · API: Render (`render.yaml`), reached only through the Vercel `/api` function. How to deploy: `deploy/README.md`.
 
 What to build: `docs/PRD.md`. Look and layout: `docs/design.md` and `docs/mockups/`. Database: `db/schema.sql` and `docs/DATA_DICTIONARY.md`.
 
@@ -16,7 +16,7 @@ What to build: `docs/PRD.md`. Look and layout: `docs/design.md` and `docs/mockup
 | `eval/` | Ask eval questions (M4) |
 | `docs/` | PRD, design, data dictionary, mockups |
 
-The data is not in this repo. It sits next to it in `../crease-data/master/` (`csv/` and `parquet/`).
+The data is not in this repo. It is in `~/Downloads/crease-data/` (the API reads a snapshot of its warehouse: `api/scripts/snapshot_warehouse.py`; on Render it comes from R2: `api/scripts/fetch_data.py`).
 
 ## Set up (Windows, Git Bash)
 1. Copy `.env.example` to `.env` and fill in the Neon strings (direct host, not `-pooler`).
@@ -59,14 +59,11 @@ Every stat endpoint takes the filters `?comp=IPL&from=2021&to=2024` (comp: T20I,
 ## Ask (M4)
 `POST /api/ask {"question": "..."}` with the header `X-Requested-With: crease`. `POST /api/ask/{query_id}/flag` marks a wrong answer.
 
-1. **Free routes first:** a saved answer (`ask_cache`), then one of the 10 templates (`api/app/ask/templates.py`). Guests get only these.
-2. **Model route:** a signed-in user with quota left (10 a day, reset at midnight New York time). Prompt (`prompt.py`) → Gemini JSON (`model.py`) → `sqlcheck.py` → run as `crease_ask`, read-only, 5 s (`runner.py`) → answer from result columns only (`answer.py`). One retry on an error.
+1. **Free routes first:** a saved answer (`ask_cache`), then a template (`api/app/ask/templates_v2.py`). Guests get only these.
+2. **Model route:** a signed-in user with quota left (10 a day, reset at midnight New York time). Router (Haiku 5.5, `app/agents/router.py`) → stats agent (Sonnet 5.5, `app/agents/stats_agent.py`) with SQL tools, or the text agent for rules questions → every number checked against the SQL rows in code (`app/agents/answer_check.py`). SQL runs as `crease_ask`, read-only, 5 s.
 3. **Every request** is logged in `query_log`.
 
-| Task | Command |
-| --- | --- |
-| Eval (30 questions, 2 models) | `api/.venv/Scripts/python.exe eval/run_eval.py --models gemini-3.5-flash-lite gemini-3.1-flash-lite` |
-| Live Gemini checks (non-cricket refusal) | `cd api && RUN_LIVE=1 .venv/Scripts/python.exe -m pytest tests/test_ask_live.py` |
+The Phase 1 path (Gemini text-to-SQL, `prompt.py`, `model.py`, `templates.py`) is still in the code for its tests and `eval/run_eval.py`; production does not use it.
 
 ## Accounts and admin (M5)
 1. **Accounts:** `POST /api/auth/signup`, `/signin`, `/signout` (all need `X-Requested-With: crease`), `GET /api/auth/me` (user and quota), `GET /api/auth/history` (my last 50 questions). Passwords use Argon2id. The session is a random token in an HttpOnly, SameSite=Lax cookie (`crease_session`); the database keeps only its sha256. Sessions last 30 days.
@@ -90,9 +87,4 @@ The web app installs on Android and iPhone (manifest, icons, service worker). St
 | Remake the icons | `cd web && node scripts/make-icons.mjs` |
 | Smoke test a running site | `api/.venv/Scripts/python.exe api/scripts/smoke_test.py https://YOUR-SITE.vercel.app` |
 
-Deploy (one origin: Vercel serves the app and rewrites `/api/*` to Render, so the session cookie works on iPhone Safari):
-1. **GitHub:** push this repo (private is fine). `.env` and data files are gitignored.
-2. **Render (API):** New → Blueprint → this repo. It reads `render.yaml`. Type the 4 secrets from `.env`: `DATABASE_URL_APP`, `DATABASE_URL_ASK`, `GEMINI_API_KEY`, `VISITOR_SALT`. Check `https://<render-host>/api/health`.
-3. **Vercel rewrite:** `web/vercel.json` sends `/api/*` to the Render host (`crease-api-9xrw.onrender.com`). Change it there if the Render service is ever re-created.
-4. **Vercel (web):** New Project → this repo → Root Directory `web` → Deploy.
-5. **Check:** run the smoke test on the Vercel URL, then install the app on an Android phone and an iPhone ("Add to Home Screen").
+Deploy: see `deploy/README.md` (one origin: Vercel serves the app and sends `/api/*` through `web/api/origin-proxy.js` to Render, so the session cookie works on iPhone Safari; data files from R2; production branch `master`). After a deploy, run the smoke test on the Vercel URL.

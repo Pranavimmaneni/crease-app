@@ -13,6 +13,7 @@ tests/test_llm_cache.py
 tests/test_llm_ladder.py
 tests/test_llm_replay.py
 tests/test_llm_spend.py
+tests/test_origin.py
 tests/test_run_gate.py
 tests/test_runcache.py
 tests/test_sqlcheck.py

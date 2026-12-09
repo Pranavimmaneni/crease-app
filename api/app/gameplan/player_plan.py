@@ -17,13 +17,12 @@ from __future__ import annotations
 
 import csv
 import datetime
-import os
 import statistics
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from app.config import settings
+from app.fantasy.squads import squad_file  # one helper (SQUADS_MAPPED_CSV on Render)
 from app.data.warehouse import Warehouse, ask_warehouse
 from app.gameplan import context
 from app.gameplan import inputs as gi
@@ -84,12 +83,6 @@ def _line(balls: int, runs: int, outs: int, **extra) -> dict:
 
 # ---------------------------------------------------------------- squad file (W-4 output)
 
-def squad_file() -> Path:
-    s = settings()
-    if s.get("SQUADS_MAPPED_CSV"):
-        return Path(s["SQUADS_MAPPED_CSV"])
-    home = Path(os.environ.get("USERPROFILE") or Path.home())
-    return home / "Downloads" / "crease-data" / "phase2" / "out" / "collect_20261205" / "squads_upcoming_mapped.csv"
 
 
 def load_squad(team: str, league: str = "T20I", path: Path | None = None) -> dict:

@@ -12,7 +12,9 @@ import Fantasy from './pages/Fantasy'
 import Fixtures from './pages/Fixtures'
 import GamePlan from './pages/GamePlan'
 import More from './pages/More'
-import DevUi from './ui/DevUi'
+import { lazy, Suspense } from 'react'
+// The UI kit page is for development only: not in the production bundle.
+const DevUi = import.meta.env.DEV ? lazy(() => import('./ui/DevUi')) : null
 import Admin from './pages/Admin'
 import { Page } from './components/ui'
 import Ask from './pages/Ask'
@@ -68,7 +70,7 @@ export default function App() {
           <Route path="fixtures" element={<Fixtures />} />
           <Route path="about" element={<About />} />
           <Route path="more" element={<More />} />
-          <Route path="dev/ui" element={<DevUi />} />
+          {DevUi && <Route path="dev/ui" element={<Suspense fallback={null}><DevUi /></Suspense>} />}
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

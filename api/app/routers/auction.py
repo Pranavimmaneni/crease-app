@@ -135,11 +135,6 @@ def my_runs(user: User = Depends(require_user), conn: Connection = Depends(get_c
     return {"runs": rows, "enabled": True}
 
 
-@router.get("/me")
-def me(user: User | None = Depends(current_user)) -> dict:
-    return {"can_save": user is not None}
-
-
 # ---------------------------------------------------------------- admin
 
 @admin.get("")

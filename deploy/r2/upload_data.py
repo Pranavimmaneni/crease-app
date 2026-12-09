@@ -5,7 +5,7 @@
     python deploy/r2/upload_data.py --worker https://<worker host> --check                 compare CURRENT with this PC
 
 The files are the same as `api/scripts/fetch_data.py manifest`: %LOCALAPPDATA%/crease/warehouse/crease.duckdb, the text
-index rag_lean_f2/ and auction/pool_v1_ref.json (the API copies; snapshot_warehouse.py makes the warehouse copy).
+index rag_lean_f2/, the squads file (crease-data/phase2/out/collect_20261205) and auction/pool_v1_ref.json (the API copies; snapshot_warehouse.py makes the warehouse copy).
 --warehouse PATH sends another crease.duckdb (the daily job: phase3/warehouse_vN/crease.duckdb, so the PC's own API
 copy, the demo backup, does not change).
 Each file is cut into chunks of at most 64 MB. A chunk that R2 already has is not sent again. R2 checks the SHA-256 of
@@ -37,6 +37,7 @@ def local_files(warehouse: Path | None = None) -> list[tuple[str, Path]]:
     files = [("warehouse/crease.duckdb", warehouse or local / "warehouse" / "crease.duckdb")]
     index = local / "rag_lean_f2"
     files += [(f"rag_lean_f2/{p.relative_to(index).as_posix()}", p) for p in sorted(index.rglob("*")) if p.is_file()]
+    files.append(("squads/squads_upcoming_mapped.csv", Path(os.environ.get("CREASE_DATA_DIR") or Path.home() / "Downloads" / "crease-data") / "phase2" / "out" / "collect_20261205" / "squads_upcoming_mapped.csv"))  # fantasy, player plan
     files.append(("auction/pool_v1_ref.json", local / "auction" / "pool_v1_ref.json"))  # last: see fetch_data.py
     return files
 
