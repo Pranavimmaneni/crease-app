@@ -43,9 +43,9 @@ test('the 4 chart types draw from the spec rows, with a table view and no sidewa
   // Low sample: the heat map caption names the dashed cells.
   await expect(page.locator('figure[data-chart-kind="heatmap"] figcaption')).toContainText('under 30 balls')
 
-  // Light theme draws again on the light surface.
+  // Light theme draws again on the light surface (the light class scopes the card colours).
   await page.getByRole('button', { name: 'light' }).click()
-  await expect(page.locator('figure[data-chart-kind="line"]')).toHaveClass(/bg-paper/)
+  await expect(page.locator('figure[data-chart-kind="line"]')).toHaveClass(/(^|\s)light(\s|$)/)
   await expect(page.locator('figure[data-chart-kind="line"] [data-testid="chart-canvas"] svg')).toBeVisible()
 })
 

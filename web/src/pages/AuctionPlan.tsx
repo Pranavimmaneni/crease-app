@@ -92,8 +92,8 @@ function EvidenceList({ items }: { items: Evidence[] }) {
   return (
     <ul className="mt-2 flex flex-wrap gap-1">
       {items.map((e) => (
-        <li key={e.id} title={e.answer ?? undefined} className="border border-line px-2 py-0.5 text-[11px] text-muted">
-          <span className="mr-1 font-mono text-four-blue">{e.id}</span>
+        <li key={e.id} title={e.answer ?? undefined} className="rounded-pill bg-soft px-2.5 py-1 text-[12px] text-muted">
+          <span className="mr-1 font-mono text-accent-text">{e.id}</span>
           {e.question ? `Asked: ${e.question}` : e.label}
         </li>
       ))}
@@ -122,10 +122,10 @@ function Numbers({ p }: { p: Pick }) {
 
 function PickCard({ p, label, main }: { p: Pick; label: string; main?: boolean }) {
   return (
-    <div className={`p-3 ${main ? 'bg-ink/40 border-l-4 border-volt' : 'border-t border-line'}`}>
+    <div className={main ? 'rounded-tile border-l-4 border-mark bg-soft px-4 py-3.5' : 'mt-1 border-t border-line px-4 py-3.5'}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="text-[15px] font-semibold">
-          <span className="label mr-2 text-[10px] text-muted">{label}</span>
+          <span className={`label mr-2 text-[11px] ${main ? 'text-accent-text' : 'text-muted'}`}>{label}</span>
           {p.name}
           <span className="ml-2 text-[12px] text-muted">
             {p.role}
@@ -134,7 +134,7 @@ function PickCard({ p, label, main }: { p: Pick; label: string; main?: boolean }
             {p.age ? ` · ${p.age} yrs` : ''}
           </span>
         </p>
-        <p className="display text-[22px] text-volt">up to {cr(p.max_bid_cr)}</p>
+        <p className="display text-[24px] text-volt">up to {cr(p.max_bid_cr)}</p>
       </div>
       <p className="mt-1 text-[12px] text-muted">
         Base {cr(p.base_cr)} · price band {p.price_band_cr[0]}–{p.price_band_cr[2]} cr (likely {p.price_band_cr[1]}) · chance sold{' '}
@@ -156,11 +156,11 @@ function BudgetBox({ b }: { b: Budget }) {
     ['Left over', cr(b.left_after_cr)],
   ]
   return (
-    <dl className="mt-4 grid grid-cols-2 gap-2 bg-surface p-4 sm:grid-cols-5">
+    <dl className="card card-pad mt-3.5 grid grid-cols-2 gap-4 sm:grid-cols-5">
       {rows.map(([k, v]) => (
-        <div key={k}>
-          <dt className="label text-[10px] text-muted">{k}</dt>
-          <dd className="text-[15px] font-bold">{v}</dd>
+        <div key={k} className="flex flex-col-reverse">
+          <dt className="mt-1 text-[12px] text-muted">{k}</dt>
+          <dd className="display text-[24px] lg:text-[30px]">{v}</dd>
         </div>
       ))}
     </dl>
@@ -169,25 +169,25 @@ function BudgetBox({ b }: { b: Budget }) {
 
 function AgentPlanView({ plan, version }: { plan: AgentPlan; version?: number }) {
   return (
-    <section className="mt-6" aria-labelledby="plan-title">
-      <h2 id="plan-title" className="display text-[32px] uppercase">
+    <section className="mt-8" aria-labelledby="plan-title">
+      <h2 id="plan-title" className="display text-[28px] uppercase lg:text-[34px]">
         The plan{version ? <span className="label ml-3 align-middle text-[11px] text-volt" data-testid="plan-version">Version {version}</span> : null}
       </h2>
-      <p className="label mt-1 text-[10px] text-volt">Written by AI · every player, bid and number checked by code</p>
-      <div className="mt-3 bg-surface p-4">
+      <p className="mt-2 text-[12px] text-muted">Written by AI · every player, bid and number checked by code</p>
+      <div className="card card-pad mt-3">
         <p className="text-[15px]">{plan.summary.text}</p>
         <EvidenceList items={plan.summary.evidence} />
       </div>
       <BudgetBox b={plan.budget} />
-      <ol className="mt-4 space-y-4">
+      <ol className="mt-3.5 space-y-3.5">
         {plan.needs.map((n, i) => (
-          <li key={n.first_choice.player_id} className="bg-surface p-4">
-            <p className="display text-[24px] uppercase">
+          <li key={n.first_choice.player_id} className="card card-pad">
+            <p className="display text-[26px] uppercase">
               {i + 1}. {n.need}
             </p>
             <div className="mt-1 flex flex-wrap gap-2">
-              <Tag tone={n.priority === 'high' ? 'volt' : 'green'}>{n.priority} priority</Tag>
-              {n.overseas !== null && <Tag tone="green">{n.overseas ? 'overseas' : 'Indian'}</Tag>}
+              <Tag tone={n.priority === 'high' ? 'volt' : 'soft'}>{n.priority} priority</Tag>
+              {n.overseas !== null && <Tag tone="soft">{n.overseas ? 'overseas' : 'Indian'}</Tag>}
             </div>
             <div className="mt-3">
               <PickCard p={n.first_choice} label="First choice" main />
@@ -200,7 +200,7 @@ function AgentPlanView({ plan, version }: { plan: AgentPlan; version?: number })
         ))}
       </ol>
       {plan.risks.length > 0 && (
-        <div className="mt-4 bg-surface p-4">
+        <div className="card card-pad mt-3.5 border-l-4 border-l-warn">
           <h3 className="label text-[12px]">Risks</h3>
           <ul className="mt-2 space-y-2">
             {plan.risks.map((r, i) => (
@@ -218,31 +218,33 @@ function AgentPlanView({ plan, version }: { plan: AgentPlan; version?: number })
 
 function RulesPlanView({ plan }: { plan: TeamPlan }) {
   return (
-    <section className="mt-6 bg-surface p-4">
+    <section className="card card-pad mt-6">
       <h2 className="label text-[12px]">Data-only plan: the price model and the squad gaps</h2>
       {plan.gaps && plan.gaps.length > 0 && (
         <p className="mt-2 text-[13px] text-muted">Gaps: {plan.gaps.map((g) => `${g.role} (${g.count}, ${g.priority})`).join(', ')}</p>
       )}
-      <table className="mt-3 w-full text-left text-[13px]">
-        <thead>
-          <tr className="label text-[10px] text-muted">
-            <th className="py-1">Player</th>
-            <th>Tier</th>
-            <th>Max bid</th>
-            <th>Why</th>
-          </tr>
-        </thead>
-        <tbody>
-          {plan.targets.map((t) => (
-            <tr key={t.player_id} className="border-t border-line">
-              <td className="py-1 font-semibold">{t.name}</td>
-              <td>{t.tier}</td>
-              <td>{cr(t.max_bid_cr)}</td>
-              <td className="text-muted">{t.reason}</td>
+      <div className="scroll-x mt-3">
+        <table className="w-full min-w-[560px] text-left text-[14px]">
+          <thead>
+            <tr className="label text-[10px] text-muted">
+              <th className="py-2.5 pr-3">Player</th>
+              <th className="py-2.5 pr-3 text-right">Tier</th>
+              <th className="py-2.5 pr-3 text-right">Max bid</th>
+              <th className="py-2.5">Why</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {plan.targets.map((t) => (
+              <tr key={t.player_id} className="border-t border-line align-top">
+                <td className="py-3 pr-3 font-semibold">{t.name}</td>
+                <td className="py-3 pr-3 text-right">{t.tier}</td>
+                <td className="py-3 pr-3 text-right whitespace-nowrap">{cr(t.max_bid_cr)}</td>
+                <td className="py-3 text-muted">{t.reason}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   )
 }
@@ -307,9 +309,9 @@ export default function AuctionPlan() {
 
   return (
     <Page className="py-6">
-      <p className="label text-[11px] text-volt">Mock IPL 2027 auction</p>
-      <h1 className="display mt-2 text-[44px] uppercase lg:text-[80px]">Plan your auction</h1>
-      <p className="mt-2 flex items-center text-muted">
+      <p className="label text-[12px] text-accent-text">Mock IPL 2027 auction</p>
+      <h1 className="display mt-3 text-[34px] uppercase lg:text-[52px]">Plan your auction</h1>
+      <p className="mt-3 flex items-center text-[15px] text-muted">
         An AI plan for your franchise. Code checks every number.
         <InfoTip label="How the plan is made">
           The AI reads your retained squad, your purse and open slots, and the auction pool. It asks its own questions
@@ -318,13 +320,15 @@ export default function AuctionPlan() {
         </InfoTip>
       </p>
       <p>
-        <Link to="/auction" className="label text-[11px] text-muted underline underline-offset-4">← Mock auction</Link>
+        <Link to="/auction" className="label inline-flex min-h-11 items-center text-[11px] text-muted underline underline-offset-4 hover:text-fg">
+          ← Mock auction
+        </Link>
       </p>
 
       {ready && !user ? (
-        <div className="mt-6 bg-surface p-5">
+        <div className="card card-pad mt-4">
           <p>Sign in to plan an auction.</p>
-          <Link to="/signin?next=/auction/plan" className="display mt-3 inline-flex h-12 items-center bg-volt px-5 text-[22px] text-ink uppercase">
+          <Link to="/signin?next=/auction/plan" className="btn btn-primary mt-3">
             Sign in
           </Link>
         </div>
@@ -334,15 +338,15 @@ export default function AuctionPlan() {
         </div>
       ) : (
         <form
-          className="mt-6 grid gap-4 bg-surface p-4 lg:grid-cols-[260px_1fr_auto]"
+          className="card card-pad mt-4 grid gap-4 lg:grid-cols-[280px_1fr_auto]"
           onSubmit={(e) => {
             e.preventDefault()
             if (team && !busy) void submit()
           }}
         >
           <label className="block">
-            <span className="label text-[10px] text-muted">Your franchise</span>
-            <select value={team} onChange={(e) => setTeam(e.target.value)} className="mt-1 h-12 w-full bg-ink px-3" required>
+            <span className="label text-[11px] text-muted">Your franchise</span>
+            <select value={team} onChange={(e) => setTeam(e.target.value)} className="field mt-2" required>
               <option value="">Pick a team</option>
               {(info.data?.teams ?? []).map((t) => (
                 <option key={t.team} value={t.team}>
@@ -351,23 +355,23 @@ export default function AuctionPlan() {
               ))}
             </select>
             {picked && (
-              <span className="mt-1 block text-[12px] text-muted">
+              <span className="mt-1.5 block text-[12px] text-muted">
                 ₹{picked.purse_cr} cr · {picked.slots} slots · {picked.overseas_slots} OS
               </span>
             )}
           </label>
           <label className="block">
-            <span className="label text-[10px] text-muted">Your needs (optional)</span>
+            <span className="label text-[11px] text-muted">Your needs (optional)</span>
             <textarea
               value={brief}
               onChange={(e) => setBrief(e.target.value.slice(0, 600))}
               rows={3}
               placeholder="For example: we lost our overseas opener and need an aggressive replacement."
-              className="mt-1 w-full bg-ink p-3 text-[14px]"
+              className="field mt-2 py-3 text-[15px]"
             />
           </label>
           <div className="flex flex-col justify-end">
-            <button type="submit" disabled={!team || busy} className="display h-12 bg-volt px-5 text-[22px] text-ink uppercase disabled:opacity-50">
+            <button type="submit" disabled={!team || busy} className="btn btn-primary">
               {busy ? 'Planning…' : 'Make plan'}
             </button>
             {game_plans?.left != null && <span className="mt-1 text-[12px] text-muted">{game_plans.left} plans left today</span>}
@@ -378,7 +382,7 @@ export default function AuctionPlan() {
       {ready && user && !plan?.plan_id && <QuestionBox team={team} />}
 
       {stop && (
-        <div role="alert" className="mt-4 border border-orange p-4 text-sm text-orange">
+        <div role="alert" className="card mt-4 border-l-4 border-l-warn p-4 text-sm text-warn">
           {stop}
         </div>
       )}
@@ -391,20 +395,20 @@ export default function AuctionPlan() {
       )}
       {inputs?.model && <Questions items={asked} live={busy && !plan} />}
       {plan?.message && (
-        <div role="status" className="mt-4 border border-amber p-4 text-sm">
+        <div role="status" className="card mt-4 border-l-4 border-l-warn p-4 text-sm">
           {plan.message}
         </div>
       )}
       {failed && (
-        <div role="alert" className="mt-4 border border-orange p-4 text-sm text-orange">
+        <div role="alert" className="card mt-4 border-l-4 border-l-warn p-4 text-sm text-warn">
           {failed.message}
         </div>
       )}
       {shown && (shown.agent ? <AgentPlanView plan={shown.agent} version={version} /> : <RulesPlanView plan={shown} />)}
       {plan?.plan_id && <PlanChat planId={plan.plan_id} quota={plan.chat ?? null} onPlan={onPlan} />}
       {shown && !!shown.data_limits?.length && (
-        <div className="mt-4 border border-amber p-4 text-[13px]">
-          <h3 className="label text-[11px] text-amber">What the data cannot say yet</h3>
+        <div className="card card-pad mt-4 border-l-4 border-l-warn text-[13px]">
+          <h3 className="label text-[11px] text-warn">What the data cannot say yet</h3>
           <ul className="mt-2 list-disc space-y-1 pl-5">
             {shown.data_limits.map((t) => (
               <li key={t}>{t}</li>

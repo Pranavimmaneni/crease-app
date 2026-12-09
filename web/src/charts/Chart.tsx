@@ -8,7 +8,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { Result } from 'vega-embed'
 import { formatCell, specRows, type ChartMeta, type ChartSpec, type Row } from './chartData'
-import { chartConfig, type Mode } from './theme'
+import { useTheme } from '../lib/theme'
+import { TOKENS, chartConfig, type Mode } from './theme'
 
 function ChartTable({ meta, rows, id, muted }: { meta: ChartMeta; rows: Row[]; id: string; muted: string }) {
   return (
@@ -42,7 +43,7 @@ function ChartTable({ meta, rows, id, muted }: { meta: ChartMeta; rows: Row[]; i
 
 export default function Chart({
   spec,
-  mode = 'dark',
+  mode: modeProp,
   title,
   className = '',
   table = false,
@@ -55,6 +56,9 @@ export default function Chart({
   /** Show the table first (the chart is one tap away). */
   table?: boolean
 }) {
+  // The chart follows the app theme unless a page asks for one mode.
+  const theme = useTheme().mode
+  const mode: Mode = modeProp ?? theme
   const box = useRef<HTMLDivElement>(null)
   const view = useRef<Result | null>(null)
   const [showTable, setShowTable] = useState(table)
@@ -73,7 +77,8 @@ export default function Chart({
         embed(el, spec, {
           actions: false,
           renderer: 'svg',
-          config: chartConfig(mode),
+          // The card behind the chart gives the colour; the palette stays the one in theme.ts.
+          config: { ...chartConfig(mode), background: 'transparent' },
           tooltip: { theme: mode },
         }),
       )
@@ -93,18 +98,21 @@ export default function Chart({
 
   async function savePng() {
     if (!view.current) return
+    view.current.view.background(TOKENS[mode].surface) // the PNG gets a solid background
     const url = await view.current.view.toImageURL('png', 2)
+    view.current.view.background('transparent')
     const a = document.createElement('a')
     a.href = url
     a.download = `${(heading || meta?.kind || 'chart').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`
     a.click()
   }
 
-  const surface = mode === 'dark' ? 'bg-surface text-paper' : 'bg-paper text-ink'
-  const muted = mode === 'dark' ? 'text-muted' : 'text-[#5b6270]' // theme.ts muted, 5.6:1 on paper
+  // The mode class scopes the theme colours, so a chart that a page sets to light draws on a light card in the dark app too.
+  const surface = `card text-fg ${mode}`
+  const muted = 'text-muted'
   return (
     <figure
-      className={`m-0 p-3 lg:p-4 ${surface} ${className}`}
+      className={`m-0 rounded-card p-3 lg:p-4 ${surface} ${className}`}
       aria-label={spec.description ?? heading}
       data-chart-kind={meta?.kind}
     >

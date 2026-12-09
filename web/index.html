@@ -12,6 +12,17 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <meta name="apple-mobile-web-app-title" content="Crease" />
     <title>Crease</title>
+    <script>
+      // Theme before the first paint (src/lib/theme.ts uses the same key): dark, light, or the device setting.
+      try {
+        var t = localStorage.getItem('crease-theme')
+        if (t !== 'dark' && t !== 'light') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+        document.documentElement.classList.add(t)
+        if (t === 'light') document.querySelector('meta[name="theme-color"]').setAttribute('content', '#F4F5F7')
+      } catch (e) {
+        document.documentElement.classList.add('dark')
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

@@ -1,17 +1,21 @@
 // Home (F1): Ask box, 3 chips, competition filter, 4 popular stat cards, featured players.
+// Look: design spec v2, mockup 01_home. Home keeps its own content (plan v4); the mockup-only parts (player in form,
+// live lot, shot map, pitch map, rankings) are not built. The Ask box and the filters sit in the one blue hero.
 import { Link } from 'react-router-dom'
 import { query, useApi, type Card, type Featured } from '../lib/api'
 import { useFilters, withFilters } from '../lib/filters'
-import { econ, num, sr } from '../lib/format'
-import { Empty, ErrorBox, FilterBar, Loading, Page, SectionTitle } from '../components/ui'
+import { num, sr } from '../lib/format'
+import { Empty, ErrorBox, FilterBar, Hero, Loading, Page, SectionTitle } from '../components/ui'
 import { AskForm } from './Ask'
+import { ON_HERO } from './Player'
+import { FeaturedCard } from './Players'
 
-
-const CARD_STYLE: Record<Card['kind'], { bg: string; kicker: string; stripe: string }> = {
-  form: { bg: 'bg-volt text-ink', kicker: 'Form', stripe: 'bg-ink' },
-  weak_spot: { bg: 'bg-purple text-white', kicker: 'Weak spot', stripe: 'bg-volt' },
-  bowler_edge: { bg: 'bg-red text-white', kicker: 'Bowler edge', stripe: 'bg-ink' },
-  venue: { bg: 'bg-green text-white', kicker: 'Venue', stripe: 'bg-volt' },
+// Fills from the Tile tones of the spec: blue, violet, card, green.
+const CARD_STYLE: Record<Card['kind'], { bg: string; kicker: string; sub: string }> = {
+  form: { bg: 'bg-blue text-white border-transparent', kicker: 'Form', sub: 'text-white/90' },
+  weak_spot: { bg: 'bg-violet text-white border-transparent', kicker: 'Weak spot', sub: 'text-white/90' },
+  bowler_edge: { bg: 'bg-card text-fg border-line', kicker: 'Bowler edge', sub: 'text-muted' },
+  venue: { bg: 'bg-green text-white border-transparent', kicker: 'Venue', sub: 'text-white/90' },
 }
 
 function StatCard({ card }: { card: Card }) {
@@ -23,19 +27,18 @@ function StatCard({ card }: { card: Card }) {
   return (
     <Link
       to={withFilters(link, filters)}
-      className={`relative flex min-h-[230px] w-[300px] shrink-0 snap-start flex-col overflow-hidden p-5 sm:w-auto lg:min-h-[300px] ${style.bg}`}
+      className={`flex min-h-[200px] w-[280px] shrink-0 snap-start flex-col rounded-card border p-[18px] shadow-[var(--shadow-card)] sm:w-auto lg:min-h-[220px] lg:p-[22px] ${style.bg}`}
     >
-      <span aria-hidden="true" className={`absolute top-0 -right-8 h-full w-12 -skew-x-[14deg] ${style.stripe}`} />
-      <span className="label relative pr-6">
+      <span className="label text-[11px]">
         {card.player} · {style.kicker}
       </span>
       {card.value == null ? (
-        <span className="relative mt-6 text-sm opacity-90">Not enough balls for this card under this filter. Try All T20.</span>
+        <span className={`mt-6 text-sm ${style.sub}`}>Not enough balls for this card under this filter. Try All T20.</span>
       ) : (
         <>
-          <span className="display relative mt-4 text-[72px] lg:text-[84px]">{value}</span>
-          <span className="relative mt-2 pr-8 text-[15px] font-semibold">{card.label}</span>
-          <span className="relative mt-auto pt-3 pr-8 text-[13px] opacity-90">
+          <span className="display mt-3 text-[56px]">{value}</span>
+          <span className="mt-2 text-[14px] font-semibold">{card.label}</span>
+          <span className={`mt-auto pt-3 text-[13px] ${style.sub}`}>
             {compare} {card.compare_label} · {num(card.balls)} balls
           </span>
         </>
@@ -50,72 +53,55 @@ export default function Home() {
   const featured = useApi<{ players: Featured[] }>(`/api/featured${query(filters)}`)
   return (
     <>
-      <section className="relative overflow-hidden">
-        <div aria-hidden="true" className="absolute inset-y-0 right-0 hidden w-[42%] lg:block">
-          <div className="absolute inset-y-0 left-[0%] w-[22%] -skew-x-[16deg] bg-blue" />
-          <div className="absolute inset-y-0 left-[24%] w-[22%] -skew-x-[16deg] bg-purple" />
-          <div className="absolute inset-y-0 left-[48%] w-[22%] -skew-x-[16deg] bg-green" />
-          <div className="absolute inset-y-0 left-[72%] w-[40%] -skew-x-[16deg] bg-volt" />
-        </div>
-        <Page className="relative py-6 lg:py-20">
-          <h1 className="display text-[56px] uppercase sm:text-[80px] lg:text-[128px]">
+      <Page className="pt-4 lg:pt-5">
+        <Hero color="blue" className="px-5 py-7 lg:px-[38px] lg:py-[44px]">
+          <h1 className="display text-[48px] uppercase sm:text-[72px] lg:text-[104px]">
             Ask anything.
             <br />
             <span className="text-volt">See every ball.</span>
           </h1>
-          <p className="mt-4 hidden max-w-[520px] text-[17px] text-paper/90 lg:block">
+          <p className="mt-4 hidden max-w-[520px] text-[17px] text-white lg:block">
             Men's T20 cricket, ball by ball: T20Is, IPL, SMAT, BBL, CPL and the T20 Blast.
           </p>
-          <div className="mt-6 lg:mt-8">
+          <div className={`mt-6 lg:mt-8 ${ON_HERO}`}>
             <AskForm />
           </div>
-          <div className="mt-6">
+          <div className={`mt-6 ${ON_HERO}`}>
             <FilterBar />
           </div>
-        </Page>
-      </section>
+        </Hero>
+      </Page>
 
-      <section className="bg-ink lg:bg-paper lg:text-ink">
-        <Page className="pb-6 lg:pt-6 lg:pb-16">
-          <SectionTitle>
-            Popular stats<span className="label ml-2 align-middle text-[11px] text-muted lg:hidden">· swipe</span>
-          </SectionTitle>
-          {cards.error && <ErrorBox message={cards.error} />}
-          {cards.loading && !cards.data && <Loading />}
-          {cards.data && (
-            <div className="scroll-x -mx-4 flex snap-x gap-3 px-4 sm:mx-0 sm:grid sm:grid-cols-2 sm:px-0 lg:grid-cols-4">
-              {cards.data.cards.map((c) => (
-                <StatCard key={c.kind} card={c} />
-              ))}
-            </div>
-          )}
+      <Page className="pb-6">
+        <SectionTitle>
+          Popular stats<span className="label ml-2 align-middle text-[11px] text-muted sm:hidden">· swipe</span>
+        </SectionTitle>
+        {cards.error && <ErrorBox message={cards.error} />}
+        {cards.loading && !cards.data && <Loading />}
+        {cards.data && (
+          <div className="scroll-x -mx-4 flex snap-x gap-3.5 px-4 pb-2 sm:mx-0 sm:grid sm:grid-cols-2 sm:px-0 lg:grid-cols-4 lg:gap-[18px]">
+            {cards.data.cards.map((c) => (
+              <StatCard key={c.kind} card={c} />
+            ))}
+          </div>
+        )}
 
-          <SectionTitle>Featured players</SectionTitle>
-          {featured.data && (
-            <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {featured.data.players.map((p) => (
-                <li key={p.player_id}>
-                  <Link
-                    to={withFilters(`/players/${p.player_id}`, filters)}
-                    className="flex min-h-14 items-center justify-between bg-surface px-4 py-3 text-white"
-                  >
-                    <span className="text-[16px] font-bold">{p.full_name}</span>
-                    <span>
-                      <span className="display text-[28px] text-volt">{p.stat === 'SR' ? sr(p.value) : econ(p.value)}</span>
-                      <span className="label ml-1 text-[10px] text-muted">{p.stat}</span>
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-          {featured.data && featured.data.players.every((p) => p.value == null) && (
-            <div className="mt-2">
-              <Empty>None of the featured players has balls under this filter.</Empty>
-            </div>
-          )}
-        </Page>
-      </section>
+        <SectionTitle>Featured players</SectionTitle>
+        {featured.data && (
+          <ul className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 lg:gap-[18px]">
+            {featured.data.players.map((p) => (
+              <li key={p.player_id}>
+                <FeaturedCard p={p} to={withFilters(`/players/${p.player_id}`, filters)} role={false} />
+              </li>
+            ))}
+          </ul>
+        )}
+        {featured.data && featured.data.players.every((p) => p.value == null) && (
+          <div className="mt-2">
+            <Empty>None of the featured players has balls under this filter.</Empty>
+          </div>
+        )}
+      </Page>
     </>
   )
 }

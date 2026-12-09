@@ -1,53 +1,136 @@
 @import "tailwindcss";
 
-/* Crease colors and type (docs/design.md). */
+/* Crease "Spotlight" design (docs/design.md, design spec v2, 8 Dec 2026).
+   Colours that change with the theme are CSS variables (:root/.dark and .light below); the Tailwind names point to them.
+   ink and paper are fixed: ink is the text on volt, paper is near-white. Use fg for the main text and bg for the page. */
+/* Theme colours: "inline", so each utility reads the variable where it is used (a .dark box inside the light theme
+   gets the dark values). Without inline, the browser resolves them once at the page root. */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-card: var(--card);
+  --color-surface: var(--card);
+  --color-soft: var(--soft);
+  --color-fg: var(--fg);
+  --color-muted: var(--mut);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-accent-text: var(--accent-text);
+  --color-accent-bg: var(--accent-bg);
+  --color-stage: var(--stage);
+  --color-mark: var(--mark);
+  --color-four: var(--four);
+  --color-six: var(--six);
+  --color-warn: var(--warn);
+  --color-four-blue: var(--four);
+}
+
 @theme {
   --color-ink: #0b0d12;
-  --color-surface: #161922;
-  --color-line: #22262f;
-  --color-line-strong: #3a3f4b;
+  --color-paper: #f4f5f7;
+
   --color-blue: #2457ff;
   --color-volt: #d4ff3a;
+  --color-volt-hover: #c6f21f;
   --color-purple: #6a3bf5;
+  --color-violet: #6a3bf5;
   --color-green: #0b7a55;
+  --color-red: #e52c2c;
+  --color-on-volt: #0b0d12;
+  /* Old names kept so that old code still builds. Text in these colours follows the theme (see the end of this file). */
   --color-amber: #ffb703;
   --color-orange: #ff6b1a;
-  --color-four-blue: #7f9bff;
-  --color-muted: #a9afbd;
-  --color-paper: #f4f5f7;
-  --color-red: #e52c2c;
+
+  --radius-card: 10px;
+  --radius-hero: 12px;
+  --radius-btn: 8px;
+  --radius-tile: 8px;
+  --radius-cell: 6px;
+  --radius-pill: 999px;
 
   --font-sans: "Archivo", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
 
   --breakpoint-sm: 640px;
-  --breakpoint-lg: 1024px;
+  --breakpoint-lg: 1000px;
+}
+
+/* Dark is the default theme. A .dark box inside the light theme (a hero, a colour block) gets the dark values again. */
+:root,
+.dark {
+  --bg: #0b0d12;
+  --card: #161922;
+  --soft: #1e222d;
+  --line: #262a36;
+  --line-strong: #3a3f4b;
+  --fg: #f4f5f7;
+  --mut: #a3a7b3;
+  --accent-text: #9db4ff;
+  --accent-bg: #18224a;
+  --stage: #10131b;
+  --mark: #d4ff3a; /* small marks: tab underline, ring */
+  --four: #9db4ff;
+  --six: #d4ff3a;
+  --warn: #ff8a4c;
+  --t-volt: #d4ff3a;
+  --t-amber: #ffb703;
+  --t-orange: #ff8a4c;
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 10px 30px -18px rgba(0, 0, 0, 0.7);
+  color-scheme: dark;
+}
+.light {
+  --bg: #f4f5f7;
+  --card: #ffffff;
+  --soft: #f0f2f5;
+  --line: #e1e4ea;
+  --line-strong: #c4c9d3;
+  --fg: #0b0d12;
+  --mut: #5c6170;
+  --accent-text: #1d46d6;
+  --accent-bg: #e4eaff;
+  --stage: #eef1fb;
+  --mark: #2457ff;
+  --four: #2457ff;
+  --six: #6a3bf5;
+  --warn: #b4430c;
+  --t-volt: #1d46d6; /* volt is weak on white: small volt marks turn blue */
+  --t-amber: #8a5300;
+  --t-orange: #b4430c;
+  --shadow-card: 0 1px 2px rgba(11, 13, 18, 0.04), 0 12px 28px -20px rgba(11, 13, 18, 0.25);
+  color-scheme: light;
+}
+.dark {
+  color: var(--fg);
 }
 
 @layer base {
   html {
-    background: var(--color-ink);
-    color: var(--color-paper);
+    background: var(--bg);
+    color: var(--fg);
     -webkit-tap-highlight-color: transparent;
   }
   body {
     margin: 0;
     font-family: var(--font-sans);
     font-size: 15px;
+    line-height: 1.5;
     overflow-x: hidden;
+    background: var(--bg);
   }
   /* A grid item must not grow past the screen because of a wide table or chart inside it. */
   .grid > * {
     min-width: 0;
   }
   :focus-visible {
-    outline: 3px solid var(--color-volt);
+    outline: 2px solid var(--accent-text);
     outline-offset: 2px;
+  }
+  table {
+    font-variant-numeric: tabular-nums;
   }
 }
 
 /* A phone zooms in on a text box under 16 px. */
-@media (max-width: 1023px) {
+@media (max-width: 999px) {
   input,
   select,
   textarea {
@@ -57,7 +140,7 @@
 /* The search boxes hide their own outline, so the box around them shows the focus. */
 [role="search"]:focus-within,
 input[type="search"]:focus-visible {
-  outline: 3px solid var(--color-volt) !important;
+  outline: 2px solid var(--accent-text) !important;
   outline-offset: 2px;
 }
 
@@ -66,11 +149,11 @@ input[type="search"]:focus-visible {
   .display {
     font-style: italic;
     font-weight: 900;
-    font-stretch: 62%;
-    line-height: 0.9;
+    font-stretch: 66%;
+    line-height: 0.92;
     letter-spacing: -0.01em;
   }
-  /* Labels: small, wide, uppercase. */
+  /* Labels: small, wide, uppercase (card titles). */
   .label {
     font-weight: 800;
     font-stretch: 125%;
@@ -78,8 +161,125 @@ input[type="search"]:focus-visible {
     letter-spacing: 0.1em;
     text-transform: uppercase;
   }
+  /* Card: the base box of every section. */
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-card);
+  }
+  .card-pad {
+    padding: 18px;
+  }
+  @media (min-width: 1000px) {
+    .card-pad {
+      padding: 22px;
+    }
+  }
+  /* Hero: one gradient block on a screen. The light end of each gradient keeps white text at 4.5:1 or more
+     (spec values #4A76FF, #8A63FF and #14A070 were 3.3-4.0:1). Add .dark so the text inside uses the dark values in both themes. */
+  .hero {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--radius-hero);
+    color: #fff;
+    background: linear-gradient(135deg, #3a66f5, #2457ff 45%, #1738b8);
+    box-shadow: 0 24px 48px -30px rgba(36, 87, 255, 0.65);
+  }
+  .hero-violet {
+    background: linear-gradient(135deg, #7a52f5, #6a3bf5 45%, #4a22c9);
+    box-shadow: 0 24px 48px -30px rgba(106, 59, 245, 0.65);
+  }
+  .hero-green {
+    background: linear-gradient(135deg, #0c8459, #0b7a55 45%, #075540);
+    box-shadow: 0 24px 48px -30px rgba(11, 122, 85, 0.6);
+  }
+  .hero-soft {
+    background: var(--soft);
+    color: var(--fg);
+    box-shadow: none;
+    border: 1px solid var(--line);
+  }
+  /* Buttons. Primary: flat volt, black text. Secondary: card fill and a border. On a hero: white pill. */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 48px;
+    padding: 0 20px;
+    border-radius: var(--radius-btn);
+    font-weight: 700;
+    font-size: 15px;
+    transition: background-color 0.12s, transform 0.08s;
+  }
+  .btn:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .btn-primary {
+    background: var(--color-volt);
+    color: var(--color-on-volt);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--color-volt-hover);
+  }
+  .btn-secondary {
+    background: var(--card);
+    color: var(--fg);
+    border: 1.5px solid var(--line-strong);
+  }
+  .btn-secondary:hover:not(:disabled) {
+    background: var(--soft);
+  }
+  .btn-hero {
+    background: #fff;
+    color: #1d46d6;
+    border-radius: var(--radius-pill);
+  }
+  /* Pills: chips and filters only. */
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 40px;
+    padding: 0 14px;
+    border-radius: var(--radius-pill);
+    border: 1.5px solid var(--line-strong);
+    font-weight: 700;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .pill[aria-pressed="true"],
+  .pill.on {
+    background: var(--color-volt);
+    border-color: var(--color-volt);
+    color: var(--color-on-volt);
+  }
+  /* Text field. */
+  .field {
+    min-height: 48px;
+    width: 100%;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--soft);
+    color: var(--fg);
+    padding: 0 14px;
+    font-size: 15px;
+  }
+  .field::placeholder {
+    color: var(--mut);
+  }
+  .field:focus {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 1px;
+  }
+  /* Old name: the cut corner is gone; the block gets the hero radius. */
   .hero-cut {
-    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 28px), calc(100% - 28px) 100%, 0 100%);
+    border-radius: var(--radius-hero);
   }
   .scroll-x {
     /* relative: an absolute child (for example an sr-only label in a wide table) stays inside the box and is
@@ -98,4 +298,92 @@ input[type="search"]:focus-visible {
       mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
     }
   }
+}
+
+/* Small volt, amber and orange marks are weak on a white card: in the light theme they use darker values.
+   Fills (bg-volt with black text) do not change. Not in a layer, so these win over the Tailwind utilities. */
+.text-volt,
+.hover\:text-volt:hover {
+  color: var(--t-volt);
+}
+.text-amber {
+  color: var(--t-amber);
+}
+.border-amber {
+  border-color: var(--t-amber);
+}
+.text-orange {
+  color: var(--t-orange);
+}
+.border-orange {
+  border-color: var(--t-orange);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---- 3D charts (design spec v2, 4.1, 4.2, 4.6 and 7). No motion with prefers-reduced-motion. ---- */
+
+/* Shot map (charts/WagonWheel.tsx): a tilted disc; the moving set draws in sequence in a 5 s loop. */
+.w3d { display: block; overflow: visible; margin-inline: auto; }
+.w3d-gsh { fill: #000; opacity: .28; filter: blur(8px); }
+.w3d-side { fill: color-mix(in srgb, #2457ff 55%, #000); }
+.w3d-in { fill: none; stroke: var(--four); stroke-opacity: .4; stroke-dasharray: 3 6; }
+.w3d-rope { fill: none; stroke: #fff; stroke-opacity: .9; stroke-width: 1.6; }
+.w3d-pch { fill: #dccb9c; }
+.w3d-stm rect { fill: #f4f5f7; stroke: #0b0d12; stroke-width: .4; }
+.w3d-swp { fill: var(--four); opacity: .14; transform-box: view-box; transform-origin: 0 0; animation: w3d-spin 3.5s linear infinite; }
+.w3d-all { opacity: .3; }
+.w3d-live g { --T: 5s; }
+.w3d-ws { fill: none; stroke-width: 2.6; stroke-linecap: round; stroke-dasharray: 1; animation: w3d-draw var(--T) cubic-bezier(.2,.8,.3,1) var(--d) infinite backwards; }
+.w3d-ws.w4 { stroke: var(--four); }
+.w3d-ws.w6 { stroke: var(--six); stroke-width: 3; filter: drop-shadow(0 3px 3px rgba(0,0,0,.35)); }
+.w3d-wg { fill: none; stroke: #000; stroke-opacity: .28; stroke-width: 2; stroke-dasharray: 1; animation: w3d-draw var(--T) cubic-bezier(.2,.8,.3,1) var(--d) infinite backwards; }
+.w3d-wb { fill: #fff; stroke: #0b0d12; stroke-width: 1.2; animation: w3d-fly var(--T) cubic-bezier(.2,.8,.3,1) var(--d) infinite backwards; }
+.w3d-wsh { fill: #000; opacity: .4; animation: w3d-fly2 var(--T) cubic-bezier(.2,.8,.3,1) var(--d) infinite backwards; }
+.w3d-wr { fill: none; stroke-width: 2; animation: w3d-ring var(--T) ease-out var(--d) infinite backwards; }
+.w3d-wr.w4 { stroke: var(--four); }
+.w3d-wr.w6 { stroke: var(--six); }
+.w3d-we { fill: var(--six); animation: w3d-pop var(--T) cubic-bezier(.3,1.6,.5,1) var(--d) infinite backwards; }
+@keyframes w3d-spin { to { transform: rotate(360deg); } }
+@keyframes w3d-draw { 0% { stroke-dashoffset: 1; } 6%, 90% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes w3d-fly { 0% { offset-distance: 0%; opacity: 1; } 6% { offset-distance: 100%; opacity: 1; } 7.5%, 100% { offset-distance: 100%; opacity: 0; } }
+@keyframes w3d-fly2 { 0% { offset-distance: 0%; opacity: .4; } 6% { offset-distance: 100%; opacity: .4; } 7.5%, 100% { offset-distance: 100%; opacity: 0; } }
+@keyframes w3d-ring { 0%, 5.5% { transform: scale(0); opacity: 0; } 6% { transform: scale(.5); opacity: 1; } 15%, 100% { transform: scale(2.8); opacity: 0; } }
+@keyframes w3d-pop { 0%, 5.5% { transform: scale(0); } 8%, 90% { transform: scale(1); opacity: 1; } 100% { opacity: 0; } }
+
+/* Pitch map (charts/PitchDots.tsx): the slab leans back; a ball drops onto each zone in a 6 s loop. */
+.pm3d { transform: perspective(1100px) rotateX(16deg); transform-origin: 50% 100%; }
+.pm-drop { --T: 6s; }
+.pm-ball { transform-box: fill-box; transform-origin: center; fill: #fff; stroke: #0b0d12; stroke-width: 1; filter: drop-shadow(0 2px 2px rgba(0,0,0,.4)); animation: pm-fall var(--T) linear var(--d) infinite backwards; }
+.pm-ring { fill: none; stroke: #fff; stroke-width: 1.5; animation: pm-ripple var(--T) ease-out var(--d) infinite backwards; }
+@keyframes pm-fall {
+  0% { transform: translateY(-70px) scale(1.5); opacity: 0; }
+  1% { opacity: 1; }
+  5% { transform: none; }
+  6.5% { transform: translateY(-8px); }
+  8% { transform: none; opacity: 1; }
+  14%, 100% { transform: none; opacity: 0; }
+}
+@keyframes pm-ripple { 0%, 4.9% { transform: scale(0); opacity: 0; } 5% { transform: scale(.5); opacity: .9; } 13%, 100% { transform: scale(2.6); opacity: 0; } }
+
+/* Ground model (charts/Ground3D.tsx): 9 layers, tilted 62 degrees, one turn in 48 s. */
+.g3d { perspective: 900px; width: 100%; max-width: 340px; aspect-ratio: 1.55; margin: 0 auto; display: grid; place-items: center; overflow: visible; }
+.g3d-tilt { width: 260px; height: 260px; transform: rotateX(62deg); transform-style: preserve-3d; }
+.g3d-spin { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; animation: g3d-turn 48s linear infinite; }
+.g3d svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.g3d-pole { position: absolute; width: 4px; height: 58px; margin: -58px 0 0 -2px; background: linear-gradient(#fff 0 14px, #c9d3e6 14px); transform-origin: 50% 100%; transform: rotateX(-90deg) rotateY(var(--ry, 0deg)); }
+@keyframes g3d-turn { to { transform: rotateZ(360deg); } }
+@media (max-width: 380px) { .g3d-tilt { width: 220px; height: 220px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .w3d-swp, .w3d-ws, .w3d-wg, .w3d-wr, .w3d-we, .g3d-spin { animation: none; }
+  .w3d-wb, .w3d-wsh, .w3d-live .w3d-wr, .w3d-live .w3d-we, .pm-drop { display: none; }
 }

@@ -35,10 +35,10 @@ function MatchupsHome() {
 
 function NotFound() {
   return (
-    <Page className="py-10">
-      <h1 className="display text-[48px] uppercase">Not found</h1>
-      <p className="mt-2 text-muted">This page does not exist.</p>
-      <Link to="/" className="label mt-6 inline-flex h-11 items-center bg-volt px-4 text-[12px] text-ink">Go to the home page</Link>
+    <Page className="py-5 lg:py-8">
+      <h1 className="display text-[34px] uppercase lg:text-[52px]">Not found</h1>
+      <p className="mt-2 text-[15px] text-muted">This page does not exist.</p>
+      <Link to="/" className="btn btn-primary mt-6 inline-flex">Go to the home page</Link>
     </Page>
   )
 }

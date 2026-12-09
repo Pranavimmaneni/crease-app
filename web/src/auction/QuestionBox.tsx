@@ -87,8 +87,8 @@ export default function QuestionBox({ team }: { team: string }) {
 
   const a = result?.answer
   return (
-    <section className="mt-6 bg-surface p-4" aria-labelledby="qbox-title">
-      <h2 id="qbox-title" className="display flex items-center text-[28px] uppercase">
+    <section className="card card-pad mt-4" aria-labelledby="qbox-title">
+      <h2 id="qbox-title" className="label flex items-center text-[12px]">
         Ask about the pool
         <InfoTip label="Ask about the pool">
           One question about the players in the auction. Code checks every player and number in the answer.
@@ -106,28 +106,28 @@ export default function QuestionBox({ team }: { team: string }) {
           onChange={(e) => setQuestion(e.target.value.slice(0, 300))}
           placeholder={EXAMPLES[0]}
           aria-label="Your question about the auction pool"
-          className="h-12 w-full shrink-0 bg-ink px-3 text-[14px] sm:w-auto sm:flex-1"
+          className="field w-full shrink-0 sm:w-auto sm:flex-1"
         />
-        <button type="submit" disabled={question.trim().length < 3 || busy} className="display h-12 bg-volt px-5 text-[22px] text-ink uppercase disabled:opacity-50">
+        <button type="submit" disabled={question.trim().length < 3 || busy} className="btn btn-primary">
           {busy ? 'Checking…' : 'Ask'}
         </button>
       </form>
       <div className="mt-2 flex flex-wrap gap-2">
         {EXAMPLES.map((x) => (
-          <button key={x} type="button" onClick={() => setQuestion(x)} className="border border-line px-2 py-1 text-[12px] text-muted">
+          <button key={x} type="button" onClick={() => setQuestion(x)} className="pill min-h-10 text-[12px] font-semibold text-muted hover:text-fg">
             {x}
           </button>
         ))}
-        {quota?.left != null && <span className="ml-auto text-[12px] text-muted">{quota.left} questions left today</span>}
+        {quota?.left != null && <span className="ml-auto self-center text-[12px] text-muted">{quota.left} questions left today</span>}
       </div>
       {busy && <p className="mt-3 text-[13px] text-muted" aria-live="polite">The AI is reading the pool. This takes up to 90 s.</p>}
       {stop && (
-        <div role="alert" className="mt-3 border border-orange p-3 text-sm text-orange">
+        <div role="alert" className="mt-3 rounded-tile border-l-4 border-warn bg-soft p-3 text-sm text-warn">
           {stop}
         </div>
       )}
       {result?.message && (
-        <div role="status" className="mt-3 border border-amber p-3 text-sm">
+        <div role="status" className="mt-3 rounded-tile border-l-4 border-warn bg-soft p-3 text-sm">
           {result.message}
         </div>
       )}
@@ -136,7 +136,7 @@ export default function QuestionBox({ team }: { team: string }) {
           <p className="text-[15px]">{a.text}</p>
           <ul className="mt-2 space-y-1">
             {a.labels.map((l) => (
-              <li key={l} className="text-[12px] text-amber">
+              <li key={l} className="text-[12px] text-warn">
                 {l}
               </li>
             ))}

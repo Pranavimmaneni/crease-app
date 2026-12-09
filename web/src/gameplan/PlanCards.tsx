@@ -13,12 +13,13 @@ const SECTIONS: { key: string; title: string; types: PlanItem['type'][] }[] = [
   { key: 'threats', title: 'Their threats', types: ['threat'] },
 ]
 
+// The 4 px left line of a card, by kind (left line only; the card keeps its 1 px line).
 const EDGE: Record<PlanItem['type'], string> = {
-  weakness: 'border-purple',
-  threat: 'border-orange',
-  phase: 'border-blue',
-  toss: 'border-green',
-  conditions: 'border-green',
+  weakness: 'border-l-purple',
+  threat: 'border-l-warn',
+  phase: 'border-l-blue',
+  toss: 'border-l-green',
+  conditions: 'border-l-green',
 }
 
 type Names = Map<number, string>
@@ -83,8 +84,8 @@ function ballsLink(it: PlanItem, inputs: InputsEvent, pageIds: Record<string, nu
 }
 
 function SmallTag({ children, tone = 'muted' }: { children: string; tone?: 'muted' | 'amber' | 'volt' }) {
-  const color = tone === 'amber' ? 'border-amber text-amber' : tone === 'volt' ? 'border-volt text-volt' : 'border-line-strong text-muted'
-  return <span className={`label inline-block border px-1.5 py-0.5 text-[9px] ${color}`}>{children}</span>
+  const color = tone === 'amber' ? 'border-dashed border-line-strong text-amber' : tone === 'volt' ? 'border-mark text-volt' : 'border-line-strong text-muted'
+  return <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] leading-none font-bold ${color}`}>{children}</span>
 }
 
 function PhaseRows({ it, who, own }: { it: PlanItem; who: Names; own: Names }) {
@@ -95,7 +96,7 @@ function PhaseRows({ it, who, own }: { it: PlanItem; who: Names; own: Names }) {
         const n = e.numbers
         if (c.family === 'bat') {
           return (
-            <li key={e.cell_id} className="flex justify-between gap-3 border-t border-line pt-1">
+            <li key={e.cell_id} className="flex justify-between gap-3 border-t border-line pt-1.5">
               <span>{(c.playerId !== undefined && who.get(c.playerId)) || 'Batter'}</span>
               <span className="shrink-0 text-muted">
                 SR {n.sr_shrunk} vs {n.expected_sr} · {n.balls} b
@@ -105,7 +106,7 @@ function PhaseRows({ it, who, own }: { it: PlanItem; who: Names; own: Names }) {
         }
         if (c.family === 'own') {
           return (
-            <li key={e.cell_id} className="flex justify-between gap-3 border-t border-line pt-1">
+            <li key={e.cell_id} className="flex justify-between gap-3 border-t border-line pt-1.5">
               <span>Your {(c.playerId !== undefined && own.get(c.playerId)) || 'bowler'}</span>
               <span className="shrink-0 text-muted">
                 Econ {n.economy} vs {n.expected_economy} · {n.balls} b
@@ -136,9 +137,9 @@ function Card({ it, inputs, pageIds, who, own, mixed }: { it: PlanItem; inputs: 
             : 'Conditions'
   const link = ballsLink(it, inputs, pageIds)
   return (
-    <article className={`border-l-4 bg-surface p-4 ${it.no_clear_weakness ? 'border-line-strong' : EDGE[it.type]}`}>
+    <article className={`card h-full border-l-4 p-4 lg:p-5 ${it.no_clear_weakness ? 'border-l-line-strong' : EDGE[it.type]}`}>
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <p className="label text-[10px] text-muted">{kicker}</p>
+        <p className="label text-[11px] text-muted">{kicker}</p>
         <div className="flex flex-wrap gap-1">
           {it.low_sample && <SmallTag tone="amber">Low sample</SmallTag>}
           {mixed && it.text_source !== 'model' && <SmallTag>Code text</SmallTag>}
@@ -154,7 +155,7 @@ function Card({ it, inputs, pageIds, who, own, mixed }: { it: PlanItem; inputs: 
           {fig.extra && <p className="text-[13px] text-muted">{fig.extra}</p>}
         </div>
       )}
-      {sample && <p className="label mt-2 text-[10px] text-muted">{sample}</p>}
+      {sample && <p className="label mt-2 text-[11px] text-muted">{sample}</p>}
       {it.type === 'phase' && <PhaseRows it={it} who={who} own={own} />}
       <p className="mt-3 text-[14px] leading-snug">{it.text}</p>
       {link && (
@@ -166,7 +167,7 @@ function Card({ it, inputs, pageIds, who, own, mixed }: { it: PlanItem; inputs: 
         </div>
       )}
       <details className="mt-2">
-        <summary className="label flex min-h-11 cursor-pointer items-center text-[10px] text-muted">
+        <summary className="label flex min-h-11 cursor-pointer items-center text-[11px] text-muted hover:text-fg">
           Evidence · {it.evidence.length} cell{it.evidence.length === 1 ? '' : 's'}
         </summary>
         <ul className="space-y-2 pb-1 text-[12px]">
@@ -175,7 +176,7 @@ function Card({ it, inputs, pageIds, who, own, mixed }: { it: PlanItem; inputs: 
               <code className="font-mono text-[11px] text-four-blue">{e.cell_id}</code>
               {e.question ? (
                 <p className="text-muted">
-                  <span className="font-semibold text-ink">Asked:</span> {e.question}
+                  <span className="font-semibold text-fg">Asked:</span> {e.question}
                   {e.answer ? <> · {e.answer}</> : null}
                 </p>
               ) : (
@@ -230,8 +231,8 @@ export default function PlanCards({ plan, inputs, pageIds }: { plan: Plan; input
         const items = ordered(plan, inputs, s.types)
         if (!items.length) return null
         return (
-          <div key={s.key} className="mt-6">
-            <h3 className="display text-[24px] uppercase lg:text-[32px]">{s.title}</h3>
+          <div key={s.key} className="mt-8">
+            <h3 className="label text-[12px]">{s.title}</h3>
             <div className="mt-3">
               <ShowMore
                 items={items}

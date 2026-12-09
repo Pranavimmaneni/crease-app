@@ -38,7 +38,7 @@ export default function DevUi() {
   const meta = bar?.usermeta?.crease
   return (
     <Page className="flex flex-col gap-6 py-6">
-      <h1 className="display text-[40px] uppercase">UI kit</h1>
+      <h1 className="display text-[34px] uppercase lg:text-[52px]">UI kit</h1>
       <div className="flex gap-2" role="group" aria-label="Chart theme">
         {(['dark', 'light'] as const).map((m) => (
           <button
@@ -46,7 +46,7 @@ export default function DevUi() {
             type="button"
             aria-pressed={mode === m}
             onClick={() => setMode(m)}
-            className={`label h-11 border px-3 text-[11px] ${mode === m ? 'border-volt bg-volt text-ink' : 'border-line-strong'}`}
+            className="pill min-h-11"
           >
             {m}
           </button>
@@ -63,7 +63,7 @@ export default function DevUi() {
             { value: String(barRows.length), label: 'Bowling types' },
           ]}
           sentence="One sentence that says what the numbers mean. Everything else goes under Details."
-          action={<button type="button" className="label h-11 bg-volt px-4 text-[11px] text-ink">Main action</button>}
+          action={<button type="button" className="btn btn-primary">Main action</button>}
         />
       )}
 
@@ -86,7 +86,7 @@ export default function DevUi() {
           c.spec ? (
             <Chart key={c.kind} spec={c.spec} mode={mode} />
           ) : (
-            <p key={c.kind} role="status" className="border border-dashed border-line-strong p-4 text-sm text-muted">
+            <p key={c.kind} role="status" className="rounded-card border border-dashed border-line-strong p-4 text-sm text-muted">
               No {c.kind} chart: {c.why}
             </p>
           ),
@@ -98,7 +98,7 @@ export default function DevUi() {
           items={barRows}
           className="flex flex-col gap-1"
           render={(r) => (
-            <span className="flex justify-between bg-surface px-3 py-2 text-sm">
+            <span className="flex justify-between rounded-tile bg-soft px-3 py-2 text-sm">
               <span>{String(r.bowling_type)}</span>
               <span className="tabular-nums">{num(r.strike_rate)}</span>
             </span>

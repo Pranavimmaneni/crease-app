@@ -65,7 +65,7 @@ const STATUS: Record<Status, { text: string; cls: string }> = {
   pass: { text: 'Pass', cls: 'bg-green text-white' },
   near: { text: 'Near', cls: 'bg-amber text-ink' },
   miss: { text: 'Miss', cls: 'bg-orange text-ink' },
-  info: { text: 'Compare', cls: 'border border-line-strong' },
+  info: { text: 'Compare', cls: 'border border-line-strong text-fg' },
 }
 
 /** Pass when inside the target; near when within a quarter of it. */
@@ -240,24 +240,24 @@ function Calibration({ r, card, purseTotal }: { r: ProofResult; card: Card | nul
       : undefined // purse spent: the data has the sales, not the purses
   }
   return (
-    <section className="mt-6">
-      <h2 className="display text-[28px] uppercase">Calibration</h2>
-      <p className="max-w-[780px] text-[12px] text-muted">
+    <section className="mt-8">
+      <h2 className="display text-[28px] uppercase lg:text-[34px]">Calibration</h2>
+      <p className="mt-2 max-w-[780px] text-[13px] text-muted">
         The ranges come from the plan. Real 2025 (a mega auction) and real 2026 (a mini auction) are measured with the
         same rules from the real sales. The data has the sales of 2025 and 2026, but not the full player list, the
         unsold players or the purses, so the engine cannot replay those auctions: it is tuned on the 2027 list. Real
         purse spent is not in the data.
       </p>
-      <div className="scroll-x mt-3">
-        <table className="w-full min-w-[620px] text-left text-[13px]">
+      <div className="card card-pad scroll-x mt-3">
+        <table className="w-full min-w-[620px] text-left text-[14px]">
           <thead className="label text-[10px] text-muted">
             <tr>
-              <th className="py-2 pr-3">Number</th>
-              <th className="py-2 pr-3">Range</th>
-              <th className="py-2 pr-3">Real 2025</th>
-              <th className="py-2 pr-3">Real 2026</th>
-              <th className="py-2 pr-3">Mock 2027</th>
-              <th className="py-2 pr-3">Result</th>
+              <th className="py-2.5 pr-3">Number</th>
+              <th className="py-2.5 pr-3 text-right">Range</th>
+              <th className="py-2.5 pr-3 text-right">Real 2025</th>
+              <th className="py-2.5 pr-3 text-right">Real 2026</th>
+              <th className="py-2.5 pr-3 text-right">Mock 2027</th>
+              <th className="py-2.5 pr-3">Result</th>
             </tr>
           </thead>
           <tbody>
@@ -266,13 +266,13 @@ function Calibration({ r, card, purseTotal }: { r: ProofResult; card: Card | nul
               const range = c.fmt === 'pct' ? `${pct(c.lo)} to ${pct(c.hi)}` : `${n2(c.lo)}× to ${n2(c.hi)}×`
               return (
                 <tr key={c.key} className="border-t border-line">
-                  <td className="py-2 pr-3 font-bold">{c.label}</td>
-                  <td className="py-2 pr-3">{range}</td>
-                  <td className="py-2 pr-3">{show(realOf('2025', c.key), c.fmt)}</td>
-                  <td className="py-2 pr-3">{show(realOf('2026', c.key), c.fmt)}</td>
-                  <td className="py-2 pr-3 font-bold">{show(v[c.key], c.fmt)}</td>
-                  <td className="py-2 pr-3">
-                    <span className={`label inline-flex h-6 items-center px-2 text-[10px] ${STATUS[st].cls}`}>{STATUS[st].text}</span>
+                  <td className="py-3 pr-3 font-bold">{c.label}</td>
+                  <td className="py-3 pr-3 text-right">{range}</td>
+                  <td className="py-3 pr-3 text-right">{show(realOf('2025', c.key), c.fmt)}</td>
+                  <td className="py-3 pr-3 text-right">{show(realOf('2026', c.key), c.fmt)}</td>
+                  <td className="py-3 pr-3 text-right font-bold">{show(v[c.key], c.fmt)}</td>
+                  <td className="py-3 pr-3">
+                    <span className={`inline-flex h-6 items-center rounded-pill px-2.5 text-[11px] font-bold ${STATUS[st].cls}`}>{STATUS[st].text}</span>
                   </td>
                 </tr>
               )
@@ -288,27 +288,27 @@ function Checks({ r, card }: { r: ProofResult; card: Card | null }) {
   const list = rows(r, card)
   const counts = list.reduce<Record<Status, number>>((c, x) => ({ ...c, [x.status]: c[x.status] + 1 }), { pass: 0, near: 0, miss: 0, info: 0 })
   return (
-    <section className="mt-6">
+    <section className="mt-8">
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <h2 className="display text-[28px] uppercase">The checks</h2>
+        <h2 className="display text-[28px] uppercase lg:text-[34px]">The checks</h2>
         <p className="text-sm text-muted">
           {counts.pass} pass · {counts.near} near · {counts.miss} miss · {counts.info} to compare only
         </p>
       </div>
-      <ul className="mt-3 divide-y divide-line border-y border-line">
+      <ul className="card mt-3 divide-y divide-line px-[18px] lg:px-[22px]">
         {list.map((x) => (
-          <li key={x.check} className="py-3">
+          <li key={x.check} className="py-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="font-bold">{x.check}</p>
                 <p className="text-[12px] text-muted">{x.how}</p>
               </div>
-              <span className={`label inline-flex h-7 shrink-0 items-center px-2 text-[10px] ${STATUS[x.status].cls}`}>{STATUS[x.status].text}</span>
+              <span className={`inline-flex h-7 shrink-0 items-center rounded-pill px-3 text-[12px] font-bold ${STATUS[x.status].cls}`}>{STATUS[x.status].text}</span>
             </div>
             <dl className="mt-2 grid grid-cols-[1fr_1.4fr_0.8fr] gap-3">
               <div>
                 <dt className="label text-[9px] text-muted">AI auctions</dt>
-                <dd className="display text-[22px] leading-tight">{x.ai}</dd>
+                <dd className="display mt-1 text-[26px] leading-tight">{x.ai}</dd>
                 {x.note && <dd className="text-[11px] text-muted">{x.note}</dd>}
               </div>
               <div>
@@ -335,35 +335,35 @@ function WhoSells({ r, players }: { r: ProofResult; players: Player[] }) {
   const vetCount = players.filter(lapsedVeteran).length
   const vetExpected = players.filter(lapsedVeteran).reduce((s, p) => s + (p.p_sell ?? 1), 0)
   return (
-    <section className="mt-8 grid gap-6 lg:grid-cols-2">
-      <div>
-        <h2 className="display text-[28px] uppercase">Sold most often</h2>
-        <p className="text-[13px] text-muted">Share of the {r.runs} auctions where he was sold, and his median price.</p>
+    <section className="mt-8 grid gap-3.5 lg:grid-cols-2 lg:gap-[18px]">
+      <div className="card card-pad">
+        <h2 className="label text-[12px]">Sold most often</h2>
+        <p className="mt-1 text-[13px] text-muted">Share of the {r.runs} auctions where he was sold, and his median price.</p>
         <ol className="mt-2 text-[13px]">
           {most.map((p) => (
-            <li key={p.id} className="flex justify-between gap-2 border-b border-line py-1">
+            <li key={p.id} className="flex justify-between gap-2 border-t border-line py-2 first:border-t-0">
               <span className="truncate">{p.name}</span>
-              <span className="shrink-0">
+              <span className="shrink-0 tabular-nums">
                 <b>{pct(p.sold / r.runs)}</b> · ₹{med(p.prices).toFixed(2)} cr (P50 {p.p50})
               </span>
             </li>
           ))}
         </ol>
       </div>
-      <div>
-        <h2 className="display text-[28px] uppercase">Lapsed veterans</h2>
-        <p className="text-[13px] text-muted">
+      <div className="card card-pad">
+        <h2 className="label text-[12px]">Lapsed veterans</h2>
+        <p className="mt-1 text-[13px] text-muted">
           The pool has {vetCount} of them. The sell model gives each a chance (market interest); together it expects{' '}
           {vetExpected.toFixed(1)} to be sold. The AI teams buy {n2(r.lapsed_veterans_per_run)} per auction: a team also
           needs his role.
         </p>
         <ol className="mt-2 text-[13px]">
           {vets.map((p) => (
-            <li key={p.id} className="flex justify-between gap-2 border-b border-line py-1">
+            <li key={p.id} className="flex justify-between gap-2 border-t border-line py-2 first:border-t-0">
               <span className="truncate">
                 {p.name} ({p.age?.toFixed(0)}, last IPL {p.ipl_last_season ?? 'never'})
               </span>
-              <span className="shrink-0">
+              <span className="shrink-0 tabular-nums">
                 sold <b>{pct(p.sold / r.runs)}</b> · interest {pct(p.p_sell)}
               </span>
             </li>
@@ -378,20 +378,20 @@ function Models({ card }: { card: Card }) {
   const s = card.sell_model
   const coef = s ? Object.entries(s.coefficients_per_sd).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1])).slice(0, 5) : []
   return (
-    <section className="mt-8 grid gap-4 lg:grid-cols-2">
+    <section className="mt-8 grid items-start gap-3.5 lg:grid-cols-2 lg:gap-[18px]">
       {s && (
-        <div className="bg-surface p-4 text-[13px]">
-          <h2 className="label text-[11px]">Who gets a bid: the sell model</h2>
+        <div className="card card-pad text-[13px]">
+          <h2 className="label text-[12px]">Who gets a bid: the sell model</h2>
           <p className="mt-2 text-muted">
             {s.model}. Trained on {s.train}; tested on {s.test} (not seen in training). Label: sold or not at that auction.
           </p>
           <dl className="mt-3 grid grid-cols-2 gap-3">
-            <div className="border-l-2 border-blue pl-2">
+            <div className="rounded-tile border-l-4 border-mark bg-soft px-3 py-2.5">
               <dt className="label text-[9px] text-muted">AUC (test)</dt>
               <dd className="display text-[24px]">{s.test_auc}</dd>
               <dd className="text-[11px] text-muted">"Played IPL last season": {s.baseline_played_ipl_last_season.auc}</dd>
             </div>
-            <div className="border-l-2 border-blue pl-2">
+            <div className="rounded-tile border-l-4 border-mark bg-soft px-3 py-2.5">
               <dt className="label text-[9px] text-muted">F1 at 0.5 (test)</dt>
               <dd className="display text-[24px]">{s.test_f1_at_0_5}</dd>
               <dd className="text-[11px] text-muted">Baseline {s.baseline_played_ipl_last_season.f1}; plan target 0.60</dd>
@@ -415,13 +415,13 @@ function Models({ card }: { card: Card }) {
           </ul>
         </div>
       )}
-      <div className="bg-surface p-4 text-[13px]">
-        <h2 className="label text-[11px]">How much: the price model</h2>
+      <div className="card card-pad text-[13px]">
+        <h2 className="label text-[12px]">How much: the price model</h2>
         <p className="mt-2 text-muted">
           {card.model}. Trained on {card.train}; tested on {card.test}.
         </p>
         <dl className="mt-3 grid grid-cols-2 gap-3">
-          <div className="border-l-2 border-blue pl-2">
+          <div className="rounded-tile border-l-4 border-mark bg-soft px-3 py-2.5">
             <dt className="label text-[9px] text-muted">Mean error (test)</dt>
             <dd className="display text-[24px]">₹{card.mae_cr} cr</dd>
             <dd className="text-[11px] text-muted">
@@ -429,18 +429,18 @@ function Models({ card }: { card: Card }) {
               {card.baselines.last_price.model_mae_cr_same_rows} cr)
             </dd>
           </div>
-          <div className="border-l-2 border-blue pl-2">
+          <div className="rounded-tile border-l-4 border-mark bg-soft px-3 py-2.5">
             <dt className="label text-[9px] text-muted">Rank correlation (test)</dt>
             <dd className="display text-[24px]">{card.spearman}</dd>
             <dd className="text-[11px] text-muted">Middle error ₹{card.median_ae_cr} cr</dd>
           </div>
-          <div className="border-l-2 border-blue pl-2">
+          <div className="rounded-tile border-l-4 border-mark bg-soft px-3 py-2.5">
             <dt className="label text-[9px] text-muted">Prices inside P10-P90</dt>
             <dd className="display text-[24px]">{pct(card.band_coverage_p10_p90)}</dd>
             <dd className="text-[11px] text-muted">Target 75-85%</dd>
           </div>
           {card.pool_band_width_median && (
-            <div className="border-l-2 border-orange pl-2">
+            <div className="rounded-tile border-l-4 border-warn bg-soft px-3 py-2.5">
               <dt className="label text-[9px] text-muted">Band width (median P90 / P10)</dt>
               <dd className="display text-[24px]">{card.pool_band_width_median}×</dd>
               <dd className="text-[11px] text-muted">Wide: the plan's target of 4× was cut</dd>
@@ -474,9 +474,9 @@ function Limits({ r, card, derived }: { r: ProofResult; card: Card | null; deriv
       'Players on the official list with no match in our data get a price band from the base price only, and a low chance to be sold.',
   ].filter(Boolean) as string[]
   return (
-    <section className="mt-8">
-      <h2 className="display text-[28px] uppercase">What it does not do well</h2>
-      <ul className="mt-2 list-disc space-y-1 pl-5 text-[14px] text-muted">
+    <section className="card card-pad mt-8">
+      <h2 className="label text-[12px]">What it does not do well</h2>
+      <ul className="mt-3 list-disc space-y-1.5 pl-5 text-[14px] text-muted">
         {items.map((x) => (
           <li key={x}>{x}</li>
         ))}
@@ -514,37 +514,37 @@ export default function AuctionProof() {
   const card = state.data.pool.model_card
   return (
     <Page className="py-6">
-      <p className="label text-[11px] text-volt">Mock IPL 2027 auction</p>
-      <h1 className="display mt-2 text-[44px] uppercase lg:text-[80px]">Does the AI work?</h1>
+      <p className="label text-[12px] text-accent-text">Mock IPL 2027 auction</p>
+      <h1 className="display mt-3 text-[34px] uppercase lg:text-[52px]">Does the AI work?</h1>
       <p className="mt-3 max-w-[780px] text-[15px] text-muted">
         Your browser runs {RUNS} auctions with AI teams only, on the pool you play against, with the engine you bid
         against. Each number has a target we set before the test and, where the data has it, the same number for the real
         IPL auctions of 2024-2026. Seeds {seed} to {seed + RUNS - 1}: the same seeds give the same numbers.
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        {state.data.pool.derived && <Tag>{state.data.pool.label}</Tag>}
+        {state.data.pool.derived && <Tag tone="soft">{state.data.pool.label}</Tag>}
         <button
           onClick={() => void run(1 + Math.floor(Math.random() * 1_000_000))}
           disabled={!result}
-          className="label h-11 border border-line-strong px-4 text-[12px] disabled:opacity-40"
+          className="btn btn-secondary"
         >
           Run again with new seeds
         </button>
-        <Link to="/auction" className="label flex h-11 items-center bg-volt px-4 text-[12px] text-ink">
+        <Link to="/auction" className="btn btn-primary">
           Back to the auction
         </Link>
       </div>
 
       {!result ? (
-        <div className="mt-8 bg-surface p-6" role="status">
+        <div className="card card-pad mt-6" role="status">
           <p className="display text-[32px] uppercase">Running auction {done} of {RUNS}</p>
-          <div className="mt-3 h-1.5 bg-line">
-            <div className="h-1.5 bg-volt" style={{ width: `${(100 * done) / RUNS}%` }} />
+          <div className="mt-4 h-1.5 rounded-full bg-soft">
+            <div className="h-1.5 rounded-full bg-mark" style={{ width: `${(100 * done) / RUNS}%` }} />
           </div>
         </div>
       ) : (
         <>
-          <p className="mt-4 text-[12px] text-muted">
+          <p className="mt-4 text-[13px] text-muted">
             {result.runs} auctions in {(result.ms / 1000).toFixed(1)} s · {result.sold_per_run.toFixed(1)} players and ₹
             {result.spend_per_run.toFixed(0)} cr per auction
           </p>

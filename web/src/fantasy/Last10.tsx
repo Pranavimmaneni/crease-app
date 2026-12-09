@@ -51,20 +51,20 @@ export function Last10Panel({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
-  const th = 'label px-2 py-2 text-left text-[10px] font-normal text-muted'
+  const th = 'label px-2 py-2.5 text-left text-[11px] text-muted'
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 lg:items-center" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 lg:items-center lg:p-6" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="last10-title"
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[88vh] w-full overflow-y-auto border-t-4 border-volt bg-ink p-4 lg:max-w-[860px] lg:border-4 lg:p-6"
+        className="max-h-[88vh] w-full overflow-y-auto rounded-t-[16px] border border-line bg-card p-[18px] text-fg shadow-[var(--shadow-card)] lg:max-w-[860px] lg:rounded-hero lg:p-6"
       >
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="label text-[11px] text-volt">Last 10 matches</p>
-            <h2 id="last10-title" className="display text-[30px] uppercase lg:text-[40px]">
+            <p className="label text-[11px] text-accent-text">Last 10 matches</p>
+            <h2 id="last10-title" className="display mt-1 text-[34px] uppercase lg:text-[44px]">
               {data?.player.name ?? 'Player'}
             </h2>
             {data && (
@@ -74,7 +74,7 @@ export function Last10Panel({
               </p>
             )}
           </div>
-          <button ref={closeRef} onClick={onClose} className="label h-11 shrink-0 border border-line-strong px-3 text-[11px]">
+          <button ref={closeRef} onClick={onClose} className="btn btn-secondary min-h-11 shrink-0 px-4 text-sm">
             Close
           </button>
         </div>
@@ -82,7 +82,7 @@ export function Last10Panel({
         {error && <ErrorBox message={error} />}
         {data && (
           <>
-            {data.note && <p className="mt-3 text-sm text-orange">{data.note}</p>}
+            {data.note && <p className="mt-3 text-sm text-warn">{data.note}</p>}
             {data.matches.length === 0 ? (
               <p className="mt-4 text-sm text-muted">No match for this player in our data before {dayDate(data.as_of)}.</p>
             ) : (
@@ -91,7 +91,7 @@ export function Last10Panel({
               {data.charts?.last10 && <Chart spec={data.charts.last10} className="mt-3" />}
               <Details summary="Match by match" count={data.matches.length} open={!data.charts?.last10}>
               <div className="scroll-x -mx-4 lg:mx-0">
-                <table className="w-full min-w-[640px] border-collapse text-sm">
+                <table className="w-full min-w-[640px] border-collapse text-[14px]">
                   <thead className="border-b border-line">
                     <tr>
                       <th className={`${th} pl-4 lg:pl-2`}>Date</th>
@@ -105,18 +105,18 @@ export function Last10Panel({
                   </thead>
                   <tbody>
                     {data.matches.map((m) => (
-                      <tr key={m.match_id} className="border-b border-line">
-                        <td className="py-2 pr-2 pl-4 text-xs whitespace-nowrap lg:pl-2">{m.match_date}</td>
+                      <tr key={m.match_id} className="border-t border-line">
+                        <td className="py-2.5 pr-2 pl-4 text-[13px] whitespace-nowrap tabular-nums lg:pl-2">{m.match_date}</td>
                         <td className="px-2 text-xs">
-                          <span className="label text-[10px] text-volt">{m.competition ?? ''}</span> v {m.opponent ?? DASH}
+                          <span className="label text-[10px] text-accent-text">{m.competition ?? ''}</span> v {m.opponent ?? DASH}
                         </td>
                         <td className="px-2">
                           <RoleBadge role={m.role} />
                         </td>
-                        <td className="px-2 font-mono text-xs whitespace-nowrap">{bat(m)}</td>
-                        <td className="px-2 font-mono text-xs whitespace-nowrap">{bowl(m)}</td>
+                        <td className="px-2 text-[13px] whitespace-nowrap tabular-nums">{bat(m)}</td>
+                        <td className="px-2 text-[13px] whitespace-nowrap tabular-nums">{bowl(m)}</td>
                         <td className="px-2 text-xs">{field(m)}</td>
-                        <td className="px-2 text-right font-semibold">{m.total}</td>
+                        <td className="px-2 text-right font-bold tabular-nums">{m.total}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -132,7 +132,7 @@ export function Last10Panel({
             {signedIn && data.player.player_id !== null && (
               <Link
                 to={askLink(data.player.name, data.opponent)}
-                className="label mt-4 inline-flex h-11 items-center bg-blue px-4 text-[11px] text-white hover:bg-purple"
+                className="btn mt-4 bg-blue text-white hover:bg-[#1d46d6]"
               >
                 Ask about this
               </Link>

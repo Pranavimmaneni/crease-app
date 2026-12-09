@@ -6,7 +6,7 @@ const ROLE_BG: Record<Role, string> = {
   WK: 'bg-purple text-white',
   BAT: 'bg-blue text-white',
   AR: 'bg-green text-white',
-  BOWL: 'bg-orange text-ink',
+  BOWL: 'bg-[#c2500f] text-white', // spec v2 mockup 10: burnt orange, white text passes 4.5:1
 }
 
 export const ROLE_ORDER: Role[] = ['WK', 'BAT', 'AR', 'BOWL']
@@ -14,7 +14,7 @@ export const ROLE_ORDER: Role[] = ['WK', 'BAT', 'AR', 'BOWL']
 export function RoleBadge({ role, rule }: { role: Role | null; rule?: string }) {
   if (!role) return <span className="text-xs text-muted">{DASH}</span>
   return (
-    <span title={rule} className={`label inline-block px-1.5 py-0.5 text-[10px] ${ROLE_BG[role]}`}>
+    <span title={rule} className={`inline-block rounded-cell px-[7px] py-0.5 text-[10px] font-extrabold ${ROLE_BG[role]}`}>
       {role}
     </span>
   )
@@ -24,7 +24,7 @@ export function CaptainBadge({ kind }: { kind: 'C' | 'VC' }) {
   return (
     <span
       aria-label={kind === 'C' ? 'Captain' : 'Vice-captain'}
-      className={`label inline-flex h-5 min-w-5 items-center justify-center px-1 text-[10px] ${kind === 'C' ? 'bg-volt text-ink' : 'bg-paper text-ink'}`}
+      className={`inline-flex h-5 min-w-5 items-center justify-center rounded-[4px] px-1 text-[10px] font-extrabold ${kind === 'C' ? 'bg-volt text-ink' : 'bg-paper text-ink'}`}
     >
       {kind}
     </span>

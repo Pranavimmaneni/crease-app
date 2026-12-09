@@ -41,16 +41,21 @@ export function AskForm({ initial = '', compact = false }: { initial?: string; c
   }
   return (
     <div>
-      <form onSubmit={submit} className="flex h-14 max-w-[680px]" role="search" aria-label="Ask a question">
+      <form
+        onSubmit={submit}
+        className="flex min-h-[60px] items-center gap-2 rounded-card border border-line bg-card p-1.5 pl-4 text-fg shadow-[var(--shadow-card)]"
+        role="search"
+        aria-label="Ask a question"
+      >
         <input
           value={text}
           onChange={(e) => setText(e.target.value)}
           maxLength={300}
           placeholder="Who scores fastest at the death?"
           aria-label="Ask a cricket question"
-          className="min-w-0 flex-1 bg-white px-4 text-[15px] text-ink placeholder:text-[#6b7280] focus:outline-none"
+          className="h-12 min-w-0 flex-1 bg-transparent text-[16px] text-fg placeholder:text-muted focus:outline-none"
         />
-        <button type="submit" className="display w-24 bg-volt text-[22px] text-ink uppercase lg:w-28 lg:text-[26px]">
+        <button type="submit" className="btn btn-primary shrink-0 px-6 text-[16px]">
           Ask
         </button>
       </form>
@@ -60,7 +65,7 @@ export function AskForm({ initial = '', compact = false }: { initial?: string; c
             <button
               key={chip}
               onClick={() => go(chip)}
-              className="min-h-11 border border-line-strong px-3 text-[13px] font-semibold text-paper hover:border-paper"
+              className="pill min-h-11 hover:bg-soft"
             >
               {chip}
             </button>
@@ -165,7 +170,7 @@ function ModeChips({ result }: { result: AskResult }) {
           <button
             key={c}
             onClick={() => navigate(askUrl(result.question, c))}
-            className="min-h-11 border border-line-strong px-3 text-[13px] font-semibold hover:border-paper"
+            className="pill min-h-11 hover:bg-soft"
           >
             {MODE_LABEL[c]}
           </button>
@@ -257,7 +262,7 @@ function Answer({ result }: { result: AskAnswer }) {
     </div>
   )
   return (
-    <Page className="py-4 lg:py-8">
+    <Page className="pt-1 pb-8 lg:pb-10">
       <h1 className="sr-only">{result.title || result.question}</h1>
       <SummaryCard
         tone="blue"
@@ -266,7 +271,7 @@ function Answer({ result }: { result: AskAnswer }) {
         sentence={cardSentence || undefined}
         badges={<AnswerBadges result={result} ballsShown={ballsShown} />}
         action={
-          <button onClick={copy} className="display h-12 bg-white px-5 text-[20px] text-ink uppercase">
+          <button onClick={copy} className="btn btn-hero">
             {copied ? 'Link copied' : 'Copy link'}
           </button>
         }
@@ -305,7 +310,7 @@ function Answer({ result }: { result: AskAnswer }) {
               render={(c) => (
                 <>
                   {c.url ? (
-                    <a href={c.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-volt">
+                    <a href={c.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-volt">
                       {c.label}
                     </a>
                   ) : (
@@ -320,13 +325,13 @@ function Answer({ result }: { result: AskAnswer }) {
         {result.sql && (
           <Details summary="How we got this">
             <p className="text-xs text-muted">Ran as crease_ask (read-only) in {result.ms} ms</p>
-            <pre className="scroll-x mt-2 bg-black p-4 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-paper">
+            <pre className="dark scroll-x mt-2 rounded-tile bg-ink p-4 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-fg">
               {result.sql}
             </pre>
             {result.balls_sql && (
               <>
                 <p className="label mt-3 text-[10px] text-muted">Analyst: the SQL behind the sample</p>
-                <pre className="scroll-x mt-2 bg-black p-4 font-mono text-[12px] whitespace-pre-wrap text-paper">{result.balls_sql}</pre>
+                <pre className="dark scroll-x mt-2 rounded-tile bg-ink p-4 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-fg">{result.balls_sql}</pre>
               </>
             )}
             {actions}
@@ -371,7 +376,7 @@ export default function Ask() {
   }, [asking, question, mode, refresh, visit])
   return (
     <>
-      <Page className="py-4">
+      <Page className="pt-4 pb-3 lg:pt-6">
         {!(asking && result) && <h1 className="sr-only">Ask a cricket question</h1>}
         <AskForm initial={question || draft} compact />
       </Page>
@@ -387,17 +392,17 @@ export default function Ask() {
       {asking && !result && !error && <Loading label="Asking" />}
       {asking && error && (
         <Page>
-          <div role="alert" className="border border-orange p-4 text-sm text-orange">Ask is not answering right now ({error}). Try again soon.</div>
+          <div role="alert" className="card my-6 border-l-4 border-l-red p-4 text-sm text-fg">Ask is not answering right now ({error}). Try again soon.</div>
         </Page>
       )}
       {asking && result && (result.status === 'ok' || result.status === 'no_rows') && <Answer result={result} />}
       {asking && result && !['ok', 'no_rows'].includes(result.status) && (
         <Page className="py-6">
-          <div role="status" className="bg-surface p-5">
+          <div role="status" className="hero hero-soft p-[18px] lg:p-[22px]">
             <p className="label text-[11px] text-volt">
               {result.status === 'sign_in' ? 'Sign in to ask' : result.status === 'quota' ? 'No new questions left today' : result.status === 'cap' ? 'Model budget used up today' : 'No answer'}
             </p>
-            <p className="mt-2 text-[17px]">{result.message || 'Ask could not answer this one.'}</p>
+            <p className="mt-2 max-w-[60ch] text-[17px] leading-snug font-semibold">{result.message || 'Ask could not answer this one.'}</p>
             <ModeChips result={result} />
             {result.status === 'cap' && <p className="mt-3 text-sm text-muted">Try a popular question: {CHIPS.join(', ')}.</p>}
             {result.status === 'sign_in' && (
@@ -405,13 +410,13 @@ export default function Ask() {
                 <div className="mt-4 flex flex-wrap gap-2">
                   <Link
                     to={`/signin?next=${encodeURIComponent(`/ask?q=${encodeURIComponent(question)}`)}`}
-                    className="display flex h-12 items-center bg-volt px-5 text-[22px] text-ink uppercase"
+                    className="btn btn-primary"
                   >
                     Sign in
                   </Link>
                   <Link
                     to={`/signup?next=${encodeURIComponent(`/ask?q=${encodeURIComponent(question)}`)}`}
-                    className="label flex h-12 items-center border border-line-strong px-4 text-[12px] hover:border-paper"
+                    className="flex min-h-12 items-center px-2 text-[14px] font-bold underline underline-offset-4"
                   >
                     Create a free account
                   </Link>

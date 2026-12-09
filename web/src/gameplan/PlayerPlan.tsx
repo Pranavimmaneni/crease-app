@@ -26,7 +26,7 @@ const EXAMPLE: PlayerPlanRequest & { label: string } = {
   venue: '77',
   date: '2026-12-22',
 }
-const field = 'h-12 w-full bg-white px-3 text-[15px] text-ink disabled:opacity-60'
+const field = 'field disabled:opacity-60'
 
 function shortDate(iso: string): string {
   return new Date(`${iso}T12:00:00`).toLocaleDateString('en-GB', {
@@ -47,8 +47,8 @@ function PlayerPicker({ value, onPick, disabled }: { value: PlayerPlanRequest; o
   const result = useApi<SearchResult>(q.length >= 2 ? `/api/search${query({}, { q })}` : null)
   const players = q.length >= 2 ? (result.data?.players ?? []).slice(0, 6) : []
   return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor="pp-player" className="label text-[10px] text-muted">
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor="pp-player" className="label text-[11px] text-muted">
         Batter {value.player_name && <span className="normal-case text-volt">· {value.player_name}</span>}
       </label>
       <input
@@ -62,7 +62,7 @@ function PlayerPicker({ value, onPick, disabled }: { value: PlayerPlanRequest; o
         autoComplete="off"
       />
       {players.length > 0 && (
-        <ul className="flex flex-col gap-1" aria-label="Players">
+        <ul className="card overflow-hidden p-1" aria-label="Players">
           {players.map((p) => (
             <li key={p.player_id}>
               <button
@@ -71,7 +71,7 @@ function PlayerPicker({ value, onPick, disabled }: { value: PlayerPlanRequest; o
                   onPick(String(p.player_id), p.full_name)
                   setText('')
                 }}
-                className="flex min-h-12 w-full items-center justify-between gap-3 bg-surface px-3 py-2 text-left hover:bg-line"
+                className="flex min-h-12 w-full items-center justify-between gap-3 rounded-tile px-3 py-2 text-left hover:bg-soft"
               >
                 <span className="font-semibold">{p.full_name}</span>
                 <span className="text-right text-xs text-muted">
@@ -220,12 +220,12 @@ export default function PlayerPlan({
 
   return (
     <div>
-      <form onSubmit={submit} className="mt-4" aria-describedby="pp-quota">
+      <form onSubmit={submit} className="card card-pad mt-6" aria-describedby="pp-quota">
         <div className="grid gap-3 lg:grid-cols-2">
           <PlayerPicker value={form} disabled={busy} onPick={(id, name) => setForm((f) => ({ ...f, player_id: id, player_name: name }))} />
           {fixtures.length > 0 && (
-            <label htmlFor="pp-fixture" className="flex flex-col gap-1">
-              <span className="label text-[10px] text-muted">Fixture (optional)</span>
+            <label htmlFor="pp-fixture" className="flex flex-col gap-1.5">
+              <span className="label text-[11px] text-muted">Fixture (optional)</span>
               <select
                 id="pp-fixture"
                 value={fixtureValue}
@@ -252,8 +252,8 @@ export default function PlayerPlan({
           )}
         </div>
         <div className="mt-3 grid gap-3 sm:grid-cols-3">
-          <label htmlFor="pp-opp" className="flex flex-col gap-1">
-            <span className="label text-[10px] text-muted">Bowling side</span>
+          <label htmlFor="pp-opp" className="flex flex-col gap-1.5">
+            <span className="label text-[11px] text-muted">Bowling side</span>
             <select
               id="pp-opp"
               value={form.opponent}
@@ -270,8 +270,8 @@ export default function PlayerPlan({
               ))}
             </select>
           </label>
-          <label htmlFor="pp-venue" className="flex flex-col gap-1">
-            <span className="label text-[10px] text-muted">Venue</span>
+          <label htmlFor="pp-venue" className="flex flex-col gap-1.5">
+            <span className="label text-[11px] text-muted">Venue</span>
             <select
               id="pp-venue"
               value={form.venue}
@@ -289,8 +289,8 @@ export default function PlayerPlan({
               ))}
             </select>
           </label>
-          <label htmlFor="pp-date" className="flex flex-col gap-1">
-            <span className="label text-[10px] text-muted">Match date</span>
+          <label htmlFor="pp-date" className="flex flex-col gap-1.5">
+            <span className="label text-[11px] text-muted">Match date</span>
             <input
               id="pp-date"
               type="date"
@@ -302,8 +302,8 @@ export default function PlayerPlan({
             />
           </label>
         </div>
-        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-          <button disabled={busy || !ready} className="display h-12 bg-volt px-6 text-[22px] text-ink uppercase disabled:opacity-50">
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+          <button disabled={busy || !ready} className="btn btn-primary">
             {busy ? 'Working' : noneLeft ? 'Make data pack' : 'Make plan'}
           </button>
           {!noneLeft && (
@@ -312,7 +312,7 @@ export default function PlayerPlan({
               disabled={busy || !ready}
               onClick={() => run(true)}
               title="Free: the data pack does not use a plan."
-              className="display h-12 border border-line-strong px-5 text-[20px] uppercase disabled:opacity-50"
+              className="btn btn-secondary"
             >
               Data pack only
             </button>
@@ -324,7 +324,7 @@ export default function PlayerPlan({
         {!form.player_id && (
         <div className="mt-2 flex flex-wrap items-center gap-x-3 text-xs text-muted">
           <span>Try:</span>
-          <button type="button" disabled={busy} onClick={() => setForm(EXAMPLE)} className="min-h-11 underline">
+          <button type="button" disabled={busy} onClick={() => setForm(EXAMPLE)} className="min-h-11 text-left underline underline-offset-2 hover:text-fg">
             {EXAMPLE.label}
           </button>
         </div>
@@ -334,12 +334,12 @@ export default function PlayerPlan({
       {stop?.kind === 'quota' && <QuotaNotice limit={quota?.limit ?? null} onDataOnly={() => run(true)} />}
       {stop?.kind === 'request' && <RequestNotice status={stop.status} message={stop.message} />}
       {failed && (
-        <div role="alert" className="mt-4 border border-orange p-4 text-sm text-orange">
+        <div role="alert" className="card mt-4 border-l-4 border-l-red p-4 text-sm text-fg">
           {failed.message}
         </div>
       )}
       {busy && !pack && !stop && (
-        <p role="status" className="mt-4 bg-surface p-3 text-sm text-muted">
+        <p role="status" className="card mt-4 p-4 text-sm text-muted">
           Reading the data (about 1 s)…
         </p>
       )}

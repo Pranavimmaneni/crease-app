@@ -35,8 +35,8 @@ export function AdminXi({ data, onSaved }: { data: FantasyDefault; onSaved: () =
     }
   }
   return (
-    <details className="mt-6 border border-line-strong p-4">
-      <summary className="label cursor-pointer text-[11px] text-volt">Admin: confirmed XI</summary>
+    <details className="card mt-6 px-4 lg:px-[22px]">
+      <summary className="label flex min-h-12 cursor-pointer items-center text-[11px] text-volt">Admin: confirmed XI</summary>
       <p className="mt-2 text-xs text-muted">
         Tick the 11 players of each team after the toss. Players with no player id cannot be ticked; a team with such a player can have fewer.
       </p>
@@ -51,13 +51,13 @@ export function AdminXi({ data, onSaved }: { data: FantasyDefault; onSaved: () =
                 .filter((p) => p.side === side)
                 .map((p, i) => (
                   <li key={p.player_id ?? `none-${i}`}>
-                    <label className={`flex min-h-9 items-center gap-2 text-sm ${p.player_id === null ? 'text-muted' : ''}`}>
+                    <label className={`flex min-h-11 items-center gap-2 text-sm ${p.player_id === null ? 'text-muted' : ''}`}>
                       <input
                         type="checkbox"
                         disabled={p.player_id === null}
                         checked={p.player_id !== null && picked.has(p.player_id)}
                         onChange={() => p.player_id !== null && toggle(p.player_id)}
-                        className="h-5 w-5"
+                        className="h-5 w-5 accent-blue"
                       />
                       {p.name} <span className="text-xs text-muted">{p.role ?? ''}</span>
                     </label>
@@ -67,13 +67,13 @@ export function AdminXi({ data, onSaved }: { data: FantasyDefault; onSaved: () =
           </fieldset>
         ))}
       </div>
-      <div className="mt-3 flex flex-wrap gap-2">
+      <div className="mt-3 flex flex-wrap gap-2 pb-4">
         <button
           disabled={busy}
           onClick={() =>
             send('/api/fantasy/admin/confirmed-xi', { fixture_id: fx.fixture_id, team1: idsOf('team1'), team2: idsOf('team2') }, 'Saved. The team now uses the confirmed XIs.')
           }
-          className="label h-11 bg-volt px-4 text-[11px] text-ink disabled:opacity-50"
+          className="btn btn-primary"
         >
           Save confirmed XI
         </button>
@@ -81,14 +81,14 @@ export function AdminXi({ data, onSaved }: { data: FantasyDefault; onSaved: () =
           <button
             disabled={busy}
             onClick={() => send('/api/fantasy/admin/confirmed-xi/clear', { fixture_id: fx.fixture_id }, 'Removed. The team uses the squads again.')}
-            className="label h-11 border border-line-strong px-4 text-[11px] disabled:opacity-50"
+            className="btn btn-secondary"
           >
             Remove confirmed XI
           </button>
         )}
       </div>
       {message && (
-        <p role={message.ok ? 'status' : 'alert'} className={`mt-2 text-sm ${message.ok ? 'text-green' : 'text-orange'}`}>
+        <p role={message.ok ? 'status' : 'alert'} className={`mb-4 rounded-tile bg-soft p-3 text-sm ${message.ok ? 'text-fg' : 'text-warn'}`}>
           {message.text}
         </p>
       )}

@@ -1,4 +1,4 @@
-// Admin (F9): data health and the Ask review queue. Look: docs/mockups/DesktopAdmin.png (light page).
+// Admin (F9): data health and the Ask review queue. Spotlight look (spec v2): follows the dark or light theme.
 // Question text and SQL come from users and the model: React renders them as plain text, never HTML.
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
@@ -14,46 +14,55 @@ import {
 } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { num, nyTime, plural } from '../lib/format'
+import { Logo } from '../components/Layout'
 import { AdminAuction, AdminCoverage, AdminEvals, AdminSettings, AdminUsers } from './AdminOps'
 import { Details } from '../ui'
+
+// Spotlight look (spec v2 section 6): theme colours, cards and the table style. The sections keep their order.
+const MUTED = 'text-muted'
+const RULE = 'border-line'
+const NAV = 'flex min-h-11 items-center rounded-btn px-3 text-[13px] font-bold text-muted hover:bg-soft hover:text-fg'
+const FIELD = 'field mt-2 h-[50px] text-[16px]'
 
 function Shell({ children }: { children: ReactNode }) {
   const { signOut } = useAuth()
   const navigate = useNavigate()
   return (
-    <div className="min-h-screen bg-white text-ink">
-      <header className="bg-ink text-paper">
-        <div className="mx-auto flex min-h-16 w-full max-w-[1440px] flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2 lg:px-[76px]">
-          <Link to="/" aria-label="Crease home" className="inline-block -skew-x-12 bg-white px-3 py-1">
-            <span className="display block skew-x-12 text-[22px] text-ink uppercase">Crease</span>
-          </Link>
+    <div className="min-h-screen bg-bg text-fg">
+      <header className="border-b border-line bg-card">
+        <div className="mx-auto flex min-h-16 w-full max-w-[1440px] flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2 lg:px-8">
+          <Logo />
           <nav aria-label="Admin" className="flex flex-wrap items-center gap-1">
-            <a href="#health" className="label flex min-h-11 items-center px-3 text-[12px] hover:text-volt">Data health</a>
-            <a href="#review" className="label flex min-h-11 items-center px-3 text-[12px] hover:text-volt">Ask review</a>
-            <a href="#coverage" className="label flex min-h-11 items-center px-3 text-[12px] hover:text-volt">Coverage</a>             <a href="#users" className="label flex min-h-11 items-center px-3 text-[12px] hover:text-volt">Users</a>             <a href="#settings" className="label flex min-h-11 items-center px-3 text-[12px] hover:text-volt">Quotas and cap</a>             <a href="#evals" className="label flex min-h-11 items-center px-3 text-[12px] hover:text-volt">Evals</a>             <a href="#auction" className="label flex min-h-11 items-center px-3 text-[12px] hover:text-volt">Auction</a>
-            <Link to="/" className="label flex min-h-11 items-center px-3 text-[12px] hover:text-volt">View site</Link>
+            <a href="#health" className={NAV}>Data health</a>
+            <a href="#review" className={NAV}>Ask review</a>
+            <a href="#coverage" className={NAV}>Coverage</a>
+            <a href="#users" className={NAV}>Users</a>
+            <a href="#settings" className={NAV}>Quotas and cap</a>
+            <a href="#evals" className={NAV}>Evals</a>
+            <a href="#auction" className={NAV}>Auction</a>
+            <Link to="/" className={NAV}>View site</Link>
           </nav>
           <button
             onClick={async () => {
               navigate('/', { replace: true }) // leave first, so this page does not send you to sign-in
               await signOut()
             }}
-            className="ml-auto min-h-11 border border-line-strong px-4 text-sm font-semibold hover:border-paper"
+            className="btn btn-secondary ml-auto min-h-11 text-sm"
           >
             Sign out
           </button>
         </div>
       </header>
-      <main id="main" className="mx-auto w-full max-w-[1440px] px-4 pb-20 lg:px-[120px]">{children}</main>
+      <main id="main" className="mx-auto w-full max-w-[1384px] px-4 pb-20 lg:px-8">{children}</main>
     </div>
   )
 }
 
 function Heading({ step, children, id }: { step: string; children: ReactNode; id: string }) {
   return (
-    <div id={id} className="scroll-mt-4 border-b-4 border-ink pt-10 pb-4">
-      <p className="label text-[12px]">Admin · {step}</p>
-      <h1 className="display mt-2 text-[48px] uppercase lg:text-[72px]">{children}</h1>
+    <div id={id} className="scroll-mt-4 border-b border-line pt-10 pb-4">
+      <p className="label text-[12px] text-muted">Admin · {step}</p>
+      <h1 className="display mt-2 text-[34px] uppercase lg:text-[52px]">{children}</h1>
     </div>
   )
 }
@@ -62,10 +71,10 @@ const TILE_TOP = { blue: 'border-t-blue', green: 'border-t-green', orange: 'bord
 
 function Tile({ label, value, note, top }: { label: string; value: string; note: string; top: keyof typeof TILE_TOP }) {
   return (
-    <div className={`border-2 border-t-8 border-ink p-5 ${TILE_TOP[top]}`}>
+    <div className={`card border-t-4 p-[18px] lg:p-[22px] ${TILE_TOP[top]}`}>
       <p className="label text-[11px]">{label}</p>
       <p className="display mt-3 text-[48px] lg:text-[44px] xl:text-[56px]">{value}</p>
-      <p className="mt-2 text-[13px] text-[#4b5260]">{note}</p>
+      <p className={`mt-2 text-[13px] ${MUTED}`}>{note}</p>
     </div>
   )
 }
@@ -76,8 +85,8 @@ function DataHealth() {
   useEffect(() => {
     getFresh<Health>('/api/admin/health').then(setHealth).catch((e: Error) => setError(e.message))
   }, [])
-  if (error) return <p role="alert" className="mt-6 border border-red p-4 text-red">Data health did not load: {error}</p>
-  if (!health) return <p className="mt-6 text-[#4b5260]">Counting balls…</p>
+  if (error) return <p role="alert" className="card mt-6 border-l-4 border-l-red p-4 text-fg">Data health did not load: {error}</p>
+  if (!health) return <p className={`mt-6 ${MUTED}`}>Counting balls…</p>
   const { total, checks } = health
   const passed = checks.filter((c) => c.result === 'PASS').length
   const noLocation = health.by_competition.filter((c) => c.with_location === 0).map((c) => c.comp)
@@ -96,12 +105,12 @@ function DataHealth() {
       </div>
 
       <div className="mt-12 flex flex-wrap items-end justify-between gap-2">
-        <h2 className="display text-[30px] uppercase lg:text-[40px]">Balls by competition</h2>
-        <p className="text-[13px] text-[#4b5260]">From deliveries · location from cricreadR</p>
+        <h2 className="display text-[24px] uppercase lg:text-[30px]">Balls by competition</h2>
+        <p className={`text-[13px] ${MUTED}`}>From deliveries · location from cricreadR</p>
       </div>
-      <div className="scroll-x mt-3">
-        <table className="w-full min-w-[640px] text-left text-sm">
-          <thead className="label bg-ink text-[11px] text-white">
+      <div className="card scroll-x mt-3">
+        <table className="w-full min-w-[640px] text-left text-[14px]">
+          <thead className="label border-b border-line text-[11px] text-muted">
             <tr>
               <th className="px-3 py-3">Competition</th>
               <th className="px-3 py-3 text-right">Matches</th>
@@ -111,7 +120,7 @@ function DataHealth() {
           </thead>
           <tbody>
             {health.by_competition.map((c) => (
-              <tr key={c.comp} className="border-b border-[#e3e5ea]">
+              <tr key={c.comp} className={`border-b ${RULE} last:border-b-0`}>
                 <td className="px-3 py-3 font-semibold">{c.name}</td>
                 <td className="px-3 py-3 text-right tabular-nums">{num(c.matches)}</td>
                 <td className="px-3 py-3 text-right tabular-nums">{num(c.balls)}</td>
@@ -124,34 +133,34 @@ function DataHealth() {
         </table>
       </div>
 
-      <details className="mt-6 border-2 border-ink">
-        <summary className="label min-h-11 cursor-pointer px-4 py-3 text-[12px]">The {checks.length} checks from the last load</summary>
-        <ol className="divide-y divide-[#e3e5ea] border-t-2 border-ink">
+      <details className="card mt-6">
+        <summary className="label flex min-h-12 cursor-pointer items-center px-4 py-3 text-[12px] lg:px-[22px]">The {checks.length} checks from the last load</summary>
+        <ol className="divide-y divide-line border-t border-line">
           {checks.map((c) => (
-            <li key={c.check_no} className="flex flex-wrap gap-x-3 px-4 py-2 text-sm">
-              <span className={`label text-[11px] ${c.result === 'PASS' ? 'text-green' : 'text-red'}`}>{c.result}</span>
+            <li key={c.check_no} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm lg:px-[22px]">
+              <span className={`label rounded-full px-2 py-0.5 text-[10px] text-white ${c.result === 'PASS' ? 'bg-green' : 'bg-red'}`}>{c.result}</span>
               <span>{c.check_no}. {c.name}</span>
-              {c.detail && <span className="text-[#4b5260]">({c.detail})</span>}
+              {c.detail && <span className={MUTED}>({c.detail})</span>}
             </li>
           ))}
         </ol>
       </details>
 
-      <section className="mt-8 bg-[#f1f2f4] p-4 lg:p-6">
+      <section className="card mt-8 p-[18px] lg:p-[22px]">
         <div className="flex flex-wrap items-center gap-4">
-          <h2 className="display text-[30px] uppercase">Data loads</h2>
-          <p className="flex-1 text-[13px] text-[#4b5260]">
+          <h2 className="display text-[24px] uppercase lg:text-[30px]">Data loads</h2>
+          <p className={`flex-1 text-[13px] ${MUTED}`}>
             Loads run from the command line (db/load.py), not from this page.
           </p>
         </div>
         <ul className="mt-4 space-y-2">
           {health.runs.map((run) => (
-            <li key={run.run_id} className="flex flex-wrap items-center gap-x-6 gap-y-1 bg-white px-4 py-3 text-sm">
+            <li key={run.run_id} className="flex flex-wrap items-center gap-x-6 gap-y-1 rounded-tile bg-soft px-4 py-3 text-sm">
               <span className="font-bold">{nyTime(run.started_at)}</span>
               <span className="flex-1">{run.source}</span>
               <span>{num(run.matches_added)} matches</span>
               <span>{num(run.deliveries_added)} balls</span>
-              <span className={`label px-2 py-1 text-[11px] ${run.status === 'pass' ? 'bg-volt' : 'bg-red text-white'}`}>
+              <span className={`label rounded-full px-2.5 py-1 text-[10px] ${run.status === 'pass' ? 'bg-volt text-ink' : 'bg-red text-white'}`}>
                 {run.status === 'pass' ? 'Pass' : run.status === 'fail' ? 'Fail' : 'Running'}
               </span>
             </li>
@@ -179,32 +188,30 @@ function StatusTag({ item }: { item: ReviewItem }) {
       : item.status === 'time_limit'
         ? ['Time limit', 'bg-red text-white']
         : item.status === 'refused'
-          ? ['Refused', 'bg-[#4b5260] text-white']
+          ? ['Refused', 'bg-[#5c6170] text-white']
           : ['Failed', 'bg-red text-white']
   return (
-    <span className={`label inline-block -skew-x-12 px-3 py-1 text-[11px] ${style}`}>
-      <span className="inline-block skew-x-12">{text}</span>
-    </span>
+    <span className={`label inline-block rounded-full px-3 py-1 text-[10px] ${style}`}>{text}</span>
   )
 }
 
 function ResultPreview({ test }: { test: SqlTest }) {
   if (test.status === 'no_rows') return <p className="mt-3 text-sm">The SQL ran and returned no rows.</p>
   return (
-    <div className="scroll-x mt-3 max-h-80 overflow-y-auto border border-[#e3e5ea]">
+    <div className="scroll-x mt-3 max-h-80 overflow-y-auto rounded-tile border border-line">
       <table className="w-full text-left text-xs">
-        <thead className="sticky top-0 bg-ink text-white">
+        <thead className="sticky top-0 bg-soft text-fg">
           <tr>{test.columns.map((c) => <th key={c} className="px-2 py-2 font-mono">{c}</th>)}</tr>
         </thead>
         <tbody>
           {test.rows.map((row, i) => (
-            <tr key={i} className="border-t border-[#e3e5ea]">
+            <tr key={i} className={`border-t ${RULE}`}>
               {row.map((v, j) => <td key={j} className="px-2 py-1.5 font-mono">{v === null ? '–' : String(v)}</td>)}
             </tr>
           ))}
         </tbody>
       </table>
-      <p className="px-2 py-1 text-xs text-[#4b5260]">
+      <p className={`px-2 py-1 text-xs ${MUTED}`}>
         {plural(test.row_count, 'row')} in {test.ms} ms{test.row_count > test.rows.length ? ` · first ${test.rows.length} shown` : ''}
       </p>
     </div>
@@ -256,10 +263,10 @@ function ReviewCard({ item, onDone }: { item: ReviewItem; onDone: (message: stri
     })
 
   return (
-    <li className="border-2 border-ink p-4 lg:p-5">
+    <li className="card p-[18px] lg:p-[22px]">
       <div className="flex flex-col gap-4 lg:flex-row">
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2 text-[13px] text-[#4b5260]">
+          <div className={`flex flex-wrap items-center gap-2 text-[13px] ${MUTED}`}>
             <StatusTag item={item} />
             <span>
               {nyTime(item.created_at)} · {item.signed_in ? 'signed-in user' : 'guest'} · {item.route}
@@ -268,32 +275,32 @@ function ReviewCard({ item, onDone }: { item: ReviewItem; onDone: (message: stri
           </div>
           <p className="mt-3 text-[18px] font-bold lg:text-[20px]">“{item.question}”</p>
           {item.sql_text && (
-            <pre className="mt-3 overflow-x-auto bg-ink p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-paper">
+            <pre className="dark mt-3 overflow-x-auto rounded-tile bg-ink p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-fg">
               {item.sql_text}
             </pre>
           )}
-          {item.error_text && <p className="mt-2 text-[13px] text-[#4b5260]">{item.error_text}</p>}
+          {item.error_text && <p className={`mt-2 text-[13px] ${MUTED}`}>{item.error_text}</p>}
         </div>
         <div className="flex shrink-0 flex-row flex-wrap gap-2 lg:w-[200px] lg:flex-col">
           <button onClick={() => setOpen(!open)} aria-expanded={open}
-            className="min-h-11 flex-1 border-2 border-ink px-3 text-sm font-semibold lg:flex-none">
+            className="btn btn-secondary min-h-11 flex-1 px-3 text-sm lg:flex-none">
             {open ? 'Close editor' : 'Write correct SQL'}
           </button>
           <button
             onClick={() => (tested ? approve() : setOpen(true))}
             disabled={busy}
-            className="min-h-11 flex-1 bg-ink px-3 text-sm font-semibold text-white disabled:opacity-50 lg:flex-none"
+            className="btn btn-primary min-h-11 flex-1 px-3 text-sm lg:flex-none"
           >
             Approve as example
           </button>
-          <button onClick={dismiss} disabled={busy} className="min-h-11 flex-1 px-3 text-sm underline lg:flex-none">
+          <button onClick={dismiss} disabled={busy} className="min-h-11 flex-1 rounded-btn px-3 text-sm underline hover:bg-soft disabled:opacity-50 lg:flex-none">
             Dismiss
           </button>
         </div>
       </div>
 
       {open && (
-        <div className="mt-4 border-t-2 border-ink pt-4">
+        <div className="mt-4 border-t border-line pt-4">
           <label className="block">
             <span className="label text-[11px]">Correct SQL (one SELECT; the same check as Ask)</span>
             <textarea
@@ -301,11 +308,11 @@ function ReviewCard({ item, onDone }: { item: ReviewItem; onDone: (message: stri
               onChange={(e) => setSql(e.target.value)}
               rows={7}
               spellCheck={false}
-              className="mt-2 w-full border-2 border-ink bg-ink p-3 font-mono text-[12px] text-paper focus:border-blue focus:outline-none"
+              className="dark mt-2 w-full rounded-tile border border-line bg-ink p-3 font-mono text-[12px] text-fg"
             />
           </label>
           <button onClick={runTest} disabled={busy || sql.trim().length < 10}
-            className="mt-2 min-h-11 bg-blue px-4 text-sm font-semibold text-white disabled:opacity-50">
+            className="btn mt-2 min-h-11 bg-blue px-4 text-sm text-white">
             {busy ? 'Running…' : 'Test SQL'}
           </button>
           {test && <ResultPreview test={test} />}
@@ -315,11 +322,11 @@ function ReviewCard({ item, onDone }: { item: ReviewItem; onDone: (message: stri
                 <span className="label text-[11px]">Answer sentence: use {'{column}'} for first-row values</span>
                 <input value={sentence} onChange={(e) => setSentence(e.target.value)} maxLength={500}
                   placeholder={test.columns.length ? `{${test.columns[0]}} …` : ''}
-                  className="mt-2 h-11 w-full border-2 border-ink px-3 text-sm" />
+                  className={FIELD} />
               </label>
               <label className="block">
                 <span className="label text-[11px]">Big number column</span>
-                <select value={big} onChange={(e) => setBig(e.target.value)} className="mt-2 h-11 w-full border-2 border-ink px-2 text-sm">
+                <select value={big} onChange={(e) => setBig(e.target.value)} className={FIELD}>
                   <option value="">None</option>
                   {test.columns.map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
@@ -327,20 +334,20 @@ function ReviewCard({ item, onDone }: { item: ReviewItem; onDone: (message: stri
               <label className="block">
                 <span className="label text-[11px]">Unit</span>
                 <input value={unit} onChange={(e) => setUnit(e.target.value)} maxLength={64} placeholder="strike rate"
-                  className="mt-2 h-11 w-full border-2 border-ink px-3 text-sm" />
+                  className={FIELD} />
               </label>
             </div>
           )}
           {tested && (
             <button onClick={approve} disabled={busy}
-              className="mt-3 min-h-11 bg-ink px-4 text-sm font-semibold text-white disabled:opacity-50">
+              className="btn btn-primary mt-3 min-h-11 px-4 text-sm">
               Approve as example
             </button>
           )}
-          {!tested && <p className="mt-2 text-xs text-[#4b5260]">Test the SQL first. Approve unlocks after a good test.</p>}
+          {!tested && <p className={`mt-2 text-xs ${MUTED}`}>Test the SQL first. Approve unlocks after a good test.</p>}
         </div>
       )}
-      {error && <p role="alert" className="mt-3 border border-red p-3 text-sm text-red">{error}</p>}
+      {error && <p role="alert" className="mt-3 rounded-tile border border-line border-l-4 border-l-red p-3 text-sm text-fg">{error}</p>}
     </li>
   )
 }
@@ -359,7 +366,7 @@ function AskReview() {
   useEffect(() => load(kind), [kind, load])
   return (
     <>
-      <p className="mt-6 max-w-[800px] text-[16px] leading-relaxed text-[#333a46]">
+      <p className="mt-6 max-w-[70ch] text-[15px] leading-relaxed text-fg">
         Questions that failed, came back empty, hit the time limit, were refused by the model or were flagged. Write
         the correct SQL once and approve it: the same question then gets the fixed answer for free, and Ask uses it as
         an example for similar questions.
@@ -367,15 +374,15 @@ function AskReview() {
       <div className="mt-6 flex flex-wrap gap-2" role="group" aria-label="Show">
         {KINDS.map(({ kind: k, label }) => (
           <button key={k} onClick={() => setKind(k)} aria-pressed={kind === k}
-            className={`min-h-11 border-2 border-ink px-3 text-sm font-semibold ${kind === k ? 'bg-volt' : 'bg-white'}`}>
+            className="pill min-h-11">
             {label}{review ? ` ${review.counts[k]}` : ''}
           </button>
         ))}
       </div>
-      {notice && <p role="status" className="mt-4 bg-volt p-3 text-sm font-semibold">{notice}</p>}
-      {error && <p role="alert" className="mt-4 border border-red p-4 text-red">The review queue did not load: {error}</p>}
-      {!review && !error && <p className="mt-6 text-[#4b5260]">Loading…</p>}
-      {review && review.items.length === 0 && <p className="mt-6 bg-[#f1f2f4] p-6 text-[#333a46]">Nothing to review here.</p>}
+      {notice && <p role="status" className="mt-4 rounded-card bg-volt p-3 text-sm font-semibold text-ink">{notice}</p>}
+      {error && <p role="alert" className="card mt-4 border-l-4 border-l-red p-4 text-fg">The review queue did not load: {error}</p>}
+      {!review && !error && <p className={`mt-6 ${MUTED}`}>Loading…</p>}
+      {review && review.items.length === 0 && <p className="card mt-6 p-6 text-center text-muted">Nothing to review here.</p>}
       {review && review.items.length > 0 && (
         <ul className="mt-6 space-y-4">
           {(allItems ? review.items : review.items.slice(0, REVIEW_SHOWN)).map((item) => (
@@ -384,7 +391,7 @@ function AskReview() {
         </ul>
       )}
       {review && !allItems && review.items.length > REVIEW_SHOWN && (
-        <button type="button" onClick={() => setAllItems(true)} className="label mt-3 min-h-11 border border-ink px-4 text-[11px]">
+        <button type="button" onClick={() => setAllItems(true)} className="btn btn-secondary mt-3">
           Show all {review.items.length}
         </button>
       )}
@@ -394,12 +401,12 @@ function AskReview() {
 
 export default function Admin() {
   const { user, ready } = useAuth()
-  if (!ready) return <div className="min-h-screen bg-white" />
+  if (!ready) return <div className="min-h-screen bg-bg" />
   if (!user) return <Navigate to="/signin?next=/admin" replace />
   if (user.role !== 'admin') {
     return (
-      <div className="min-h-screen bg-ink p-8 text-paper">
-        <h1 className="display text-[48px] uppercase">Admins only</h1>
+      <div className="min-h-screen bg-bg p-8 text-fg">
+        <h1 className="display text-[34px] uppercase lg:text-[52px]">Admins only</h1>
         <p className="mt-2 text-muted">This account is not an admin. <Link to="/" className="text-volt underline">Back to Crease</Link></p>
       </div>
     )

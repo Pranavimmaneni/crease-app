@@ -43,15 +43,15 @@ const cr = (x: number) => `₹${x.toFixed(2)} cr`
 
 export function PlanDiff({ d, version, parent }: { d: PlanDiffData; version: number; parent: number }) {
   const rows: { key: string; text: string; tone: string }[] = [
-    ...d.added.map((p) => ({ key: `a${p.player_id}`, text: `+ ${p.name}: ${p.tier} for ${p.need}, up to ${cr(p.max_bid_cr)}`, tone: 'text-green' })),
-    ...d.dropped.map((p) => ({ key: `d${p.player_id}`, text: `− ${p.name} (was ${p.tier} for ${p.need})`, tone: 'text-orange' })),
+    ...d.added.map((p) => ({ key: `a${p.player_id}`, text: `+ ${p.name}: ${p.tier} for ${p.need}, up to ${cr(p.max_bid_cr)}`, tone: 'text-fg font-semibold' })),
+    ...d.dropped.map((p) => ({ key: `d${p.player_id}`, text: `− ${p.name} (was ${p.tier} for ${p.need})`, tone: 'text-warn' })),
     ...d.moved.map((p) => ({ key: `m${p.player_id}`, text: `↔ ${p.name}: ${p.from} → ${p.to}`, tone: '' })),
     ...d.bids.map((b) => ({ key: `b${b.player_id}`, text: `${b.name}: ${cr(b.from_cr)} → ${cr(b.to_cr)}`, tone: '' })),
   ]
   const budget = Object.entries(d.budget)
   return (
-    <div className="mt-2 border-l-4 border-volt pl-3" data-testid="plan-diff">
-      <p className="label text-[10px] text-volt">
+    <div className="mt-2 rounded-tile border-l-4 border-mark bg-soft px-4 py-3" data-testid="plan-diff">
+      <p className="label text-[11px] text-accent-text">
         Version {version} · changes from version {parent}
       </p>
       {rows.length ? (
@@ -83,7 +83,7 @@ function TurnView({ t }: { t: Turn }) {
         {t.message}
       </p>
       {t.error && (
-        <p role="alert" className="mt-1 text-[13px] text-orange">
+        <p role="alert" className="mt-1 text-[13px] text-warn">
           {t.error}
         </p>
       )}
@@ -98,8 +98,8 @@ function TurnView({ t }: { t: Turn }) {
       )}
       {ev?.status === 'change' && ev.diff && ev.version != null && <PlanDiff d={ev.diff} version={ev.version} parent={ev.parent} />}
       {ev?.status === 'refused' && (
-        <div role="alert" className="mt-1 border border-orange p-2 text-[13px]" data-testid="chat-refused">
-          <p className="text-orange">{ev.message}</p>
+        <div role="alert" className="mt-1 rounded-tile border-l-4 border-warn bg-soft p-3 text-[13px]" data-testid="chat-refused">
+          <p className="text-warn">{ev.message}</p>
           <ul className="mt-1 list-disc pl-5">
             {ev.problems.map((p) => (
               <li key={p}>{p}</li>
@@ -107,7 +107,7 @@ function TurnView({ t }: { t: Turn }) {
           </ul>
         </div>
       )}
-      {ev?.status === 'failed' && <p className="mt-1 text-[13px] text-amber">{ev.message}</p>}
+      {ev?.status === 'failed' && <p className="mt-1 text-[13px] text-warn">{ev.message}</p>}
       {ev?.cached && <p className="mt-1 text-[11px] text-muted">{ev.message}</p>}
     </li>
   )
@@ -174,9 +174,9 @@ export default function PlanChat({
   }, [text, planId, onPlan])
 
   return (
-    <section className="mt-6 bg-surface p-4" aria-labelledby="chat-title">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="chat-title" className="display flex items-center text-[28px] uppercase">
+    <section className="card card-pad mt-4" aria-labelledby="chat-title">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="chat-title" className="label flex items-center text-[12px]">
           Talk to your plan
           <InfoTip label="Plan chat">
             Ask about the plan or the pool, or ask for a change. Code checks every answer and every new plan. A change
@@ -198,15 +198,15 @@ export default function PlanChat({
           onChange={(e) => setText(e.target.value.slice(0, 400))}
           placeholder={EXAMPLES[0]}
           aria-label="Your message about the plan"
-          className="h-12 w-full shrink-0 bg-ink px-3 text-[14px] sm:w-auto sm:flex-1"
+          className="field w-full shrink-0 sm:w-auto sm:flex-1"
         />
-        <button type="submit" disabled={text.trim().length < 2 || busy} className="display h-12 bg-volt px-5 text-[22px] text-ink uppercase disabled:opacity-50">
+        <button type="submit" disabled={text.trim().length < 2 || busy} className="btn btn-primary">
           {busy ? 'Checking…' : 'Send'}
         </button>
       </form>
       <div className="mt-2 flex flex-wrap gap-2">
         {EXAMPLES.map((x) => (
-          <button key={x} type="button" onClick={() => setText(x)} className="border border-line px-2 py-1 text-[12px] text-muted">
+          <button key={x} type="button" onClick={() => setText(x)} className="pill min-h-10 text-[12px] font-semibold text-muted hover:text-fg">
             {x}
           </button>
         ))}

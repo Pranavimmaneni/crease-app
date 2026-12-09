@@ -10,7 +10,7 @@ const EXAMPLES: (PlanRequest & { label: string })[] = [
   { label: 'v MI at Wankhede, March 2027 (retained squads)', own_team: '', opponent: '32', venue: '70', date: '2027-03-24' },
 ]
 
-const field = 'h-12 w-full bg-white px-3 text-[15px] text-ink disabled:opacity-60'
+const field = 'field disabled:opacity-60'
 
 function Select({
   id,
@@ -30,8 +30,8 @@ function Select({
   children: ReactNode
 }) {
   return (
-    <label htmlFor={id} className="flex flex-col gap-1">
-      <span className="label text-[10px] text-muted">{label}</span>
+    <label htmlFor={id} className="flex flex-col gap-1.5">
+      <span className="label text-[11px] text-muted">{label}</span>
       <select id={id} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} required={required} className={field}>
         {children}
       </select>
@@ -135,7 +135,7 @@ export default function PlanForm({
   const set = (key: keyof PlanRequest) => (v: string) => onChange({ ...value, [key]: v })
   const placeholder = loading ? 'Loading…' : 'Pick one'
   return (
-    <form onSubmit={submit} className="mt-6" aria-describedby="quota-line">
+    <form onSubmit={submit} className="card card-pad mt-6" aria-describedby="quota-line">
       {fixtures.length > 0 && (
         <div className="mb-3 max-w-[680px]">
           <Select
@@ -176,8 +176,8 @@ export default function PlanForm({
             </option>
           ))}
         </Select>
-        <label htmlFor="gp-date" className="flex flex-col gap-1">
-          <span className="label text-[10px] text-muted">Match date</span>
+        <label htmlFor="gp-date" className="flex flex-col gap-1.5">
+          <span className="label text-[11px] text-muted">Match date</span>
           <input id="gp-date" type="date" value={value.date} onChange={(e) => set('date')(e.target.value)} required disabled={busy} className={field} aria-describedby="gp-date-words" />
           {value.date && (
             <span id="gp-date-words" className="text-xs text-muted">
@@ -196,10 +196,10 @@ export default function PlanForm({
           The {season} squads hold retained players only: auction buys unknown. The likely XI will be the retained core.
         </p>
       )}
-      <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+      <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
         <button
           disabled={busy || loading || !!optionsError || same || !value.opponent || !value.venue || !value.date}
-          className="display h-12 bg-volt px-6 text-[22px] text-ink uppercase disabled:opacity-50 sm:w-auto"
+          className="btn btn-primary sm:w-auto"
         >
           {busy ? 'Working' : noneLeft ? 'Make data-only plan' : 'Make plan'}
         </button>
@@ -217,7 +217,7 @@ export default function PlanForm({
               type="button"
               disabled={busy}
               onClick={() => onChange({ own_team: x.own_team, opponent: x.opponent, venue: x.venue, date: x.date })}
-              className="min-h-11 underline"
+              className="min-h-11 text-left underline underline-offset-2 hover:text-fg"
             >
               {x.label}
             </button>
