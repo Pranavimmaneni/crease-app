@@ -1,4 +1,5 @@
-"""Run a command with the local database, no model and no keys. Nothing here can reach Neon or a paid model.
+"""Run a command with the local database, no model and no keys. Nothing here can reach Neon; only --record can
+reach a paid model.
 
     api/.venv/Scripts/python.exe api/scripts/local_env.py serve        the API on port 8000
     api/.venv/Scripts/python.exe api/scripts/local_env.py serve --replay   the same, model turns from recordings only
@@ -6,6 +7,10 @@
                                      call; REPLAY_DELAY_S and LLM_REPLAY_DIR from the environment are kept)
     api/.venv/Scripts/python.exe api/scripts/local_env.py serve --replay --load   load test (W-37): recordings from
                                      scripts/make_replay_fixtures.py, REPLAY_DELAY_S=60, an empty run cache
+    api/.venv/Scripts/python.exe api/scripts/local_env.py serve --record   PAID (8 Dec, Pranav's yes): the local
+                                     database and the real Anthropic model; the key comes from .env (never printed);
+                                     each model turn is also saved as a replay recording (LLM_REPLAY=record). The app's
+                                     daily spend cap applies
     api/.venv/Scripts/python.exe api/scripts/local_env.py test [args]  all tests
 Make the local database first: db/local_db.py.
 """
@@ -38,6 +43,11 @@ def main() -> int:
 
         if "--replay" in sys.argv[2:]:
             os.environ["LLM_REPLAY"] = "replay"
+        elif "--record" in sys.argv[2:]:  # the key from .env; the database URLs stay local (set above)
+            for key in ("ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
+                os.environ.pop(key, None)
+            os.environ["MODEL_PROVIDER"] = "ANTHROPIC"
+            os.environ["LLM_REPLAY"] = "record"
         if "--load" in sys.argv[2:]:  # W-37: the fake-model load recordings, a 60 s wait per turn, a new run cache
             import tempfile
 
