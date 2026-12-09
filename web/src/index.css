@@ -91,4 +91,11 @@ input[type="search"]:focus-visible {
   .scroll-x::-webkit-scrollbar {
     display: none;
   }
+  /* Phones: fade the right edge of the stat strip and the chip row, which scroll sideways (user review 9 Dec);
+     not on tables, where the fade would hide the last column when nothing scrolls */
+  @media (max-width: 639px) {
+    .scroll-fade {
+      mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+    }
+  }
 }

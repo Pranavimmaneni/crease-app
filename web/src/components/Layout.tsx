@@ -148,7 +148,6 @@ export default function Layout() {
         <footer className="mx-auto mt-12 flex w-full max-w-[1440px] flex-wrap gap-4 px-4 text-xs text-muted lg:px-[76px]">
           <Link to="/about" className="hover:text-paper">About, sources and licences</Link>
           <Link to="/fixtures" className="hover:text-paper">Fixtures</Link>
-          <Link to="/gameplan" className="hover:text-paper">Game plan</Link>
         </footer>
       </main>
 

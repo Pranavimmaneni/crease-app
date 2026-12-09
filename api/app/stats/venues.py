@@ -120,12 +120,19 @@ def venue(conn: Connection, venue_id: int, f: Filters) -> dict | None:
 
 
 def faster_slower(conn: Connection, venue_id: int, f: Filters, limit: int = 5) -> dict:
-    """Batters with 60+ balls here and 60+ balls elsewhere, by strike-rate gap."""
+    """Batters with 60+ balls here and 60+ balls elsewhere, by strike-rate gap.
+
+    With no season filter, only batters who played in the last 3 seasons of the data are listed: otherwise players
+    who retired 15 years ago fill the lists (user review 9 Dec, item 28). Their numbers still use every season."""
+    recent_only = f.season_from is None and f.season_to is None
     rows = conn.execute(
         f"""
         WITH here AS (
             SELECT batter_id, SUM(balls_faced) AS balls, SUM(runs) AS runs
             FROM mv_batter_venue WHERE venue_id = %(vid)s AND {Filters.where()}
+              AND (NOT %(recent_only)s OR batter_id IN (
+                  SELECT batter_id FROM mv_batter_venue
+                  WHERE season >= (SELECT MAX(season) FROM mv_batter_venue) - 2))
             GROUP BY batter_id HAVING SUM(balls_faced) >= %(min_balls)s
         ),
         everywhere AS (
@@ -139,7 +146,7 @@ def faster_slower(conn: Connection, venue_id: int, f: Filters, limit: int = 5) -
         JOIN players p ON p.player_id = h.batter_id
         WHERE e.balls - h.balls >= %(min_balls)s
         """,
-        {"vid": venue_id, "min_balls": VENUE_MIN_BALLS, **f.params()},
+        {"vid": venue_id, "min_balls": VENUE_MIN_BALLS, "recent_only": recent_only, **f.params()},
     ).fetchall()
     out = []
     for r in rows:
@@ -149,6 +156,7 @@ def faster_slower(conn: Connection, venue_id: int, f: Filters, limit: int = 5) -
                     "gap": round(here_sr - else_sr, 1)})
     return {
         "min_balls": VENUE_MIN_BALLS,
+        "recent_only": recent_only,
         "score_faster": sorted([x for x in out if x["gap"] > 0], key=lambda x: -x["gap"])[:limit],
         "slow_down": sorted([x for x in out if x["gap"] < 0], key=lambda x: x["gap"])[:limit],
     }

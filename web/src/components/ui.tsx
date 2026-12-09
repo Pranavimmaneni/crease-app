@@ -35,7 +35,7 @@ export function BigName({ name }: { name: string }) {
 
 export function StatStrip({ items }: { items: { value: string; label: string; accent?: boolean }[] }) {
   return (
-    <dl className="scroll-x flex border-y border-line bg-ink">
+    <dl className="scroll-x scroll-fade flex border-y border-line bg-ink">
       {items.map((item) => (
         <div key={item.label} className="flex shrink-0 items-baseline gap-2 border-r-2 border-blue px-4 py-3 last:border-r-0 lg:px-6 lg:py-4">
           <dd className={`display text-[30px] lg:text-[44px] ${item.accent ? 'text-volt' : 'text-white'}`}>{item.value}</dd>
@@ -171,7 +171,7 @@ export function FilterBar({ light = false }: { light?: boolean }) {
   }
   return (
     <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-      <div className="scroll-x -mx-4 flex gap-2 px-4 lg:mx-0 lg:px-0" role="group" aria-label="Competition">
+      <div className="scroll-x scroll-fade -mx-4 flex gap-2 px-4 lg:mx-0 lg:px-0" role="group" aria-label="Competition">
         {COMPS.map((c) => (
           <button
             key={c.label}

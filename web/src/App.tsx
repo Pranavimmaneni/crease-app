@@ -1,5 +1,5 @@
 // Routes. Filters ride along in the query string on every page.
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import Layout from './components/Layout'
 import { PageBoundary, PageTitle } from './components/PageShell'
 import { AuthProvider } from './lib/auth'
@@ -38,6 +38,7 @@ function NotFound() {
     <Page className="py-10">
       <h1 className="display text-[48px] uppercase">Not found</h1>
       <p className="mt-2 text-muted">This page does not exist.</p>
+      <Link to="/" className="label mt-6 inline-flex h-11 items-center bg-volt px-4 text-[12px] text-ink">Go to the home page</Link>
     </Page>
   )
 }

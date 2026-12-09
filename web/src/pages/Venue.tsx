@@ -133,11 +133,11 @@ export default function Venue() {
 
             <div className="grid gap-x-10 lg:grid-cols-2">
               <section>
-                <SectionTitle note="60+ balls here and elsewhere · biggest gain first">Score faster here</SectionTitle>
+                <SectionTitle note={`60+ balls here and elsewhere${v.recent_only ? " · players of the last 3 seasons" : ""} · biggest gain first`}>Score faster here</SectionTitle>
                 <PlayerList rows={v.score_faster} tone="text-green" filters={filters} />
               </section>
               <section>
-                <SectionTitle note="60+ balls here and elsewhere · biggest drop first">Slow down here</SectionTitle>
+                <SectionTitle note={`60+ balls here and elsewhere${v.recent_only ? " · players of the last 3 seasons" : ""} · biggest drop first`}>Slow down here</SectionTitle>
                 <PlayerList rows={v.slow_down} tone="text-purple" filters={filters} />
               </section>
             </div>

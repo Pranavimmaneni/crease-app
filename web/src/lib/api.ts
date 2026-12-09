@@ -368,6 +368,7 @@ export interface Venue {
   min_balls: number
   score_faster: FasterSlower[]
   slow_down: FasterSlower[]
+  recent_only?: boolean // no season filter: lists hold players of the last 3 seasons only
 }
 
 // ---------- accounts and admin (M5)

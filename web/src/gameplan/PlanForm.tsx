@@ -178,7 +178,12 @@ export default function PlanForm({
         </Select>
         <label htmlFor="gp-date" className="flex flex-col gap-1">
           <span className="label text-[10px] text-muted">Match date</span>
-          <input id="gp-date" type="date" value={value.date} onChange={(e) => set('date')(e.target.value)} required disabled={busy} className={field} />
+          <input id="gp-date" type="date" value={value.date} onChange={(e) => set('date')(e.target.value)} required disabled={busy} className={field} aria-describedby="gp-date-words" />
+          {value.date && (
+            <span id="gp-date-words" className="text-xs text-muted">
+              {new Date(`${value.date}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}
+            </span>
+          )}
         </label>
       </div>
       {same && (

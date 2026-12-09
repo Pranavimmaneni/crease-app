@@ -46,7 +46,7 @@ export function QuotaBar() {
           </span>
         )}
         <span className="ml-auto text-[13px] font-bold lg:ml-0" role="status">
-          {limit === null ? `No daily quota · ${quota.used} new questions today` : `${quota.left} of ${limit} new questions left today`}
+          {limit === null ? `No daily quota · ${quota.used} new ${quota.used === 1 ? 'question' : 'questions'} today` : `${quota.left} of ${limit} new questions left today`}
         </span>
         <span className="hidden text-[13px] lg:inline">Popular and saved questions don't count.</span>
       </div>
