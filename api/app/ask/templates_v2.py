@@ -577,11 +577,11 @@ def _who_dismisses(p: Parsed) -> TemplateAnswer:
     params["pid"] = x.id
     top = p.top or DEFAULT_TOP
     sql = f"""
-SELECT pl.scorecard_name AS bowler, SUM(b.bowler_wickets) AS dismissals, {FACED} AS balls,
+SELECT COALESCE(pl.full_name, pl.scorecard_name) AS bowler, SUM(b.bowler_wickets) AS dismissals, {FACED} AS balls,
        SUM(b.runs_batter) AS runs FROM core_ball b JOIN core_player pl ON pl.player_id = b.bowler_id
 WHERE b.batter_id = :pid AND {where}
-GROUP BY pl.player_id, pl.scorecard_name HAVING SUM(b.bowler_wickets) > 0
-ORDER BY dismissals DESC, balls ASC, pl.scorecard_name LIMIT {int(top)}"""
+GROUP BY pl.player_id, COALESCE(pl.full_name, pl.scorecard_name) HAVING SUM(b.bowler_wickets) > 0
+ORDER BY dismissals DESC, balls ASC, COALESCE(pl.full_name, pl.scorecard_name) LIMIT {int(top)}"""
     return TemplateAnswer("who_dismisses", f"Who gets {x.name} out", "", sql, params, [], [], "dismissals", "dismissals")
 
 
@@ -644,12 +644,12 @@ def _leaderboard(p: Parsed, name: str) -> TemplateAnswer:
         params.update(tp)
     top = p.top or DEFAULT_TOP
     sql = f"""
-SELECT pl.scorecard_name AS player, {expr} AS value, {balls} AS balls{extra}, COUNT(DISTINCT b.match_id) AS matches,
+SELECT COALESCE(pl.full_name, pl.scorecard_name) AS player, {expr} AS value, {balls} AS balls{extra}, COUNT(DISTINCT b.match_id) AS matches,
        pl.player_id
 FROM core_ball b JOIN core_player pl ON pl.player_id = {who}
 WHERE {where}
-GROUP BY pl.player_id, pl.scorecard_name{f' HAVING {balls} >= {int(min_balls)}' if min_balls else ''}
-ORDER BY value {order}, balls {'DESC' if rated else 'ASC'}, pl.scorecard_name LIMIT {int(top)}"""
+GROUP BY pl.player_id, COALESCE(pl.full_name, pl.scorecard_name){f' HAVING {balls} >= {int(min_balls)}' if min_balls else ''}
+ORDER BY value {order}, balls {'DESC' if rated else 'ASC'}, COALESCE(pl.full_name, pl.scorecard_name) LIMIT {int(top)}"""
     t = TemplateAnswer(name, label, "", sql, params, [], [], "value", label,
                        coverage_layer="styles" if p.kind_sql else "batting_hand" if p.hand else None)
     # the leader's balls (filled after the query: :leader = first row's player_id)
@@ -666,26 +666,26 @@ def _innings_records(p: Parsed, name: str) -> TemplateAnswer:
     top = p.top or DEFAULT_TOP
     if name == "highest_score":
         sql = f"""
-SELECT pl.scorecard_name AS player, SUM(b.runs_batter) AS runs, {FACED} AS balls, b.match_date
+SELECT COALESCE(pl.full_name, pl.scorecard_name) AS player, SUM(b.runs_batter) AS runs, {FACED} AS balls, b.match_date
 FROM core_ball b JOIN core_player pl ON pl.player_id = b.batter_id WHERE {where}
-GROUP BY b.innings_id, b.match_date, pl.player_id, pl.scorecard_name
+GROUP BY b.innings_id, b.match_date, pl.player_id, COALESCE(pl.full_name, pl.scorecard_name)
 ORDER BY runs DESC, balls ASC, b.match_date LIMIT {int(top)}"""
         return TemplateAnswer(name, "Highest individual scores", "", sql, params, [], [], "runs", "runs")
     if name == "best_figures":
         sql = f"""
-SELECT pl.scorecard_name AS player, SUM(b.bowler_wickets) AS wickets, SUM(b.bowler_runs) AS runs, b.match_date
+SELECT COALESCE(pl.full_name, pl.scorecard_name) AS player, SUM(b.bowler_wickets) AS wickets, SUM(b.bowler_runs) AS runs, b.match_date
 FROM core_ball b JOIN core_player pl ON pl.player_id = b.bowler_id WHERE {where}
-GROUP BY b.innings_id, b.match_date, pl.player_id, pl.scorecard_name
+GROUP BY b.innings_id, b.match_date, pl.player_id, COALESCE(pl.full_name, pl.scorecard_name)
 ORDER BY wickets DESC, runs ASC, b.match_date LIMIT {int(top)}"""
         return TemplateAnswer(name, "Best bowling figures", "", sql, params, [], [], "wickets", "wickets")
     if name in ("most_hundreds", "most_fifties"):
         cond = "SUM(b.runs_batter) >= 100" if name == "most_hundreds" else \
             "SUM(b.runs_batter) >= 50 AND SUM(b.runs_batter) < 100"
         sql = f"""
-SELECT pl.scorecard_name AS player, COUNT(*) AS n FROM (
+SELECT COALESCE(pl.full_name, pl.scorecard_name) AS player, COUNT(*) AS n FROM (
   SELECT b.innings_id, b.batter_id FROM core_ball b WHERE {where} GROUP BY b.innings_id, b.batter_id HAVING {cond}) x
 JOIN core_player pl ON pl.player_id = x.batter_id
-GROUP BY pl.player_id, pl.scorecard_name ORDER BY n DESC, pl.scorecard_name LIMIT {int(top)}"""
+GROUP BY pl.player_id, COALESCE(pl.full_name, pl.scorecard_name) ORDER BY n DESC, COALESCE(pl.full_name, pl.scorecard_name) LIMIT {int(top)}"""
         return TemplateAnswer(name, name.replace("_", " ").capitalize(), "", sql, params, [], [], "n",
                               "hundreds" if name == "most_hundreds" else "fifties")
     if name == "fastest_fifty":
@@ -695,9 +695,9 @@ WITH c AS (SELECT b.innings_id, b.match_date, b.batter_id,
   SUM(CASE WHEN b.is_ball_faced THEN 1 ELSE 0 END) OVER (PARTITION BY b.innings_id, b.batter_id ORDER BY b.over_no, b.ball_seq
       ROWS UNBOUNDED PRECEDING) AS cum_balls
   FROM core_ball b WHERE {where})
-SELECT pl.scorecard_name AS player, MIN(c.cum_balls) AS balls, c.match_date FROM c
+SELECT COALESCE(pl.full_name, pl.scorecard_name) AS player, MIN(c.cum_balls) AS balls, c.match_date FROM c
 JOIN core_player pl ON pl.player_id = c.batter_id WHERE c.cum_runs >= 50
-GROUP BY c.innings_id, c.match_date, pl.player_id, pl.scorecard_name ORDER BY balls, c.match_date, pl.scorecard_name
+GROUP BY c.innings_id, c.match_date, pl.player_id, COALESCE(pl.full_name, pl.scorecard_name) ORDER BY balls, c.match_date, COALESCE(pl.full_name, pl.scorecard_name)
 LIMIT {int(top)}"""
         return TemplateAnswer(name, "Fastest fifties", "", sql, params, [], [], "balls", "balls")
     if name == "hat_tricks":
@@ -705,9 +705,9 @@ LIMIT {int(top)}"""
 WITH s AS (SELECT b.innings_id, b.match_date, b.bowler_id, b.bowler_wickets,
   LAG(b.bowler_wickets, 1) OVER w AS w1, LAG(b.bowler_wickets, 2) OVER w AS w2 FROM core_ball b WHERE {where}
   WINDOW w AS (PARTITION BY b.innings_id, b.bowler_id ORDER BY b.over_no, b.ball_seq))
-SELECT pl.scorecard_name AS player, MIN(s.match_date) AS match_date FROM s JOIN core_player pl ON pl.player_id = s.bowler_id
+SELECT COALESCE(pl.full_name, pl.scorecard_name) AS player, MIN(s.match_date) AS match_date FROM s JOIN core_player pl ON pl.player_id = s.bowler_id
 WHERE s.bowler_wickets > 0 AND s.w1 > 0 AND s.w2 > 0
-GROUP BY s.innings_id, pl.player_id, pl.scorecard_name ORDER BY match_date, pl.scorecard_name"""
+GROUP BY s.innings_id, pl.player_id, COALESCE(pl.full_name, pl.scorecard_name) ORDER BY match_date, COALESCE(pl.full_name, pl.scorecard_name)"""
         return TemplateAnswer(name, "Hat-tricks", "", sql, params, [], [], None, "hat-tricks")
     raise ValueError(name)
 
@@ -794,8 +794,8 @@ def _most_pom(p: Parsed) -> TemplateAnswer:
     w, params = match_where(p)
     top = p.top or DEFAULT_TOP
     sql = f"""
-SELECT pl.scorecard_name AS player, COUNT(*) AS awards FROM matches m JOIN core_player pl ON pl.player_id = m.player_of_match_id
-WHERE {' AND '.join(w)} GROUP BY pl.player_id, pl.scorecard_name ORDER BY awards DESC, pl.scorecard_name LIMIT {int(top)}"""
+SELECT COALESCE(pl.full_name, pl.scorecard_name) AS player, COUNT(*) AS awards FROM matches m JOIN core_player pl ON pl.player_id = m.player_of_match_id
+WHERE {' AND '.join(w)} GROUP BY pl.player_id, COALESCE(pl.full_name, pl.scorecard_name) ORDER BY awards DESC, COALESCE(pl.full_name, pl.scorecard_name) LIMIT {int(top)}"""
     return TemplateAnswer("most_pom", "Most player-of-the-match awards", "", sql, params, [], [], "awards", "awards")
 
 

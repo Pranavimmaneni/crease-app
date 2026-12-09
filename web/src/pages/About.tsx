@@ -4,7 +4,7 @@ import { useApi } from '../lib/api'
 import type { AboutResponse } from '../lib/types_ops'
 import { Empty, ErrorBox, Hero, Loading, Page, SectionTitle, Tag } from '../components/ui'
 
-const COMPETITIONS = ['T20I', 'IPL', 'SMAT', 'BBL', 'CPL', 'T20 Blast', 'IT20', 'MLC', 'SA20']
+const COMPETITIONS = ['T20I', 'IPL', 'SMAT', 'BBL', 'CPL', 'T20 Blast', 'Non-official T20Is', 'MLC', 'SA20']
 
 const CHECKS = [
   'Every number comes from a SQL query on the ball-by-ball data. The model does not make up numbers.',

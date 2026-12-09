@@ -43,7 +43,7 @@ def weak_spot_card(conn: Connection, f: Filters) -> dict:
     weakest = players.weakest(players.batting_groups(cells), WEAKEST_GROUP_MIN_BALLS)
     return {
         "kind": "weak_spot", "player_id": VIRAT_KOHLI, "player": _name(conn, VIRAT_KOHLI),
-        "label": f"against {weakest['bowling_group'].lower()}" if weakest else None,
+        "label": f"against {weakest['bowling_group'].lower()}, all overs" if weakest else None,
         "value": weakest["strike_rate"] if weakest else None,
         "balls": weakest["balls"] if weakest else 0,
         "compare_label": "overall",
@@ -105,7 +105,9 @@ FEATURED = [669, 3374, 1323, 1238, 1677, 3410]  # Suryakumar, Kohli, Dhoni, Bumr
 def featured(conn: Connection, f: Filters) -> dict:
     """Each featured player with one headline stat: strike rate for a batter, economy for a bowler.
 
-    A player is a batter if he has faced more balls than he has bowled (all competitions, all seasons).
+    A player is a batter if he has faced more balls than he has bowled (all competitions, all seasons), a bowler
+    if he has bowled more. When each count is at least half the other he is an all-rounder, shown with his strike
+    rate (a bowler's economy alone hides half his game, e.g. Russell).
     """
     rows = conn.execute(
         f"""
@@ -130,8 +132,10 @@ def featured(conn: Connection, f: Filters) -> dict:
     out = []
     for pid in FEATURED:
         r = by_id[pid]
-        if r["career_faced"] >= r["career_bowled"]:
-            stat = {"role": "batter", "stat": "SR", "value": rates.strike_rate(r["runs"], r["balls_faced"]),
+        faced, bowled = r["career_faced"], r["career_bowled"]
+        allround = min(faced, bowled) * 2 >= max(faced, bowled) > 0
+        if allround or faced >= bowled:
+            stat = {"role": "all-rounder" if allround else "batter", "stat": "SR", "value": rates.strike_rate(r["runs"], r["balls_faced"]),
                     "balls": r["balls_faced"]}
         else:
             stat = {"role": "bowler", "stat": "ECON", "value": rates.economy(r["runs_conceded"], r["legal_balls"]),

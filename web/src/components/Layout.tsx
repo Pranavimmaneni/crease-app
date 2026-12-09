@@ -3,7 +3,6 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { useState, type FormEvent } from 'react'
 import { useApi } from '../lib/api'
 import { useFilters, withFilters } from '../lib/filters'
-import { num } from '../lib/format'
 import { AccountLink, QuotaBar } from './Account'
 import { OfflineBanner } from './Offline'
 
@@ -82,14 +81,15 @@ interface DataMeta {
   data?: { pages: { matches: number; last_date: string }; ask: { matches: number; last_date: string } | null }
 }
 
-/** The stat pages and Ask read two copies of the data, so their totals can differ. */
+/** One short data line. The stat pages and Ask read two copies of the data; About explains the difference. */
 function DataNote() {
   const d = useApi<DataMeta>('/api/meta').data?.data
   if (!d) return null
   return (
     <p className="mx-auto mt-10 w-full max-w-[1440px] px-4 text-xs text-muted lg:px-[76px]">
-      Stat pages use {num(d.pages.matches)} matches, up to {d.pages.last_date}.
-      {d.ask && d.ask.matches !== d.pages.matches && ` Ask and Game plan use ${num(d.ask.matches)} matches, up to ${d.ask.last_date}, so a total can differ.`}
+      Data to {d.pages.last_date}
+      {d.ask && d.ask.last_date !== d.pages.last_date && ` (Ask and plans: to ${d.ask.last_date})`}.{' '}
+      <Link to="/about" className="underline">About the data</Link>
     </p>
   )
 }

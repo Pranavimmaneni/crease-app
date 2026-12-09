@@ -142,9 +142,6 @@ function DataHealth() {
           <p className="flex-1 text-[13px] text-[#4b5260]">
             Loads run from the command line (db/load.py), not from this page.
           </p>
-          <button disabled className="display h-12 cursor-not-allowed bg-ink px-5 text-[20px] text-white uppercase opacity-40">
-            Run data load
-          </button>
         </div>
         <ul className="mt-4 space-y-2">
           {health.runs.map((run) => (

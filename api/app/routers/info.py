@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from urllib.parse import urlsplit
 from functools import lru_cache
 
 from fastapi import APIRouter, Query
@@ -11,6 +12,12 @@ from app.data.warehouse import page_warehouse
 from app.db import connection
 
 router = APIRouter(prefix="/api")
+
+
+def _site(url: str | None) -> str | None:
+    """'https://www.cricket.com.au/matches/...' -> 'cricket.com.au'."""
+    host = urlsplit(url).hostname if url else None
+    return host.removeprefix("www.") if host else None
 
 
 def _page_venues() -> dict[int, int]:
@@ -52,6 +59,7 @@ def fixtures(league: str | None = Query(None, max_length=10), days: int = Query(
     pages = _page_venues()
     for r in rows:
         r["page_venue_id"] = pages.get(r["venue_id"])
+        r["source"] = _site(r.get("source_url"))  # the data side's file names never go to the page
     leagues = wh.query("SELECT league, COUNT(*) AS n, MIN(match_date) AS first, MAX(match_date) AS last "
                        "FROM ref_fixtures GROUP BY league ORDER BY MIN(match_date)").dicts()
     return {"today": today, "fixtures": rows, "leagues": leagues,
@@ -60,7 +68,7 @@ def fixtures(league: str | None = Query(None, max_length=10), days: int = Query(
 
 
 SOURCES = [
-    {"name": "Cricsheet", "use": "Ball-by-ball data for all 9 competitions", "licence": "ODC-BY 1.0",
+    {"name": "Cricsheet", "use": "Ball-by-ball data for all 9 competitions (IT20 = non-official T20 internationals)", "licence": "ODC-BY 1.0",
      "url": "https://cricsheet.org"},
     {"name": "cricreadR (R package)", "use": "Line, length, shot type and wagon wheel values, and some commentary",
      "licence": "MIT (package); the values come from ESPNcricinfo", "url": None},

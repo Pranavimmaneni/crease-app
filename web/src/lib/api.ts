@@ -163,7 +163,7 @@ export interface Card {
 export interface Featured {
   player_id: number
   full_name: string
-  role: 'batter' | 'bowler'
+  role: 'batter' | 'bowler' | 'all-rounder'
   stat: 'SR' | 'ECON'
   value: number | null
   balls: number

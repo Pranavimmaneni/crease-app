@@ -106,7 +106,7 @@ export default function QuestionBox({ team }: { team: string }) {
           onChange={(e) => setQuestion(e.target.value.slice(0, 300))}
           placeholder={EXAMPLES[0]}
           aria-label="Your question about the auction pool"
-          className="h-12 flex-1 bg-ink px-3 text-[14px]"
+          className="h-12 w-full shrink-0 bg-ink px-3 text-[14px] sm:w-auto sm:flex-1"
         />
         <button type="submit" disabled={question.trim().length < 3 || busy} className="display h-12 bg-volt px-5 text-[22px] text-ink uppercase disabled:opacity-50">
           {busy ? 'Checking…' : 'Ask'}
