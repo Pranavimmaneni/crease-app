@@ -50,7 +50,7 @@ function Sample({ balls }: { balls: number }) {
     <span
       title={`sample ${lab}: ${range}`}
       aria-label={`sample ${lab}, ${range}`}
-      className="ml-2 border border-line-strong px-1 text-[10px] text-muted"
+      className="ml-2 inline-flex rounded-full border border-line-strong px-1.5 text-[10px] leading-4 font-bold text-muted"
     >
       {lab}
     </span>
@@ -156,7 +156,7 @@ function Matchups2({ e }: { e: PackEvent }) {
         {m.rows
           .filter((r) => r.total.balls > 0)
           .map((r) => (
-            <li key={r.kind} className="bg-surface p-3">
+            <li key={r.kind} className="rounded-tile bg-soft p-3">
               <p className="font-semibold">
                 <span className="capitalize">{r.kind}</span>
                 <span className="ml-2 text-sm font-normal normal-case text-muted">{countText(r.total)}</span>
@@ -197,7 +197,7 @@ function Dismissals3({ e }: { e: PackEvent }) {
   const d = e.pack.sections['3_dismissals']
   const chips = (rec: Record<string, number>) =>
     Object.entries(rec).map(([k, v]) => (
-      <span key={k} className="mr-2 inline-block bg-surface px-2 py-1 text-sm">
+      <span key={k} className="mr-2 mb-2 inline-flex rounded-full bg-soft px-3 py-1 text-sm font-semibold">
         {k} {v}
       </span>
     ))
@@ -218,7 +218,7 @@ function Dismissals3({ e }: { e: PackEvent }) {
       )}
       {recent.length > 0 && (
         <>
-          <p className="label mt-3 text-[10px] text-muted">Latest dismissals</p>
+          <p className="label mt-3 text-[11px] text-muted">Latest dismissals</p>
           <ul className="mt-1 space-y-1 text-sm">
             {recent.map((x) => (
               <li key={x.evidence_id}>
@@ -240,7 +240,7 @@ function ZoneBlock({ title, z }: { title: string; z: ZoneSide }) {
   if (!z.balls) return <p className="text-sm text-muted">{title}: no balls with location data.</p>
   const top = [...z.zones].sort((a, b) => b.runs - a.runs).slice(0, 3)
   return (
-    <div className="bg-surface p-3">
+    <div className="rounded-tile bg-soft p-3">
       <p className="font-semibold">{title}</p>
       <p className="text-xs text-muted">{z.label}</p>
       <ul className="mt-1 space-y-0.5 text-sm">
@@ -321,7 +321,7 @@ function Options5({ e }: { e: PackEvent }) {
     >
       <ul className="space-y-2">
         {o.bowlers.map((b) => (
-          <li key={b.player_id} className="bg-surface p-3 text-sm">
+          <li key={b.player_id} className="rounded-tile bg-soft p-3 text-sm">
             <p className="font-semibold">
               {b.name ?? `Player ${b.player_id}`} <span className="font-normal text-muted">{b.kind ?? 'kind not known'}</span>
             </p>
@@ -350,9 +350,9 @@ function Options5({ e }: { e: PackEvent }) {
 function Plan6({ e, plan, writing, templates }: { e: PackEvent; plan: PlayerPlanEvent | undefined; writing: boolean; templates: FieldTemplate[] }) {
   const s: Section6 | null | undefined = plan?.section6
   return (
-    <section id="pp-6" className="mt-6 scroll-mt-20" aria-labelledby="pp-6-t">
-      <div className="flex items-center gap-1">
-        <h2 id="pp-6-t" className="display text-[28px] uppercase lg:text-[36px]">
+    <section id="pp-6" className="card card-pad mt-4 scroll-mt-20" aria-labelledby="pp-6-t">
+      <div className="-mt-2 flex items-center gap-1">
+        <h2 id="pp-6-t" className="label text-[12px]">
           The plan
         </h2>
         <InfoTip label="How the plan is made">
@@ -363,12 +363,12 @@ function Plan6({ e, plan, writing, templates }: { e: PackEvent; plan: PlayerPlan
         {plan?.cached && <Badge tone="data">Earlier run</Badge>}
       </div>
       {!plan && (
-        <p role="status" className="bg-surface p-3 text-sm text-muted">
+        <p role="status" className="mt-1 rounded-tile bg-soft p-3 text-sm text-muted">
           {e.model ? (writing ? 'The model is writing the plan (up to 60 s).' : 'Waiting for the plan…') : 'Waiting for the result…'}
         </p>
       )}
       {plan && !s && (
-        <div role="status" className="border border-amber p-3 text-sm">
+        <div role="status" className="mt-1 rounded-tile border-l-4 border-l-warn bg-soft p-3 text-sm">
           <p className="label text-[11px] text-amber">{plan.reason === 'data_only' ? 'Data pack only' : 'No written plan'}</p>
           <p className="mt-1">{plan.message ?? 'The data pack on this page is complete.'}</p>
         </div>
@@ -377,12 +377,12 @@ function Plan6({ e, plan, writing, templates }: { e: PackEvent; plan: PlayerPlan
         <>
           <ul className="mt-2 space-y-2">
             {s.items.map((it) => (
-              <li key={it.type} className="border-l-[3px] border-volt bg-surface p-3">
-                <p className="label flex items-center justify-between text-[10px] text-volt">
+              <li key={it.type} className="rounded-tile border-l-[3px] border-mark bg-soft py-2 pr-2 pl-4">
+                <p className="label flex items-center justify-between text-[11px] text-volt">
                   {S6_LABEL[it.type] ?? it.type}
                   <InfoTip label="Evidence">{it.evidence.map((x) => x.cell_id).join(', ')}</InfoTip>
                 </p>
-                <p>{it.text}</p>
+                <p className="pb-1 text-[15px] leading-snug">{it.text}</p>
               </li>
             ))}
           </ul>
@@ -400,7 +400,7 @@ function PackCharts({ e }: { e: PackEvent }) {
   const c = e.charts
   if (!c || (!c.charts.length && !c.more.length)) return null
   return (
-    <section className="mt-6" aria-label="Charts">
+    <section className="mt-4" aria-label="Charts">
       <div className="grid gap-3 lg:grid-cols-2">
         {c.charts.map((x) => (
           <Chart key={x.id} spec={x.spec} title={x.title} />
@@ -471,8 +471,8 @@ function ReportList({ items }: { items: Reports9['items'] }) {
   return (
     <ul className="mt-2 space-y-2">
       {items.map((r) => (
-        <li key={r.url} className="bg-surface p-3 text-sm">
-          <a href={r.url} target="_blank" rel="noopener noreferrer" className="font-semibold underline">
+        <li key={r.url} className="rounded-tile bg-soft p-3 text-sm">
+          <a href={r.url} target="_blank" rel="noopener noreferrer" className="font-semibold underline underline-offset-2 hover:text-volt">
             {r.headline}
           </a>
           <p className="mt-0.5 text-xs text-muted">
@@ -495,7 +495,7 @@ function Reports9View({ r }: { r: Reports9 | undefined }) {
         <>
           <p className={`label text-[11px] ${r.status === 'found' ? 'text-volt' : 'text-amber'}`}>{r.label}</p>
           {r.quote && (
-            <figure className="mt-3 border-l-[3px] border-volt pl-3">
+            <figure className="mt-3 border-l-[3px] border-mark pl-3">
               <blockquote className="text-[17px]">“{r.quote.text}”</blockquote>
               <figcaption className="mt-1 text-xs text-muted">
                 <a href={r.quote.url} target="_blank" rel="noopener noreferrer" className="underline">
@@ -507,7 +507,7 @@ function Reports9View({ r }: { r: Reports9 | undefined }) {
           {r.items.length > 0 && <ReportList items={r.items} />}
           {r.background.length > 0 && (
             <>
-              <p className="label mt-3 text-[10px] text-muted">{r.background_label}</p>
+              <p className="label mt-3 text-[11px] text-muted">{r.background_label}</p>
               <ReportList items={r.background} />
             </>
           )}
@@ -528,6 +528,7 @@ export default function PlayerPackView({ e, plan, writing }: { e: PackEvent; pla
   return (
     <div className="mt-6">
       <SummaryCard
+        tone="blue"
         kicker={`${e.player} · v ${e.opponent}`}
         stats={stats}
         sentence={plan?.section6?.summary?.text ?? undefined}
@@ -544,8 +545,8 @@ export default function PlayerPackView({ e, plan, writing }: { e: PackEvent; pla
       </p>
       <Plan6 e={e} plan={plan} writing={writing} templates={e.field_templates} />
       <PackCharts e={e} />
-      <div className="mt-6">
-        <p className="label mb-1 text-[10px] text-muted">The data pack</p>
+      <div className="mt-8">
+        <p className="label mb-1 text-[12px] text-muted">The data pack</p>
         <Snapshot1 e={e} />
         <Matchups2 e={e} />
         <Dismissals3 e={e} />

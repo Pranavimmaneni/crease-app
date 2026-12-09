@@ -1,4 +1,4 @@
-// Sign in and create an account (F8). Look: docs/mockups/DesktopAdminSignIn.png, for everyone.
+// Sign in and create an account (F8). Spotlight look (spec v2 section 6): a 440 px card in the centre, 50 px fields.
 // No email check and no password reset in Phase 1; an admin resets passwords.
 // Sign-up needs a single-use invite code from the admin (plan v3 W-24b). A link may carry it: /signup?code=...
 import { useState, type FormEvent } from 'react'
@@ -43,25 +43,24 @@ export default function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
     }
   }
 
+  const field = 'field mt-2 h-[50px] text-[16px]'
   return (
-    <div className="relative min-h-screen overflow-hidden bg-ink text-paper">
-      <div aria-hidden="true" className="absolute inset-y-0 right-0 hidden w-[34%] bg-surface lg:block" />
-      <div aria-hidden="true" className="absolute inset-y-0 right-[30%] hidden w-8 -skew-x-[14deg] bg-volt lg:block" />
-      <div className="relative mx-auto max-w-[1440px] px-4 py-10 lg:px-[120px]">
+    <div className="min-h-screen bg-bg px-4 py-6 text-fg lg:py-10">
+      <div className="mx-auto max-w-[440px]">
         <Logo />
-        <main id="main" className="mt-14 max-w-[460px]">
-          <span className="label inline-block -skew-x-12 bg-volt px-3 py-1.5 text-[12px] text-ink">
-            <span className="inline-block skew-x-12">{isSignUp ? 'Free account, by invite' : 'Welcome back'}</span>
+        <main id="main" className="card card-pad mt-8 lg:mt-14">
+          <span className="inline-flex items-center rounded-full bg-volt px-3 py-1 text-[12px] font-bold text-ink">
+            {isSignUp ? 'Free account, by invite' : 'Welcome back'}
           </span>
-          <h1 className="display mt-3 text-[64px] uppercase lg:text-[84px]">{isSignUp ? 'Sign up' : 'Sign in'}</h1>
-          <p className="mt-3 text-[16px] leading-relaxed text-paper/85">
+          <h1 className="display mt-3 text-[34px] uppercase lg:text-[52px]">{isSignUp ? 'Sign up' : 'Sign in'}</h1>
+          <p className="mt-3 text-[15px] leading-relaxed text-muted">
             Stat pages, popular questions and saved answers need no account. Sign in to ask new questions:
             10 a day, free.
           </p>
-          <form onSubmit={submit} className="mt-8 space-y-5" noValidate>
+          <form onSubmit={submit} className="mt-6 space-y-4" noValidate>
             {isSignUp && (
               <label className="block">
-                <span className="label block text-[12px]">Invite code</span>
+                <span className="label block text-[11px]">Invite code</span>
                 <input
                   type="text"
                   autoComplete="off"
@@ -73,7 +72,7 @@ export default function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
                   onChange={(e) => setCode(e.target.value)}
                   placeholder="ABCD-EFGH-JKLM"
                   aria-describedby="invite-rule"
-                  className="mt-2 h-14 w-full border-2 border-line-strong bg-surface px-4 text-[16px] tracking-widest text-paper uppercase focus:border-volt focus:outline-none"
+                  className={`${field} tracking-widest uppercase`}
                 />
                 <span id="invite-rule" className="mt-1 block text-xs text-muted">
                   Crease is invite-only for now. Each code works for one account.
@@ -81,18 +80,18 @@ export default function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
               </label>
             )}
             <label className="block">
-              <span className="label block text-[12px]">Email</span>
+              <span className="label block text-[11px]">Email</span>
               <input
                 type="email"
                 autoComplete="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="mt-2 h-14 w-full border-2 border-line-strong bg-surface px-4 text-[16px] text-paper focus:border-volt focus:outline-none"
+                className={field}
               />
             </label>
             <label className="block">
-              <span className="label block text-[12px]">Password</span>
+              <span className="label block text-[11px]">Password</span>
               <input
                 type="password"
                 autoComplete={isSignUp ? 'new-password' : 'current-password'}
@@ -101,7 +100,7 @@ export default function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 aria-describedby={isSignUp ? 'password-rule' : undefined}
-                className="mt-2 h-14 w-full border-2 border-line-strong bg-surface px-4 text-[16px] text-paper focus:border-volt focus:outline-none"
+                className={field}
               />
               {isSignUp && (
                 <span id="password-rule" className="mt-1 block text-xs text-muted">
@@ -110,21 +109,17 @@ export default function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
               )}
             </label>
             {error && (
-              <p role="alert" className="border border-orange p-3 text-sm text-orange">
+              <p role="alert" className="rounded-tile border border-line border-l-4 border-l-warn bg-soft p-3 text-sm text-warn">
                 {error}
               </p>
             )}
-            <button
-              type="submit"
-              disabled={busy}
-              className="display h-14 w-full bg-volt text-[26px] text-ink uppercase disabled:opacity-60"
-            >
+            <button type="submit" disabled={busy} className="btn btn-primary w-full">
               {busy ? 'One moment' : isSignUp ? 'Create account' : 'Sign in'}
             </button>
           </form>
-          <p className="mt-6 text-sm text-paper/85">
+          <p className="mt-6 text-sm">
             {isSignUp ? 'Have an account? ' : 'No account yet? '}
-            <Link to={(isSignUp ? '/signin' : '/signup') + keepNext} className="font-bold text-volt underline">
+            <Link to={(isSignUp ? '/signin' : '/signup') + keepNext} className="font-bold text-accent-text underline">
               {isSignUp ? 'Sign in' : 'Create one'}
             </Link>
           </p>

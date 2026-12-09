@@ -6,6 +6,8 @@ import type { Auction } from './engine'
 import { Details, InfoTip } from '../ui'
 import { PriceBands, bandRows } from './charts'
 import { cr, gapName } from './reasons'
+import { teamColor } from './teamColors'
+import { TeamMark } from './ui'
 import { filledShare as share, resultText, teamReports, type TeamReport } from './result'
 
 function UserLines({ me, ai }: { me: TeamReport; ai: TeamReport[] }) {
@@ -56,7 +58,7 @@ function CopyResult({ a }: { a: Auction }) {
       <button
         type="button"
         onClick={copy}
-        className="label border border-volt px-3 py-2 text-[11px] text-volt"
+        className="btn btn-secondary min-h-11 text-[14px]"
         data-testid="copy-result"
       >
         {state === 'copied' ? 'Copied' : 'Copy my result'}
@@ -69,7 +71,7 @@ function CopyResult({ a }: { a: Auction }) {
           rows={text.split('\n').length + 1}
           onFocus={(e) => e.currentTarget.select()}
           aria-label="My result as text"
-          className="mt-2 block w-full resize-none bg-ink p-2 font-mono text-[12px] text-paper"
+          className="dark mt-2 block w-full resize-none rounded-tile bg-ink p-3 font-mono text-[12px] text-fg"
           data-testid="result-text"
         />
       )}
@@ -82,7 +84,7 @@ export function ReportCard({ a }: { a: Auction }) {
   const me = reports.find((r) => r.isUser)
   return (
     <section className="mt-6">
-      <h2 className="display flex items-center text-[28px] uppercase">
+      <h2 className="display flex items-center text-[28px] uppercase lg:text-[34px]">
         Report card
         <InfoTip label="Report card terms">
           Gaps: the roles each team had to fill when the auction opened. A role is filled when the team bought enough
@@ -91,8 +93,11 @@ export function ReportCard({ a }: { a: Auction }) {
         </InfoTip>
       </h2>
       {me && (
-        <div className="mt-3 bg-surface p-4">
-          <p className="label text-[11px] text-volt">You · {me.name}</p>
+        <div className="card card-pad mt-3 border-t-4" style={{ borderTopColor: teamColor(me.code)?.main ?? 'var(--mark)' }}>
+          <p className="label flex items-center gap-2 text-[12px] text-accent-text">
+            <TeamMark code={me.code} />
+            You · {me.name}
+          </p>
           <UserLines me={me} ai={reports.filter((r) => !r.isUser)} />
           <CopyResult a={a} />
         </div>
@@ -103,27 +108,27 @@ export function ReportCard({ a }: { a: Auction }) {
           <PriceBands rows={bandRows(a, null, 10)} title="Top 10 buys v price band" />
         </Details>
       )}
-      <div className="scroll-x mt-3">
-        <table className="w-full min-w-[640px] text-left text-[13px]">
+      <div className="card card-pad scroll-x mt-3">
+        <table className="w-full min-w-[640px] text-left text-[14px]">
           <thead className="label text-[10px] text-muted">
             <tr>
-              <th className="py-2 pr-3">Team</th>
-              <th className="py-2 pr-3">Gaps filled</th>
-              <th className="py-2 pr-3">Spent</th>
-              <th className="py-2 pr-3">P50 of buys</th>
-              <th className="py-2 pr-3">Steals</th>
-              <th className="py-2 pr-3">Overpays</th>
-              <th className="py-2 pr-3">Squad</th>
+              <th className="py-2.5 pr-3">Team</th>
+              <th className="py-2.5 pr-3">Gaps filled</th>
+              <th className="py-2.5 pr-3 text-right">Spent</th>
+              <th className="py-2.5 pr-3 text-right">P50 of buys</th>
+              <th className="py-2.5 pr-3 text-right">Steals</th>
+              <th className="py-2.5 pr-3 text-right">Overpays</th>
+              <th className="py-2.5 pr-3">Squad</th>
             </tr>
           </thead>
           <tbody>
             {reports.map((r) => (
-              <tr key={r.code} className={`border-t border-line align-top ${r.isUser ? 'text-volt' : ''}`}>
-                <td className="py-2 pr-3 font-bold">
-                  {r.code}
+              <tr key={r.code} className={`border-t border-line align-top ${r.isUser ? 'text-accent-text' : ''}`}>
+                <td className="py-3 pr-3 font-bold whitespace-nowrap">
+                  <TeamMark code={r.code} /> {r.code}
                   {r.isUser ? ' (you)' : ''}
                 </td>
-                <td className="py-2 pr-3">
+                <td className="py-3 pr-3">
                   <b>
                     {r.filled} of {r.roles} role{r.roles === 1 ? '' : 's'}
                   </b>
@@ -132,11 +137,11 @@ export function ReportCard({ a }: { a: Auction }) {
                     {r.slots < r.gaps.reduce((s, g) => s + g.want, 0) ? ` · ${r.slots} slots` : ''}
                   </span>
                 </td>
-                <td className="py-2 pr-3">{cr(r.spend)}</td>
-                <td className="py-2 pr-3">{cr(r.value)}</td>
-                <td className="py-2 pr-3">{r.steals}</td>
-                <td className="py-2 pr-3">{r.overpays}</td>
-                <td className="py-2 pr-3">
+                <td className="py-3 pr-3 text-right">{cr(r.spend)}</td>
+                <td className="py-3 pr-3 text-right">{cr(r.value)}</td>
+                <td className="py-3 pr-3 text-right">{r.steals}</td>
+                <td className="py-3 pr-3 text-right">{r.overpays}</td>
+                <td className="py-3 pr-3">
                   {r.squad} ({r.overseas} overseas)
                 </td>
               </tr>

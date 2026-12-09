@@ -12,7 +12,7 @@ export function XiNotice({ e }: { e: InputsEvent }) {
   const auction = !!label && /auction buys unknown/i.test(label)
   if (n === 0) {
     return (
-      <div role="status" className="mt-6 border border-amber p-4 text-sm">
+      <div role="status" className="card mt-6 border-l-4 border-l-warn p-4 text-sm lg:px-[22px]">
         <p className="label text-[11px] text-amber">No likely XI</p>
         <p className="mt-1">
           {auction
@@ -25,7 +25,7 @@ export function XiNotice({ e }: { e: InputsEvent }) {
   }
   if (!auction && n >= 11) return null
   return (
-    <div role="status" className="mt-6 border border-amber p-4 text-sm">
+    <div role="status" className="card mt-6 border-l-4 border-l-warn p-4 text-sm lg:px-[22px]">
       <p className="label text-[11px] text-amber">{auction ? 'Auction buys unknown' : 'Short XI'}</p>
       <p className="mt-1">
         {auction
@@ -41,8 +41,8 @@ export function PastReportsBlock({ r }: { r: PastReports }) {
   const ratings = r.icc_ratings.slice(-4)
   const tags = r.pitch_tags.slice(-6)
   return (
-    <div className="mt-3 bg-surface p-4">
-      <p className="label text-[10px] text-muted">Pitch: {r.label}</p>
+    <div className="mt-3 rounded-tile bg-soft p-4">
+      <p className="label text-[11px] text-muted">Pitch: {r.label}</p>
       {ratings.length || tags.length ? (
         <ul className="mt-2 space-y-1 text-sm">
           {ratings.map((x) => (
@@ -145,30 +145,30 @@ export default function DataView({ e }: { e: InputsEvent }) {
         {v.city ? `, ${v.city}` : ''} · last {v.window.seasons} seasons{v.window.widened ? ' (widened to reach 20 innings)' : ''}
       </h3>
       <div className="mt-2 grid gap-3 sm:grid-cols-3">
-        <div className="bg-surface p-4">
-          <p className="label text-[10px] text-muted">Par first innings</p>
-          <p className="display mt-1 text-[44px]">{v.first_innings.avg_first_innings ?? '–'}</p>
-          <p className="text-sm">
+        <div className="rounded-tile bg-soft p-4">
+          <p className="label text-[11px] text-muted">Par first innings</p>
+          <p className="display mt-2 text-[40px] lg:text-[48px]">{v.first_innings.avg_first_innings ?? '–'}</p>
+          <p className="mt-1 text-sm">
             {v.first_innings.innings} innings · powerplay {v.first_innings.avg_pp ?? '–'}, death {v.first_innings.avg_death ?? '–'}
           </p>
         </div>
-        <div className="bg-surface p-4">
-          <p className="label text-[10px] text-muted">Chasing side won</p>
-          <p className="display mt-1 text-[44px]">
+        <div className="rounded-tile bg-soft p-4">
+          <p className="label text-[11px] text-muted">Chasing side won</p>
+          <p className="display mt-2 text-[40px] lg:text-[48px]">
             {tc.chase_wins} of {tc.results}
           </p>
-          <p className="text-sm">
+          <p className="mt-1 text-sm">
             {tc.chose_field} toss winners chose to field; {tc.toss_winner_won} toss winners won.
           </p>
         </div>
-        <div className="bg-surface p-4">
-          <p className="label text-[10px] text-muted">Dew likely (night matches)</p>
+        <div className="rounded-tile bg-soft p-4">
+          <p className="label text-[11px] text-muted">Dew likely (night matches)</p>
           {dew && dew.night_matches ? (
             <>
-              <p className="display mt-1 text-[44px]">
+              <p className="display mt-2 text-[40px] lg:text-[48px]">
                 {dew.dew_likely_matches} of {dew.night_matches}
               </p>
-              <p className="text-sm">From reanalysis weather, not measured at the ground.</p>
+              <p className="mt-1 text-sm">From reanalysis weather, not measured at the ground.</p>
             </>
           ) : (
             <p className="mt-2 text-sm text-muted">No dew estimate for this ground.</p>

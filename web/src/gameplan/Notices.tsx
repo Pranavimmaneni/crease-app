@@ -22,14 +22,15 @@ const PLAN_REASON: Record<string, string> = {
 const RETRY = new Set(['rate_limit', 'server', 'network', 'timeout', 'no_submit', 'data', 'error'])
 
 function Box({ tone, title, sub, children, actions }: { tone: 'amber' | 'orange' | 'line'; title: string; sub?: string; children?: ReactNode; actions?: ReactNode }) {
-  const border = tone === 'amber' ? 'border-amber' : tone === 'orange' ? 'border-orange' : 'border-line-strong'
+  // A card with a 4 px left line: warn for a note, red for an error (ErrorBox look).
+  const border = tone === 'amber' ? 'border-l-warn' : tone === 'orange' ? 'border-l-red' : 'border-l-line-strong'
   const color = tone === 'amber' ? 'text-amber' : tone === 'orange' ? 'text-orange' : 'text-muted'
   return (
-    <div role={tone === 'orange' ? 'alert' : 'status'} className={`mt-6 border p-4 text-sm ${border}`}>
+    <div role={tone === 'orange' ? 'alert' : 'status'} className={`card mt-6 border-l-4 p-4 text-sm lg:px-[22px] ${border}`}>
       <p className={`label text-[11px] ${color}`}>{title}</p>
-      {sub && <p className="mt-1 font-semibold">{sub}</p>}
+      {sub && <p className="mt-1 text-[15px] font-semibold">{sub}</p>}
       {children && <div className="mt-1 text-muted">{children}</div>}
-      {actions && <div className="mt-3 flex flex-wrap gap-2">{actions}</div>}
+      {actions && <div className="mt-4 flex flex-wrap gap-2">{actions}</div>}
     </div>
   )
 }
@@ -39,7 +40,7 @@ export function ActionButton({ onClick, children, primary = false }: { onClick: 
     <button
       type="button"
       onClick={onClick}
-      className={`display h-12 px-5 text-[20px] uppercase ${primary ? 'bg-volt text-ink' : 'border border-line-strong text-paper'}`}
+      className={`btn ${primary ? 'btn-primary' : 'btn-secondary'}`}
     >
       {children}
     </button>

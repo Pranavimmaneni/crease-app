@@ -1,9 +1,11 @@
 // Venues tab: venues grouped by competition (PRD "Navigation").
+// Look: design spec v2, section 6 (03_players layout: page title, filters, cards).
 import { Link } from 'react-router-dom'
 import { query, useApi, type Comp, type VenueListItem } from '../lib/api'
 import { COMPS, useFilters, withFilters } from '../lib/filters'
 import { seasons } from '../lib/format'
 import { Empty, ErrorBox, FilterBar, Loading, Page, SectionTitle } from '../components/ui'
+import { GREEN_TEXT } from './Player'
 
 interface Group {
   comp: string
@@ -15,8 +17,8 @@ export default function Venues() {
   const [filters] = useFilters()
   const list = useApi<{ competitions: Group[] }>(`/api/venues${query(filters)}`)
   return (
-    <Page className="py-4 lg:py-10">
-      <h1 className="display text-[44px] uppercase lg:text-[72px]">Venues</h1>
+    <Page className="py-5 lg:py-8">
+      <h1 className="display text-[34px] uppercase lg:text-[52px]">Venues</h1>
       <div className="mt-3">
         <FilterBar />
       </div>
@@ -32,12 +34,12 @@ export default function Venues() {
           <SectionTitle note={`${group.venues.length} grounds`}>
             {COMPS.find((c) => c.comp === group.comp)?.label ?? group.comp}
           </SectionTitle>
-          <ul className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
+          <ul className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 lg:gap-3.5">
             {group.venues.map((v) => (
               <li key={v.venue_id}>
                 <Link
                   to={withFilters(`/venues/${v.venue_id}`, { ...filters, comp: filters.comp ?? (group.comp as Comp) })}
-                  className="flex min-h-14 items-center justify-between gap-3 bg-surface px-4 py-2"
+                  className="card flex min-h-16 items-center justify-between gap-3 px-4 py-3 hover:bg-soft lg:px-[18px]"
                 >
                   <span>
                     <span className="block font-semibold">{v.name}</span>
@@ -46,8 +48,8 @@ export default function Venues() {
                     </span>
                   </span>
                   <span className="text-right">
-                    <span className="display block text-[24px] text-green">{v.matches}</span>
-                    <span className="label text-[9px] text-muted">matches</span>
+                    <span className={`display block text-[26px] ${GREEN_TEXT}`}>{v.matches}</span>
+                    <span className="text-[12px] text-muted">matches</span>
                   </span>
                 </Link>
               </li>

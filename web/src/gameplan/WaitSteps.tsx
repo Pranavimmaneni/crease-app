@@ -5,13 +5,13 @@ type State = 'wait' | 'run' | 'done' | 'skip' | 'stop'
 
 function Step({ state, title, detail }: { state: State; title: string; detail?: string }) {
   const mark = state === 'done' ? '✓' : state === 'run' ? '…' : state === 'skip' ? '–' : state === 'stop' ? '×' : ''
-  const color = state === 'done' ? 'text-volt' : state === 'run' ? 'text-white' : 'text-muted'
+  const color = state === 'done' || state === 'run' ? 'text-fg' : 'text-muted'
   return (
     <li className="flex min-h-11 items-center gap-3 border-t border-line py-2 first:border-t-0">
       <span
         aria-hidden="true"
-        className={`flex h-7 w-7 shrink-0 items-center justify-center border text-[15px] font-bold ${
-          state === 'done' ? 'border-volt text-volt' : state === 'run' ? 'border-white' : 'border-line-strong text-muted'
+        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-[1.5px] text-[14px] font-bold ${
+          state === 'done' ? 'border-volt bg-volt text-ink' : state === 'run' ? 'border-mark text-fg' : 'border-line-strong text-muted'
         }`}
       >
         {mark}
@@ -65,7 +65,7 @@ export default function WaitSteps({
   const write: State = inputsMs === null ? (failed ? 'stop' : 'wait') : finished ? (model ? 'done' : 'skip') : failed ? 'stop' : 'run'
   const check: State = finished ? 'done' : failed ? 'stop' : 'wait'
   return (
-    <section className="mt-6 bg-surface p-4" aria-live="polite" aria-label="Plan progress">
+    <section className="card card-pad mt-6" aria-live="polite" aria-label="Plan progress">
       <ol>
         <Step state={read} title="Reading the data" detail={inputsMs !== null ? `(${(inputsMs / 1000).toFixed(1)} s)` : undefined} />
         <Step

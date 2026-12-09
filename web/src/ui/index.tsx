@@ -1,5 +1,5 @@
 // UI kit for the declutter rules (plan v4 U1, P-2). Rules in docs/ui_rules.md.
-// Crease look: square corners, no shadows, no gradients, label type for small caps text.
+// Crease look (design spec v2): cards with soft corners, pills for badges, label type for small caps text.
 // The limits are in the types: a SummaryCard has at most 3 numbers and 1 sentence; ShowMore shows 5.
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
@@ -7,11 +7,11 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
 const BADGE = {
   low: 'border-dashed border-line-strong text-muted', // Low sample
-  estimate: 'border-amber text-amber', // Estimate, model value
-  data: 'border-line-strong text-muted', // Data to 25 Oct
-  info: 'border-blue text-four-blue',
-  good: 'border-green text-paper',
-  warn: 'border-orange text-orange',
+  estimate: 'border-transparent bg-soft text-warn', // Estimate, model value
+  data: 'border-transparent bg-soft text-muted', // Data to 25 Oct
+  info: 'border-transparent bg-accent-bg text-accent-text',
+  good: 'border-transparent bg-green/15 text-fg',
+  warn: 'border-warn text-warn',
 } as const
 
 export type BadgeTone = keyof typeof BADGE
@@ -19,7 +19,7 @@ export type BadgeTone = keyof typeof BADGE
 /** A small label in place of a sentence: "Low sample", "Estimate", "Data to 25 Oct". Never colour alone. */
 export function Badge({ tone = 'info', children, title }: { tone?: BadgeTone; children: ReactNode; title?: string }) {
   return (
-    <span title={title} className={`label inline-flex items-center border px-1.5 py-0.5 text-[9px] leading-none ${BADGE[tone]}`}>
+    <span title={title} className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] leading-none font-bold ${BADGE[tone]}`}>
       {children}
     </span>
   )
@@ -38,8 +38,8 @@ export interface Stat {
 export function StatTile({ value, label, badge, accent = false }: Stat & { accent?: boolean }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <span className={`display text-[34px] lg:text-[44px] ${accent ? 'text-volt' : ''}`}>{value}</span>
-      <span className="label flex flex-wrap items-center gap-1.5 text-[10px] text-muted">
+      <span className={`display text-[36px] lg:text-[52px] ${accent ? 'text-volt' : ''}`}>{value}</span>
+      <span className="flex flex-wrap items-center gap-1.5 text-[13px] opacity-75">
         {label}
         {badge}
       </span>
@@ -67,11 +67,11 @@ export function SummaryCard({
   action?: ReactNode
   tone?: 'surface' | 'blue'
 }) {
-  const bg = tone === 'blue' ? 'bg-blue text-white' : 'bg-surface text-paper'
+  const bg = tone === 'blue' ? 'hero dark' : 'card text-fg'
   return (
-    <section className={`p-4 lg:p-6 ${bg}`}>
+    <section className={`p-[18px] lg:p-[22px] ${bg}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="label text-[11px]">{kicker}</p>
+        <p className="label text-[12px]">{kicker}</p>
         {badges && <div className="flex flex-wrap gap-1.5">{badges}</div>}
       </div>
       {stats && (
@@ -103,8 +103,8 @@ export function Details({
   count?: number
 }) {
   return (
-    <details className="group border-t border-line" open={open || undefined}>
-      <summary className="label flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-[11px] [&::-webkit-details-marker]:hidden">
+    <details className="group mt-3 rounded-card border border-line bg-card px-4 lg:px-[22px]" open={open || undefined}>
+      <summary className="label flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 text-[11px] [&::-webkit-details-marker]:hidden">
         <span>
           {summary}
           {count !== undefined && <span className="ml-1 text-muted">({count})</span>}
@@ -150,7 +150,7 @@ export function ShowMore<T>({
           aria-expanded={all}
           aria-controls={listId}
           onClick={() => setAll((v) => !v)}
-          className="label mt-2 min-h-11 border border-line-strong px-3 text-[10px]"
+          className="pill mt-2 min-h-11"
         >
           {all ? 'Show less' : `${label} (${items.length - limit})`}
         </button>
@@ -195,9 +195,9 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
         aria-expanded={open}
         aria-controls={id}
         onClick={() => (open ? close() : setOpen(true))}
-        className="inline-flex h-11 w-11 items-center justify-center text-muted hover:text-paper"
+        className="inline-flex h-11 w-11 items-center justify-center text-muted hover:text-fg"
       >
-        <span aria-hidden="true" className="flex h-5 w-5 items-center justify-center border border-current font-mono text-[12px] italic">
+        <span aria-hidden="true" className="flex h-5 w-5 items-center justify-center rounded-full border-[1.5px] border-current text-[11px] font-bold">
           i
         </span>
       </button>
@@ -208,7 +208,7 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
           role="dialog"
           aria-label={label}
           tabIndex={-1}
-          className="fixed inset-x-0 bottom-0 z-50 max-h-[70vh] overflow-y-auto border-t-2 border-volt bg-surface p-4 text-[14px] text-paper outline-none sm:absolute sm:inset-x-auto sm:bottom-auto sm:top-full sm:left-0 sm:w-80 sm:border sm:border-line-strong"
+          className="fixed inset-x-0 bottom-0 z-50 max-h-[70vh] overflow-y-auto rounded-t-[16px] border border-line bg-card p-5 text-[14px] text-fg shadow-[var(--shadow-card)] outline-none sm:absolute sm:inset-x-auto sm:bottom-auto sm:top-full sm:left-0 sm:w-80 sm:rounded-card sm:p-4"
         >
           <div className="mb-2 flex items-center justify-between gap-2">
             <p className="label text-[11px]">{label}</p>

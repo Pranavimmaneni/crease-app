@@ -13,7 +13,7 @@ const STATUS: Record<string, string> = {
 export default function Questions({ items, live }: { items: Question[]; live: boolean }) {
   if (!items.length && !live) return null
   return (
-    <section className="mt-6 bg-surface p-4" aria-live="polite" aria-labelledby="questions-title">
+    <section className="card card-pad mt-6" aria-live="polite" aria-labelledby="questions-title">
       <h2 id="questions-title" className="label text-[12px]">
         Questions the AI asked{items.length ? ` · ${items.length}` : ''}
       </h2>
@@ -31,13 +31,13 @@ export default function Questions({ items, live }: { items: Question[]; live: bo
             </p>
             {q.status ? (
               <p className="mt-1 text-[13px]">
-                <span className={`label mr-2 text-[10px] ${q.status === 'answered' ? 'text-volt' : 'text-amber'}`}>{STATUS[q.status] ?? q.status}</span>
+                <span className={`label mr-2 text-[11px] ${q.status === 'answered' ? 'text-volt' : 'text-amber'}`}>{STATUS[q.status] ?? q.status}</span>
                 {q.text}
               </p>
             ) : (
               <p className="mt-1 text-[13px] text-muted">Asking…</p>
             )}
-            <Link to={`/ask?q=${encodeURIComponent(q.question)}`} target="_blank" className="label inline-flex min-h-11 items-center text-[10px] text-muted underline underline-offset-4">
+            <Link to={`/ask?q=${encodeURIComponent(q.question)}`} target="_blank" className="label inline-flex min-h-11 items-center text-[11px] text-muted underline underline-offset-4 hover:text-fg">
               Open in Ask (new tab) →
             </Link>
           </li>

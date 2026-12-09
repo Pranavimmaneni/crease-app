@@ -39,17 +39,19 @@ class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   render() {
     if (!this.state.failed) return this.props.children
     return (
-      <div role="alert" className="mx-auto max-w-[760px] p-6 text-paper">
-        <h1 className="display text-[44px] uppercase">This page stopped</h1>
-        <p className="mt-2 text-muted">Something went wrong on this page. Your account and the data are not changed.</p>
-        <p className="mt-4 flex flex-wrap gap-3">
-          <button onClick={() => window.location.reload()} className="h-12 bg-volt px-5 font-semibold text-ink">
-            Reload
-          </button>
-          <a href="/" className="flex h-12 items-center border border-line-strong px-5 font-semibold">
-            Home
-          </a>
-        </p>
+      <div className="mx-auto max-w-[760px] px-4 py-8 lg:px-8">
+        <div role="alert" className="card card-pad border-l-4 border-l-red text-fg">
+          <h1 className="display text-[34px] uppercase lg:text-[52px]">This page stopped</h1>
+          <p className="mt-2 text-muted">Something went wrong on this page. Your account and the data are not changed.</p>
+          <p className="mt-4 flex flex-wrap gap-3">
+            <button onClick={() => window.location.reload()} className="btn btn-primary">
+              Reload
+            </button>
+            <a href="/" className="btn btn-secondary">
+              Home
+            </a>
+          </p>
+        </div>
       </div>
     )
   }

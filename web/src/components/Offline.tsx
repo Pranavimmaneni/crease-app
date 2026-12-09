@@ -20,7 +20,7 @@ export function OfflineBanner() {
   const online = useOnline()
   if (online) return null
   return (
-    <div role="status" className="bg-amber px-4 py-2 text-center text-[13px] font-semibold text-ink">
+    <div role="status" className="border-b border-line bg-soft px-4 py-2 text-center text-[13px] font-semibold text-warn">
       You're offline. Pages you opened before still work. Ask and sign-in need a connection.
     </div>
   )

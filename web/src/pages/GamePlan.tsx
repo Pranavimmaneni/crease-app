@@ -122,25 +122,25 @@ export default function GamePlan() {
   const asked = plan?.questions?.length ? plan.questions : questionsFromEvents(events)
 
   return (
-    <Page className="py-6">
-      <p className="label text-[11px] text-volt">Game plan</p>
+    <Page className="py-6 lg:py-8">
+      <p className="label text-[12px] text-volt">Game plan</p>
       <div className="mt-2 flex items-center gap-1">
-        <h1 className="display text-[44px] uppercase lg:text-[80px]">{tab === 'player' ? 'Plan v a batter' : 'Plan a match'}</h1>
+        <h1 className="display text-[34px] uppercase lg:text-[52px]">{tab === 'player' ? 'Plan v a batter' : 'Plan a match'}</h1>
         <InfoTip label={tab === 'player' ? 'About the player plan' : 'About the game plan'}>
           {tab === 'player'
             ? 'A plan against one batter: how he scores and gets out, by bowler kind and phase, the opponent’s bowlers, the ground, and match reports. Only data from before the match date is used.'
             : 'Pick the opponent, the ground and the match date. Crease reads only data from before that date: their likely XI, where each batter is weakest, their bowlers by phase, and the ground’s record.'}
         </InfoTip>
       </div>
-      <div className="mt-3">
+      <div className="mt-4">
         <SubTabs tabs={TABS} active={tab} onChange={setTab} />
       </div>
       {ready && !user ? (
-        <div className="mt-6 bg-surface p-5">
-          <p>Sign in to make a game plan.</p>
+        <div className="card card-pad mt-6">
+          <p className="text-[15px]">Sign in to make a game plan.</p>
           <Link
             to={`/signin?next=${encodeURIComponent(tab === 'player' ? '/gameplan?tab=player' : '/gameplan')}`}
-            className="display mt-3 inline-flex h-12 items-center bg-volt px-5 text-[22px] text-ink uppercase"
+            className="btn btn-primary mt-4"
           >
             Sign in
           </Link>
@@ -159,7 +159,7 @@ export default function GamePlan() {
             quota={game_plans}
           />
           {options.error && (
-            <div role="alert" className="mt-4 border border-orange p-4 text-sm text-orange">
+            <div role="alert" className="card mt-4 border-l-4 border-l-red p-4 text-sm text-fg">
               Could not load the team and ground lists ({options.error}). Reload the page in a minute.
             </div>
           )}
@@ -190,7 +190,7 @@ export default function GamePlan() {
           {inputs && <DataView e={inputs} />}
 
           {!started && !stop && user && (
-            <div className="mt-8">
+            <div className="mt-6">
               <Empty>Pick the teams, the ground and the date, then press Make plan.</Empty>
             </div>
           )}

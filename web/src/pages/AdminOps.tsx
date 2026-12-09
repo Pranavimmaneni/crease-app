@@ -28,8 +28,8 @@ import type {
   TeamPlan,
 } from '../lib/types_ops'
 
-const MUTED = 'text-[#4b5260]'
-const RULE = 'border-[#e3e5ea]'
+const MUTED = 'text-muted'
+const RULE = 'border-line'
 const MIGRATION_NOTE = 'Run the Phase 3 migration first (python db/migrate.py --execute).'
 
 // ---------------------------------------------------------------- shared parts
@@ -92,12 +92,12 @@ function PanelTitle({ children, note }: { children: ReactNode; note?: ReactNode 
 }
 
 function Note({ children }: { children: ReactNode }) {
-  return <p className="mt-4 bg-[#f1f2f4] p-4 text-sm text-[#333a46]">{children}</p>
+  return <p className="mt-4 rounded-card bg-soft p-4 text-sm text-fg">{children}</p>
 }
 
 function Alert({ children }: { children: ReactNode }) {
   return (
-    <p role="alert" className="mt-4 border border-red p-3 text-sm text-red">
+    <p role="alert" className="card mt-4 border-l-4 border-l-red p-3 text-sm text-fg">
       {children}
     </p>
   )
@@ -105,7 +105,7 @@ function Alert({ children }: { children: ReactNode }) {
 
 function Notice({ children }: { children: ReactNode }) {
   return (
-    <p role="status" className="mt-4 bg-volt p-3 text-sm font-semibold">
+    <p role="status" className="mt-4 rounded-card bg-volt p-3 text-sm font-semibold text-ink">
       {children}
     </p>
   )
@@ -126,7 +126,7 @@ function LoadState({ error, what }: { error: string; what: string }) {
 }
 
 function Empty({ children }: { children: ReactNode }) {
-  return <p className="mt-2 border border-dashed border-[#c5c9d2] p-5 text-center text-sm text-[#333a46]">{children}</p>
+  return <p className="mt-2 rounded-card border border-dashed border-line-strong p-5 text-center text-sm text-muted">{children}</p>
 }
 
 const TH = 'px-3 py-3'
@@ -135,9 +135,9 @@ const NUM = `${TD} text-right tabular-nums`
 
 function Table({ head, minWidth = 560, children }: { head: { label: string; right?: boolean }[]; minWidth?: number; children: ReactNode }) {
   return (
-    <div className="scroll-x">
-      <table className="w-full text-left text-sm" style={{ minWidth }}>
-        <thead className="label bg-ink text-[11px] text-white">
+    <div className="card scroll-x">
+      <table className="w-full text-left text-[14px]" style={{ minWidth }}>
+        <thead className="label border-b border-line text-[11px] text-muted">
           <tr>
             {head.map((h) => (
               <th key={h.label} className={`${TH} ${h.right ? 'text-right' : ''}`}>
@@ -164,12 +164,12 @@ function Button({
   tone?: 'dark' | 'outline' | 'blue'
 }) {
   const style =
-    tone === 'dark' ? 'bg-ink text-white' : tone === 'blue' ? 'bg-blue text-white' : 'border-2 border-ink bg-white text-ink'
+    tone === 'dark' ? 'btn-primary' : tone === 'blue' ? 'bg-blue text-white hover:bg-[#1d46d6]' : 'btn-secondary'
   return (
     <button
       onClick={onClick}
       disabled={disabled}
-      className={`min-h-11 shrink-0 px-4 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${style}`}
+      className={`btn min-h-11 shrink-0 px-4 text-sm ${style}`}
     >
       {children}
     </button>
@@ -218,7 +218,7 @@ export function AdminUsers() {
           onChange={(e) => setText(e.target.value)}
           placeholder="name@example.com"
           maxLength={100}
-          className="mt-2 h-11 w-full border-2 border-ink px-3 text-sm"
+          className="field mt-2 h-[50px] text-[16px]"
         />
       </label>
       {data && !data.analyst_role && <Note>The Analyst role is not set up yet. {MIGRATION_NOTE}</Note>}
@@ -316,7 +316,7 @@ function AdminInvites() {
             onChange={(e) => setName(e.target.value)}
             maxLength={100}
             autoComplete="off"
-            className="mt-2 h-11 w-full border-2 border-ink px-3 text-sm"
+            className="field mt-2 h-[50px] text-[16px]"
           />
         </label>
         <Button onClick={() => name.trim() && make()} disabled={!name.trim() || action.busy}>
@@ -325,9 +325,9 @@ function AdminInvites() {
       </form>
       <Messages error={action.error} notice={action.notice} />
       {made && (
-        <p className="mt-3 border-2 border-ink p-4 text-sm">
+        <p className="card mt-3 p-4 text-sm">
           Code for <span className="font-semibold">{made.name}</span>:{' '}
-          <code className="bg-[#f1f2f4] px-2 py-1 text-[18px] font-bold tracking-widest select-all">{made.code}</code>
+          <code className="rounded-cell bg-soft px-2 py-1 text-[18px] font-bold tracking-widest select-all">{made.code}</code>
           <span className={`mt-2 block text-xs ${MUTED}`}>
             Send it to this person yourself. Crease keeps only a hash of it, so you cannot see it again.
           </span>
@@ -420,7 +420,7 @@ function QuotaForm({
     onSave(settingKey, clean)
   }
   return (
-    <div className="border-2 border-ink p-4">
+    <div className="card p-4">
       <h3 className="label text-[12px]">{title}</h3>
       <p className={`mt-1 text-xs ${MUTED}`}>Model questions a day. Empty means no quota. Guests cannot use the model.</p>
       <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -437,7 +437,7 @@ function QuotaForm({
               disabled={!editable}
               onChange={(e) => setDraft({ ...draft, [role]: e.target.value })}
               placeholder="No quota"
-              className="mt-1 h-11 w-full border-2 border-ink px-2 text-sm tabular-nums disabled:border-[#c5c9d2] disabled:bg-[#f1f2f4]"
+              className="field mt-1 h-[50px] text-[16px] tabular-nums disabled:opacity-50"
             />
             <span className={`mt-1 block text-[11px] ${MUTED}`}>
               Default: {fallback[role] === null || fallback[role] === undefined ? 'no quota' : fallback[role]}
@@ -487,13 +487,13 @@ function CapForm({
     onSave('daily_cap_usd', n)
   }
   return (
-    <div className="border-2 border-ink p-4">
+    <div className="card p-4">
       <h3 className="label text-[12px]">Daily model budget</h3>
       <p className="display mt-3 text-[40px]">
         {usd(spend)} <span className={`text-[22px] ${MUTED}`}>of {usd(value)}</span>
       </p>
-      <div className="mt-2 h-3 w-full bg-[#e3e5ea]" role="img" aria-label={`${num(share, 0)}% of today's cap is used`}>
-        <div className={`h-3 ${share >= 100 ? 'bg-red' : share >= 80 ? 'bg-orange' : 'bg-green'}`} style={{ width: `${share}%` }} />
+      <div className="mt-2 h-3 w-full overflow-hidden rounded-full bg-soft" role="img" aria-label={`${num(share, 0)}% of today's cap is used`}>
+        <div className={`h-3 rounded-full ${share >= 100 ? 'bg-red' : share >= 80 ? 'bg-orange' : 'bg-green'}`} style={{ width: `${share}%` }} />
       </div>
       <p className={`mt-2 text-xs ${MUTED}`}>
         Spent today. The day resets at midnight ({timezone}). At the cap, model questions stop; saved answers and pages
@@ -510,7 +510,7 @@ function CapForm({
           value={draft}
           disabled={!editable}
           onChange={(e) => setDraft(e.target.value)}
-          className="mt-1 h-11 w-full border-2 border-ink px-2 text-sm tabular-nums disabled:border-[#c5c9d2] disabled:bg-[#f1f2f4]"
+          className="field mt-1 h-[50px] text-[16px] tabular-nums disabled:opacity-50"
         />
         <span className={`mt-1 block text-[11px] ${MUTED}`}>Default: {usd(fallback)}</span>
       </label>
@@ -529,7 +529,7 @@ function CapForm({
 function ReviewForm({ value, editable, busy, onSave }: { value: boolean; editable: boolean; busy: boolean; onSave: Save }) {
   const [draft, setDraft] = useState(value)
   return (
-    <div className="border-2 border-ink p-4">
+    <div className="card p-4">
       <h3 className="label text-[12px]">Auction team plans</h3>
       <label className="mt-3 flex min-h-11 cursor-pointer items-center gap-3">
         <input
@@ -538,7 +538,7 @@ function ReviewForm({ value, editable, busy, onSave }: { value: boolean; editabl
           checked={draft}
           disabled={!editable}
           onChange={(e) => setDraft(e.target.checked)}
-          className="h-6 w-6 accent-ink"
+          className="h-6 w-6 accent-blue"
         />
         <span className="text-sm font-semibold">An admin must approve each plan before it goes live</span>
       </label>
@@ -564,7 +564,7 @@ const AGENTS: { key: 'agent_gameplan_analyst' | 'agent_auction_assistant' | 'age
 
 function AgentForm({ values, editable, busy, onSave }: { values: SettingValues; editable: boolean; busy: boolean; onSave: Save }) {
   return (
-    <div className="border-2 border-ink p-4">
+    <div className="card p-4">
       <h3 className="label text-[12px]">AI agents</h3>
       {AGENTS.map((a) => (
         <div key={a.key} className="mt-3">
@@ -575,7 +575,7 @@ function AgentForm({ values, editable, busy, onSave }: { values: SettingValues; 
               checked={values[a.key]}
               disabled={!editable || busy}
               onChange={(e) => onSave(a.key, e.target.checked)}
-              className="h-6 w-6 accent-ink"
+              className="h-6 w-6 accent-blue"
             />
             <span className="text-sm font-semibold">{a.label}</span>
           </label>
@@ -731,7 +731,7 @@ export function AdminSettings() {
 const COMP_ORDER = ['T20I', 'IPL', 'SMAT', 'BBL', 'CPL', 'T20 Blast', 'Blast', 'IT20', 'MLC', 'SA20']
 
 function cellStyle(pct: number | null): string {
-  if (pct === null || pct === undefined) return 'bg-[#f1f2f4] text-[#4b5260]'
+  if (pct === null || pct === undefined) return 'bg-soft text-muted'
   if (pct >= 90) return 'bg-green text-white'
   if (pct >= 20) return 'bg-amber text-ink'
   return 'bg-red text-white'
@@ -786,9 +786,9 @@ export function AdminCoverage() {
       <PanelTitle note="All seasons added up">Coverage by competition</PanelTitle>
       <p className={`text-sm ${MUTED}`}>
         Each cell is the share of rows with this data.{' '}
-        <span className="inline-block bg-green px-1 text-white">90% or more</span>{' '}
-        <span className="inline-block bg-amber px-1 text-ink">20 to 90%</span>{' '}
-        <span className="inline-block bg-red px-1 text-white">under 20%</span>
+        <span className="inline-block rounded-cell bg-green px-1.5 text-white">90% or more</span>{' '}
+        <span className="inline-block rounded-cell bg-amber px-1.5 text-ink">20 to 90%</span>{' '}
+        <span className="inline-block rounded-cell bg-red px-1.5 text-white">under 20%</span>
       </p>
       {data.style_gap_players !== null && data.style_gap_players > 0 && (
         <Note>
@@ -801,11 +801,11 @@ export function AdminCoverage() {
           <Empty>No coverage rows yet.</Empty>
         </div>
       ) : (
-        <div className="scroll-x mt-4">
-          <table className="w-full border-collapse text-sm" style={{ minWidth: 200 + matrix.comps.length * 72 }}>
-            <thead className="label bg-ink text-[11px] text-white">
+        <div className="card scroll-x mt-4">
+          <table className="w-full border-collapse text-[14px]" style={{ minWidth: 200 + matrix.comps.length * 72 }}>
+            <thead className="label border-b border-line text-[11px] text-muted">
               <tr>
-                <th className={`${TH} sticky left-0 bg-ink text-left`}>Layer</th>
+                <th className={`${TH} sticky left-0 bg-card text-left`}>Layer</th>
                 {matrix.comps.map((c) => (
                   <th key={c} className={`${TH} text-center`}>
                     {c}
@@ -816,7 +816,7 @@ export function AdminCoverage() {
             <tbody>
               {matrix.rows.map((row) => (
                 <tr key={row.layer} className={`border-b ${RULE}`}>
-                  <th scope="row" className={`${TD} sticky left-0 bg-white text-left font-semibold`}>
+                  <th scope="row" className={`${TD} sticky left-0 bg-card text-left font-semibold`}>
                     {row.layer}
                     <span className={`block text-[11px] font-normal ${MUTED}`}>
                       {[row.layer_group, row.unit].filter(Boolean).join(' · ')}
@@ -828,7 +828,7 @@ export function AdminCoverage() {
                     return (
                       <td
                         key={c}
-                        className={`border border-white px-2 py-2 text-center tabular-nums ${cellStyle(pct)}`}
+                        className={`border-2 border-card px-2 py-2 text-center tabular-nums ${cellStyle(pct)}`}
                         title={cell ? `${num(cell.numerator)} of ${num(cell.denominator)}${cell.unit ? ` ${cell.unit}` : ''}` : 'No data'}
                       >
                         {pct === null ? DASH : `${num(pct, pct < 10 ? 1 : 0)}%`}
@@ -861,7 +861,7 @@ export function AdminEvals() {
             <tr key={`${s.suite}|${s.model}`} className={`border-b ${RULE}`}>
               <td className={`${TD} font-semibold`}>{s.suite}</td>
               <td className={`${TD} font-mono text-xs`}>{s.model ?? DASH}</td>
-              <td className={`${NUM} ${s.passed < s.cases ? 'text-red' : 'text-green'} font-semibold`}>
+              <td className={`${NUM} ${s.passed < s.cases ? 'text-warn' : ''} font-semibold`}>
                 {num(s.passed)} / {num(s.cases)}
               </td>
               <td className={TD}>{when(s.last_run)}</td>
@@ -875,7 +875,7 @@ export function AdminEvals() {
       ) : (
         <ul className="grid gap-4 lg:grid-cols-2">
           {data.runs.map((r) => (
-            <li key={r.file} className="border-2 border-ink p-4">
+            <li key={r.file} className="card p-4">
               <h3 className="text-[17px] font-bold break-words">{r.title}</h3>
               <p className={`mt-1 font-mono text-[11px] break-all ${MUTED}`}>{r.file}</p>
               {r.lines.length > 0 && (
@@ -903,7 +903,7 @@ function cr(value: number | null | undefined): string {
 
 function Metric({ label, value, note }: { label: string; value: string; note: string }) {
   return (
-    <div className="border-2 border-t-8 border-ink border-t-blue p-4">
+    <div className="card border-t-4 border-t-blue p-4">
       <p className="label text-[10px]">{label}</p>
       <p className="display mt-2 text-[36px]">{value}</p>
       <p className={`mt-1 text-xs ${MUTED}`}>{note}</p>
@@ -1002,7 +1002,7 @@ function PoolUpload({ disabled, onDone }: { disabled: boolean; onDone: () => voi
       return `Pool version ${done.pool_version} is stored with ${plural(done.players, 'player')}. It is now active. Store and approve the plans again.${gap}`
     })
   return (
-    <div className="border-2 border-ink p-4">
+    <div className="card p-4">
       <h3 className="label text-[12px]">Upload a new pool (CSV)</h3>
       <p className={`mt-1 text-xs ${MUTED}`}>
         Columns: name, overseas (yes or no), role (batter, keeper, allrounder or bowler). Optional: player_id,
@@ -1017,7 +1017,7 @@ function PoolUpload({ disabled, onDone }: { disabled: boolean; onDone: () => voi
             maxLength={120}
             placeholder="Official register, Dec 2026"
             disabled={disabled}
-            className="mt-1 h-11 w-full border-2 border-ink px-3 text-sm disabled:border-[#c5c9d2] disabled:bg-[#f1f2f4]"
+            className="field mt-1 h-[50px] text-[16px] disabled:opacity-50"
           />
         </label>
         <label className="block">
@@ -1027,7 +1027,7 @@ function PoolUpload({ disabled, onDone }: { disabled: boolean; onDone: () => voi
             accept=".csv,text/csv"
             disabled={disabled}
             onChange={(e: ChangeEvent<HTMLInputElement>) => setFile(e.target.files?.[0] ?? null)}
-            className="mt-1 block min-h-11 w-full text-sm file:mr-3 file:min-h-11 file:border-0 file:bg-ink file:px-4 file:font-semibold file:text-white"
+            className="mt-1 block min-h-11 w-full text-sm file:mr-3 file:min-h-11 file:rounded-btn file:border-0 file:bg-soft file:px-4 file:font-semibold file:text-fg"
           />
         </label>
       </div>
@@ -1062,13 +1062,13 @@ function PlanCard({
   const reviewed = !!plan.reviewed_by
   const top = plan.history?.top_buy
   return (
-    <li className="flex flex-col border-2 border-ink p-4">
+    <li className="card flex flex-col p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="display text-[32px] uppercase">{plan.team}</h3>
         <span
-          className={`label inline-block -skew-x-12 px-3 py-1 text-[10px] ${reviewed ? 'bg-green text-white' : 'bg-orange text-ink'}`}
+          className={`label inline-block rounded-full px-3 py-1 text-[10px] ${reviewed ? 'bg-green text-white' : 'bg-orange text-ink'}`}
         >
-          <span className="inline-block skew-x-12">{reviewed ? 'Approved' : 'Not approved'}</span>
+          <span className="inline-block">{reviewed ? 'Approved' : 'Not approved'}</span>
         </span>
         <span className={`text-xs ${MUTED}`}>Made by {plan.source}</span>
       </div>
@@ -1088,7 +1088,7 @@ function PlanCard({
           {plan.gaps.map((g) => (
             <li
               key={g.role}
-              className={`border-2 px-2 py-1 text-xs font-semibold ${g.priority === 'high' ? 'border-red text-red' : 'border-ink'}`}
+              className={`rounded-full border-[1.5px] px-2.5 py-1 text-xs font-semibold ${g.priority === 'high' ? 'border-red text-fg' : 'border-line-strong'}`}
             >
               {g.count} {g.role}
               {g.priority === 'high' ? ' (high)' : ''}
@@ -1205,7 +1205,7 @@ export function AdminAuction() {
             <td className={TD}>{when(p.created_at)}</td>
             <td className={TD}>
               {p.is_active ? (
-                <span className="label bg-volt px-2 py-1 text-[10px]">Active</span>
+                <span className="label rounded-full bg-volt px-2 py-1 text-[10px] text-ink">Active</span>
               ) : (
                 <Button tone="outline" onClick={() => activate(p.pool_version)} disabled={!data.migrated || !p.stored || action.busy}>
                   Activate
@@ -1226,8 +1226,8 @@ export function AdminAuction() {
       <PanelTitle note={data.require_review ? 'Approval is required before a plan goes live.' : 'Approval is not required now.'}>
         Team plans
       </PanelTitle>
-      <div className="flex flex-wrap items-center gap-3 bg-[#f1f2f4] p-4">
-        <p className="flex-1 text-sm text-[#333a46]">
+      <div className="flex flex-wrap items-center gap-3 rounded-card bg-soft p-4">
+        <p className="flex-1 text-sm text-fg">
           {data.stored
             ? 'These plans are stored for the active pool. Storing again replaces plans that are not approved.'
             : 'These plans are made by rules now and are not stored. Store them to approve them.'}

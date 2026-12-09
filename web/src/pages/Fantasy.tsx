@@ -3,6 +3,7 @@
 // chart (F-1) next; squads, backtest and the India pool behind Details; method text behind 1 InfoTip.
 // Code only, no model: every number comes from /api/fantasy/* (SQL). Guests get all of it; only "Ask about this"
 // needs an account.
+// Spotlight look (spec v2, mockup 10): violet hero, the team in a card on the green field, table style for squads.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useApi } from '../lib/api'
@@ -36,18 +37,18 @@ function IndiaPoolList() {
   if (!data) return null
   return (
     <div>
-      <p className="text-sm text-orange">{data.note}</p>
+      <p className="text-sm text-warn">{data.note}</p>
       <p className="mt-1 text-xs text-muted">{data.window}. Projection = average fantasy points in the last 10 T20 matches.</p>
       <ul className="mt-3 grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
         {data.players.map((p) => (
-          <li key={p.player_id ?? p.name} className="flex items-center justify-between gap-2 bg-surface px-3 py-2 text-sm">
+          <li key={p.player_id ?? p.name} className="flex items-center justify-between gap-2 rounded-tile bg-soft px-3 py-2.5 text-sm">
             <span>
               <span className="font-semibold">{p.name}</span>
               <span className="ml-2 text-xs text-muted">
                 {p.role ?? DASH} · {num(p.t20i_last_12_months)} T20I
               </span>
             </span>
-            <span className="text-xs">{pts(p.projection)}</span>
+            <span className="text-[13px] font-bold tabular-nums">{pts(p.projection)}</span>
           </li>
         ))}
       </ul>
@@ -163,7 +164,7 @@ export default function Fantasy() {
       </p>
       {data.confirmed && <p className="mt-2">{data.confirmed.note}</p>}
       <p className="mt-2 font-semibold">{fx.venue_name ?? 'Venue to be confirmed'}{data.venue?.city ? `, ${data.venue.city}` : ''}</p>
-      {data.venue?.note && <p className="mt-1 text-orange">{data.venue.note}</p>}
+      {data.venue?.note && <p className="mt-1 text-warn">{data.venue.note}</p>}
       {data.venue && data.venue.matches_before.length > 0 && (
         <p className="mt-1">
           Matches at this ground in our data: {data.venue.matches_before.map((v) => `${v.competition} ${num(v.matches)}`).join(' · ')}.
@@ -179,7 +180,7 @@ export default function Fantasy() {
 
   // During a swap the user is at the squads table, so a broken rule shows there.
   const messageBox = message && (
-    <p role={message.tone === 'rule' ? 'alert' : 'status'} className={`border p-3 text-sm ${message.tone === 'rule' ? 'border-orange text-orange' : 'border-line-strong text-muted'}`}>
+    <p role={message.tone === 'rule' ? 'alert' : 'status'} className={`rounded-card border border-l-4 bg-card p-3 text-sm ${message.tone === 'rule' ? 'border-line border-l-warn text-warn' : 'border-line border-l-line-strong text-muted'}`}>
       {message.text}
     </p>
   )
@@ -192,21 +193,21 @@ export default function Fantasy() {
     <div>
       <Page className="pt-4">
         <Hero color="purple">
-          <div className="p-4 lg:p-6">
-            <p className="label text-[11px] text-white/80">
+          <div className="p-[18px] lg:px-8 lg:py-9">
+            <p className="label text-[11px] text-white/85">
               Fantasy · {fx.league} {fx.season_key} · Match{' '}{fx.match_no ?? DASH}
             </p>
-            <h1 className="display mt-1 text-[32px] leading-[0.95] uppercase sm:text-[48px] lg:text-[56px]">
+            <h1 className="display mt-3 text-[34px] leading-[0.95] uppercase sm:text-[48px] lg:text-[64px]">
               {fx.team1_name} <span className="text-volt">v</span> {fx.team2_name}
             </h1>
-            <p className="mt-2 text-sm font-semibold">
+            <p className="mt-3 text-[15px] font-semibold text-white/90">
               {starts[0].text}{data.venue?.city ? ` · ${data.venue.city}` : ''}
             </p>
           </div>
         </Hero>
 
-        <div id="fantasy-team" className="mt-3 grid scroll-mt-20 gap-3 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start lg:gap-4">
-          <div className="flex flex-col gap-3 lg:col-start-2 lg:row-start-1">
+        <div id="fantasy-team" className="mt-[14px] grid scroll-mt-20 gap-[14px] lg:mt-[18px] lg:grid-cols-[minmax(0,1fr)_400px] lg:items-start lg:gap-[18px]">
+          <div className="flex flex-col gap-[14px] lg:col-start-2 lg:row-start-1">
             <SummaryCard
               kicker={mode === 'gl' ? 'Your GL team' : 'Your team'}
               badges={
@@ -226,16 +227,16 @@ export default function Fantasy() {
               action={team && (
                 <div className="flex flex-wrap gap-2">
                   {swapping ? (
-                    <button onClick={stopSwap} className="label h-11 border border-volt px-4 text-[11px] text-volt">
+                    <button onClick={stopSwap} className="btn btn-secondary">
                       Cancel the swap
                     </button>
                   ) : (
-                    <button onClick={() => { setSwapping(true); setMessage(null) }} className="label h-11 bg-volt px-4 text-[11px] text-ink hover:bg-paper">
+                    <button onClick={() => { setSwapping(true); setMessage(null) }} className="btn btn-primary">
                       Swap a player
                     </button>
                   )}
                   {changed && !swapping && (
-                    <button onClick={resetTeam} className="label h-11 border border-line-strong px-4 text-[11px] hover:text-volt">
+                    <button onClick={resetTeam} className="btn btn-secondary">
                       Back to the default
                     </button>
                   )}
@@ -243,16 +244,16 @@ export default function Fantasy() {
               )}
             />
             {swapping && (
-              <p role="status" className="border border-volt p-3 text-sm">{swapStatus}</p>
+              <p role="status" className="rounded-card border-[1.5px] border-mark bg-card p-3 text-sm">{swapStatus}</p>
             )}
             {message && swapOut === null && messageBox}
           </div>
 
-          <div className="lg:col-start-1 lg:row-span-2 lg:row-start-1">
+          <div className="card card-pad lg:col-start-1 lg:row-span-2 lg:row-start-1">
             <SubTabs tabs={MODES} active={mode} onChange={(next) => { setMode(next); stopSwap(); setMessage(null) }} />
             {mode === 'gl' && team?.note && <p className="mt-2 text-sm text-volt">{team.note}</p>}
             {team && (
-              <div className="mt-3">
+              <div className="mt-[14px]">
                 <Pitch
                   team={team}
                   byId={byId}
@@ -275,12 +276,12 @@ export default function Fantasy() {
                 <p className="mt-1 text-sm">
                   {fx.team1_name} {team.side_counts.team1} · {fx.team2_name} {team.side_counts.team2}
                 </p>
-                <label className="mt-3 flex items-center gap-2 text-xs text-muted">
+                <label className="label mt-3 flex flex-col gap-2 text-[11px] text-muted">
                   Max from one team
                   <select
                     value={maxPerSide}
                     onChange={(e) => setMaxPerSide(Number(e.target.value))}
-                    className="h-11 border border-line-strong bg-transparent px-2 text-sm text-paper"
+                    className="field h-[50px] text-[16px] normal-case tracking-normal"
                   >
                     {Array.from({ length: data.rules.max_per_side_allowed - 6 }, (_, i) => 7 + i).map((n) => (
                       <option key={n} value={n}>{n}</option>
@@ -322,8 +323,8 @@ export default function Fantasy() {
 
         {user?.role === 'admin' && <AdminXi key={data.confirmed?.set_at ?? 'none'} data={data} onSaved={() => setReload((n) => n + 1)} />}
 
-        <p className="mt-10 border-t border-line pt-4 text-xs text-muted">{data.texts.disclaimer}</p>
-        <p className="mt-1 text-xs text-muted">
+        <p className="mt-10 border-t border-line pt-4 text-[13px] text-muted">{data.texts.disclaimer}</p>
+        <p className="mt-1 text-[13px] text-muted">
           Fixture from the league's public fixture list{fx.source_url ? ' ' : '.'}
           {fx.source_url && (
             <a href={fx.source_url} target="_blank" rel="noreferrer" className="underline">(source)</a>

@@ -34,7 +34,7 @@ Use these rules on every page. The parts are in `web/src/ui/index.tsx` and `web/
 8. Use a chart in place of a number table where you can. The table stays one tap away.
 
 ## 4. Look
-1. Square corners, no shadows, no gradients, no emoji (`docs/design.md`).
+1. The look is in `docs/design.md` ("Spotlight", 8 Dec 2026): cards with soft corners, one gradient hero on a screen, no emoji. These declutter rules win over the design spec.
 2. Tap targets are at least 44 px. No sideways page scroll at 390 px.
 3. Check each page at 390 px and 1440 px.
 
