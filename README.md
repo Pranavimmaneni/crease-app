@@ -7,7 +7,7 @@ Live: https://crease-app-eight.vercel.app (web on Vercel) · API: Azure Containe
 
 > **Status on 10 Dec 2026.** The live app reads warehouse v3: 8,887 matches, 2,033,648 balls, 9 competitions (one DuckDB file, 126 tables, built by the load pipeline in `phase3/pipeline/`; run `python -m phase3.pipeline.run --mode full` where the input data is present). The stat pages (players, venues, matchups, search), Ask, plans and fantasy all read that file. The stat pages run the page SQL through `api/app/stats/duck.py`, which builds the 6 views of `db/views.sql` as temporary tables. Postgres (Neon `crease-v2`) holds the app tables; the midterm cricket tables are still there, but no page reads them. Player and venue IDs in the warehouse are not the IDs of the midterm load.
 
-What to build: `docs/PRD.md`. Look and layout: `docs/design.md` and `docs/mockups/`. Database: `db/schema.sql` and `docs/DATA_DICTIONARY.md`.
+What to build: `docs/PRD.md`. Database: `db/schema.sql` and `docs/DATA_DICTIONARY.md`.
 
 ## Folders
 | Folder | What it holds |
@@ -16,7 +16,7 @@ What to build: `docs/PRD.md`. Look and layout: `docs/design.md` and `docs/mockup
 | `web/` | React + Vite + TypeScript app |
 | `db/` | Schema, roles, views, checks and the loader |
 | `eval/` | Ask eval questions (M4) |
-| `docs/` | PRD, design, data dictionary, mockups |
+| `docs/` | PRD and data dictionary |
 
 The data is not in this repo. It is in `~/Downloads/crease-data/` (the API reads a snapshot of its warehouse: `api/scripts/snapshot_warehouse.py`; on Render it comes from R2: `api/scripts/fetch_data.py`).
 
