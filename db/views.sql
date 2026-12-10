@@ -6,7 +6,7 @@
 --   * Leave out super overs (innings.is_super_over).
 --   * An unknown bowling style or batting hand goes to an 'Unknown' / 'U' bucket. Nothing is dropped.
 --
--- Cricket rules used here (CLAUDE.md, "Cricket rules"):
+-- Cricket rules used here (docs/CRICKET_RULES.md):
 --   * Balls faced (batter) = wides = 0. No-balls count as balls faced.
 --   * Batter dot = wides = 0 AND runs_batter = 0.
 --   * Batter out = wickets.player_out_id (the non-striker can be out), except 'retired hurt' and 'retired not out'.
@@ -15,7 +15,7 @@
 --
 -- Note: keep this file free of semicolons inside comments. db/verify_duckdb.py splits it on them.
 
--- Bowling-group seed (CLAUDE.md, "Bowling groups"). The table is in schema_additions.sql.
+-- Bowling-group seed (docs/CRICKET_RULES.md, "Bowling groups"). The table is in schema_additions.sql.
 -- Each style goes to a group by its primary (first) style. Players with no style are 'Unknown'.
 INSERT INTO bowling_groups (style_id, bowling_group) VALUES
     (1,  'Left-arm pace'),        -- left-arm fast

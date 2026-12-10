@@ -1,6 +1,6 @@
 // Wagon wheel: one line per four (--four) and six (--six) from the batter to (wagon_x, wagon_y).
 // The batter stands at (180, 165) in the ESPNcricinfo coordinates: the 8 wagon zones are 45 degree
-// slices around that point (docs/wagon_wheel_check.svg). The bowler's end is at the bottom.
+// slices around that point. The bowler's end is at the bottom.
 // A right-hander's off side is on the left; for a left-hander it is on the right.
 // Look (design spec v2, 4.1): a tilted disc with a thin edge on the --stage panel. Fours are straight lines on
 // the ground; sixes are arcs in the air with a shadow on the ground. Motion: the first 150 shots draw in

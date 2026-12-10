@@ -1,4 +1,4 @@
-"""Load Crease into PostgreSQL without psql (CLAUDE.md, "How to work").
+"""Load Crease into PostgreSQL without psql.
 
 Runs the steps in this order, as the owner role in DATABASE_URL_ADMIN (from .env):
   schema     db/schema.sql

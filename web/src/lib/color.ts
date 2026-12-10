@@ -1,4 +1,4 @@
-// Color ramps for the grids (docs/design.md, "Charts"). Flat fills only, no gradients.
+// Color ramps for the grids. Flat fills only, no gradients.
 
 function hex(c: string): [number, number, number] {
   const n = parseInt(c.slice(1), 16)

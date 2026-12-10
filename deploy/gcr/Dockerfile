@@ -8,7 +8,7 @@ COPY api/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 COPY api/ /app/api/
 COPY data/crease/ /srv/crease/
-# Production values (the same as render.yaml, with Pranav's 9 Dec choices: no invite code, 5 Ask questions a day).
+# Production values (with Pranav's 9 Dec choices: no invite code, 5 Ask questions a day).
 ENV ORIGIN_ONLY=on \
     CLIENT_IP_HEADER=x-real-ip \
     INVITE_REQUIRED=off \

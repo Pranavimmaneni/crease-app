@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 
 const IPL = 'comp=IPL&from=2021&to=2024'
 
-/** No sideways page scroll (docs/design.md). Wide grids scroll inside their own box. */
+/** No sideways page scroll. Wide grids scroll inside their own box. */
 async function noSidewaysScroll(page: Page) {
   const width = page.viewportSize()!.width
   const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth)

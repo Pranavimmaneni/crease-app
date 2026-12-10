@@ -5,7 +5,7 @@ Virat Kohli in the IPL (player_id from core_player, competition_id from competit
 2. line: runs by season;
 3. heat map: strike rate by bowling type and phase;
 4. range: runs per innings, floor (P10), mid (P50) and ceiling (P90) by season, last 6 seasons.
-Cricket rules (CLAUDE.md): no super overs; balls faced = is_ball_faced; strike rate = runs x 100 / balls faced.
+Cricket rules (docs/CRICKET_RULES.md): no super overs; balls faced = is_ball_faced; strike rate = runs x 100 / balls faced.
 """
 from __future__ import annotations
 

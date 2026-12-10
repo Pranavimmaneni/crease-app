@@ -1,4 +1,4 @@
-"""Cricket rates and the thresholds from CLAUDE.md ("Cricket rules").
+"""Cricket rates and the thresholds from docs/CRICKET_RULES.md.
 
 Rates round half up, like PostgreSQL round(), so the API matches the SQL checks.
 A rate is None when its divisor is 0. The UI shows "–" for None.

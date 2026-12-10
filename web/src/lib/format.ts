@@ -1,4 +1,4 @@
-// Number formatting. A missing value shows as a dash (CLAUDE.md: average with 0 outs).
+// Number formatting. A missing value shows as a dash (docs/CRICKET_RULES.md: average with 0 outs).
 export const DASH = '–'
 
 export function num(value: number | null | undefined, places = 0): string {

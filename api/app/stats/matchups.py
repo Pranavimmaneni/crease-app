@@ -17,7 +17,7 @@ def batter_matchups(conn: Connection, batter_id: int, f: Filters) -> dict:
             grid.append({"bowling_group": group, "phase": phase, "phase_name": name, **here,
                          "strike_rate": rates.strike_rate(here["runs"], here["balls"]),
                          "low_sample": here["balls"] < LOW_SAMPLE_BALLS})
-    # Heat grid highlight: the weakest known cell with 30+ balls (docs/design.md, "Heat grid").
+    # Heat grid highlight: the weakest known cell with 30+ balls.
     eligible = [c for c in grid if c["bowling_group"] != UNKNOWN_GROUP and not c["low_sample"]]
     groups = players.batting_groups(cells)
     return {

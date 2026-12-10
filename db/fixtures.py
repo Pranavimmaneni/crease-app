@@ -44,7 +44,7 @@ FIXTURES = [
     ),
 ]
 
-# Super overs to leave out (CLAUDE.md says 478 balls).
+# Super overs to leave out (docs/CRICKET_RULES.md; 478 balls in the midterm load).
 NOT_SUPER = "JOIN innings i ON i.innings_id = d.innings_id WHERE NOT i.is_super_over"
 NOT_OUT_KINDS = "('retired hurt', 'retired not out')"
 

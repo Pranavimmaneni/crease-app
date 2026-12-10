@@ -1,6 +1,6 @@
 // Draw the Crease app icons (PWA, iPhone home screen, favicon) and save them as PNGs in public/.
 // Run from web/: node scripts/make-icons.mjs
-// The look follows docs/design.md: ink background, the skewed volt stripe, a white italic display "C".
+// The look: ink background, the skewed volt stripe, a white italic display "C".
 import { chromium } from '@playwright/test'
 
 const ICONS = [

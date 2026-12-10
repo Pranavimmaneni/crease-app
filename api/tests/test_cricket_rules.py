@@ -1,4 +1,4 @@
-"""Cricket rules from CLAUDE.md. Each test finds a real example in the data, then checks the API
+"""Cricket rules from docs/CRICKET_RULES.md. Each test finds a real example in the data, then checks the API
 against an independent SQL count on the raw tables. No numbers are typed in by hand.
 """
 from tests.conftest import IPL_2021_24, needs_db, one

@@ -1,4 +1,4 @@
-// UI kit for the declutter rules (plan v4 U1, P-2). Rules in docs/ui_rules.md.
+// UI kit for the declutter rules (plan v4 U1, P-2).
 // Crease look (design spec v2): cards with soft corners, pills for badges, label type for small caps text.
 // The limits are in the types: a SummaryCard has at most 3 numbers and 1 sentence; ShowMore shows 5.
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'

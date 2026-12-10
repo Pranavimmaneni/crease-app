@@ -28,7 +28,7 @@ alt.data_transformers.consolidate_datasets = False  # inline data.values, which 
 
 log = logging.getLogger(__name__)
 
-SAMPLE_MIN = 30  # balls; CLAUDE.md "Low sample"
+SAMPLE_MIN = 30  # balls; docs/CRICKET_RULES.md, "Low sample"
 BAR_LABELS_MAX = 12  # value labels on each bar up to this many bars
 ROW_STEP = 28  # px per bar or heat-map row (above the 24 px tap size with the gap)
 LINE_HEIGHT = 220

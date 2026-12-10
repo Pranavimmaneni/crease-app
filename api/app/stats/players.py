@@ -91,7 +91,7 @@ def _batting_line(totals: dict) -> dict:
 
 
 def weakest(lines: list[dict], min_balls: int) -> dict | None:
-    """Lowest strike rate among known groups with at least min_balls balls (CLAUDE.md)."""
+    """Lowest strike rate among known groups with at least min_balls balls (docs/CRICKET_RULES.md)."""
     eligible = [x for x in lines if x["bowling_group"] != UNKNOWN_GROUP and x["balls"] >= min_balls]
     return min(eligible, key=lambda x: (x["strike_rate"], -x["balls"]), default=None)
 

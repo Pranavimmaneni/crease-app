@@ -34,7 +34,7 @@ CREATE INDEX ix_players_unique_trgm    ON players USING gin (unique_name gin_trg
 CREATE INDEX ix_teams_name_trgm        ON teams USING gin (name gin_trgm_ops);
 CREATE INDEX ix_venue_aliases_trgm     ON venue_aliases USING gin (alias gin_trgm_ops);
 
--- 5. Bowling groups (required by CLAUDE.md, "Bowling groups").
+-- 5. Bowling groups (docs/CRICKET_RULES.md, "Bowling groups").
 -- Maps each of the 28 bowling_styles to one group by its primary (first) style.
 -- A player with no style_id is in the 'Unknown' group; the views add that bucket.
 CREATE TABLE bowling_groups (

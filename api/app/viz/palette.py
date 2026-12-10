@@ -7,7 +7,7 @@ validator on the Crease surfaces (dark card #161922, light paper #F4F5F7):
   table view (Chart.tsx always has "Show table").
 Use the slots in order and never cycle them. A 9th series is not allowed (rules.py refuses it).
 
-The sequential ramp is the Crease heat-grid purple (docs/design.md). In dark mode it goes from dark
+The sequential ramp is the Crease heat-grid purple. In dark mode it goes from dark
 (near the surface, small values) to light (big values).
 
 `web/src/charts/theme.ts` has the same values for the browser. test_viz.py checks that they are equal.

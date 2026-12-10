@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Crease "Spotlight" design (docs/design.md, design spec v2, 8 Dec 2026).
+/* Crease "Spotlight" design (design spec v2, 8 Dec 2026).
    Colours that change with the theme are CSS variables (:root/.dark and .light below); the Tailwind names point to them.
    ink and paper are fixed: ink is the text on volt, paper is near-white. Use fg for the main text and bg for the page. */
 /* Theme colours: "inline", so each utility reads the variable where it is used (a .dark box inside the light theme

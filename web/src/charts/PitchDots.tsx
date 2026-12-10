@@ -1,5 +1,5 @@
 // Bowler pitch map: length (rows) x line (columns). Dot size = balls, dot color = economy band.
-// A dot is dashed and empty under 15 balls (CLAUDE.md, "Low sample").
+// A dot is dashed and empty under 15 balls (docs/CRICKET_RULES.md, "Low sample").
 // Look (design spec v2, 4.2): a navy slab with a thin edge and zone bands; the labels sit outside the slab and
 // follow the theme. The slab is navy in both themes, so the dots and their captions keep the same colours.
 // Motion (spec 4.2 and 7): the slab leans back a little in 3D, and a ball drops onto each zone in turn with a

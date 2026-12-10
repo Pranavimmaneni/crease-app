@@ -16,7 +16,7 @@ What to build: `docs/PRD.md`. Database: `db/schema.sql` and `docs/DATA_DICTIONAR
 | `web/` | React + Vite + TypeScript app |
 | `db/` | Schema, roles, views, checks and the loader |
 | `eval/` | Ask eval questions (M4) |
-| `docs/` | PRD and data dictionary |
+| `docs/` | PRD, data dictionary, cricket rules |
 
 The data is not in this repo. It is in `~/Downloads/crease-data/` (the API reads a snapshot of its warehouse: `api/scripts/snapshot_warehouse.py`; on Render it comes from R2: `api/scripts/fetch_data.py`).
 

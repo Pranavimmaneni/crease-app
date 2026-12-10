@@ -1,6 +1,6 @@
 """Home (F1): the 4 popular stat cards. Fixed definitions, computed live under the current filter.
 
-The players and stats are the 4 cards in docs/mockups/DesktopHome.png. Raw numbers, never "adjusted".
+The players and stats are the 4 cards on the home page. Raw numbers, never "adjusted".
 A card has value None when the filter leaves too little data. The UI then shows an empty state.
 """
 from typing import NamedTuple

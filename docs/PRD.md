@@ -42,7 +42,7 @@ A "new question" is one that misses the saved-answer cache and the templates. Ea
 
 ## Features and requirements
 
-Every page has a phone layout (390 px) and a desktop layout (1440 px). See `docs/mockups/`. The mockups use IPL 2021–24 as an example filter. Only the numbers in "Test fixtures" are checked values; all other mockup numbers are illustrative.
+Every page has a phone layout (390 px) and a desktop layout (1440 px). The mockups use IPL 2021–24 as an example filter. Only the numbers in "Test fixtures" are checked values; all other mockup numbers are illustrative.
 
 | ID | Feature | Must do | Priority |
 | --- | --- | --- | --- |
