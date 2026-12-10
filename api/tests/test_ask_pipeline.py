@@ -1,4 +1,4 @@
-"""Ask pipeline rules (docs/PRD.md, Ask). A fake model stands in for Gemini.
+"""Ask pipeline rules. A fake model stands in for Gemini.
 
 Each test runs in one transaction that is rolled back, so no users, logs or saved answers stay behind.
 """

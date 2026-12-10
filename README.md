@@ -1,92 +1,101 @@
 # Crease
 
-Men's T20 cricket stats as a mobile-first web app (PWA), with a plain-English "Ask" box.
-Rutgers class project, Fall 2026. Owner: Pranav Immaneni.
+Men's T20 cricket analytics as a web app: stat pages, a plain-English "Ask" box, team and player plans, a fantasy
+team picker and a mock IPL auction. Rutgers class project, Fall 2026 (Data Management for Advanced Data Science).
+Team: Pranav Immaneni, Parth Gupta, Kaitlyn Fidalgo.
 
-Live: https://crease-app-eight.vercel.app (web on Vercel) · API: Azure Container Apps, reached only through the Vercel `/api` function. How to deploy: `deploy/gcr/README.md` (the older `deploy/README.md` describes the Render plan, which is not used).
+- Live app: https://crease-app-eight.vercel.app
+- Project page: https://pranavimmaneni.github.io/crease/
 
-> **Status on 10 Dec 2026.** The live app reads warehouse v3: 8,887 matches, 2,033,648 balls, 9 competitions (one DuckDB file, 126 tables, built by the load pipeline in `phase3/pipeline/`; run `python -m phase3.pipeline.run --mode full` where the input data is present). The stat pages (players, venues, matchups, search), Ask, plans and fantasy all read that file. The stat pages run the page SQL through `api/app/stats/duck.py`, which builds the 6 views of `db/views.sql` as temporary tables. Postgres (Neon `crease-v2`) holds the app tables; the midterm cricket tables are still there, but no page reads them. Player and venue IDs in the warehouse are not the IDs of the midterm load.
+## What is live (10 Dec 2026)
 
-What to build: `docs/PRD.md`. Database: `db/schema.sql` and `docs/DATA_DICTIONARY.md`.
+- **Data:** 8,887 matches, 2,033,648 balls, 9 competitions, 2005-02-17 to 2026-12-04.
+- **Warehouse:** one DuckDB file, 126 tables, 179 MiB, built by the load pipeline in `phase3/pipeline/`. The stat
+  pages, Ask, plans and fantasy all read it, read only.
+- **App tables:** Postgres on Neon (users, sessions, quotas, saved answers, logs).
+- **Hosting:** web on Vercel; API on Azure Container Apps, reached only through the Vercel `/api` function.
+- **Models:** Claude Haiku 5.5 routes each question; Claude Sonnet 5.5 writes SQL and plans. Every number comes from
+  SQL rows, and code checks it.
 
 ## Folders
+
 | Folder | What it holds |
 | --- | --- |
-| `api/` | FastAPI app (Python 3.12) |
-| `web/` | React + Vite + TypeScript app |
-| `db/` | Schema, roles, views, checks and the loader |
-| `eval/` | Ask eval questions (M4) |
-| `docs/` | PRD, data dictionary, cricket rules |
+| `api/` | FastAPI app (Python 3.12) and its tests |
+| `web/` | React + Vite + TypeScript app and its page tests |
+| `phase3/pipeline/` | The re-runnable load pipeline that builds the warehouse, and its tests |
+| `db/` | Postgres schema, roles and grants, the page views, checks |
+| `eval/` | Eval question sets, run scripts, the scale benchmark and its query plans |
+| `deploy/` | Dockerfile and deploy scripts for the live site |
+| `docs/` | Data dictionary and cricket rules |
 
-The data is not in this repo. It is in `~/Downloads/crease-data/` (the API reads a snapshot of its warehouse: `api/scripts/snapshot_warehouse.py`; on Render it comes from R2: `api/scripts/fetch_data.py`).
+The data is not in this repository, because it is licensed. The pipeline and the API read it from a data folder on
+the build machine; `api/scripts/snapshot_warehouse.py` copies a warehouse for local tests.
 
 ## Set up (Windows, Git Bash)
-1. Copy `.env.example` to `.env` and fill in the Neon strings (direct host, not `-pooler`).
-2. Python: `uv venv --python 3.12 api/.venv` then `uv pip install --python api/.venv/Scripts/python.exe -r api/requirements-dev.txt`.
+
+1. Copy `.env.example` to `.env` and fill in the Neon connection strings (direct host, not `-pooler`).
+2. Python: `uv venv --python 3.12 api/.venv`, then
+   `uv pip install --python api/.venv/Scripts/python.exe -r api/requirements-dev.txt`.
 3. Web: `cd web && npm install`.
 
 ## Commands
+
 | Task | Command |
 | --- | --- |
-| Check the views on the Parquet files (no Postgres) | `api/.venv/Scripts/python.exe db/verify_duckdb.py` |
-| Load the database (all steps) | `api/.venv/Scripts/python.exe db/load.py` |
-| Rebuild the views and re-run checks | `api/.venv/Scripts/python.exe db/load.py views checks report` |
+| Build the warehouse (about 80 s) | `python -m phase3.pipeline.run --mode full` |
+| Build a small test warehouse | `python -m phase3.pipeline.run --mode sample` |
 | API | `cd api && .venv/Scripts/python.exe -m uvicorn app.main:app --reload` |
-| API tests | `cd api && .venv/Scripts/python.exe -m pytest` |
-| Web | `cd web && npm run dev` (proxies /api to port 8000) |
-| Page tests (390 px and 1440 px) | `cd web && npx playwright test` (starts both servers if needed) |
+| API tests | `api/.venv/Scripts/python.exe api/scripts/local_env.py test -q` |
+| Web | `cd web && npm run dev` (proxies `/api` to port 8000) |
+| Page tests (390 px and 1440 px) | `cd web && npx playwright test` |
+| Scale benchmark | `python eval/scale/scale_bench.py` |
+| Deploy the API | see `deploy/gcr/README.md` |
 
-`db/load.py` runs `schema.sql`, `schema_additions.sql`, `roles.sql`, the CSV load (`load.sql`), `views.sql` and `checks.sql` in that order. Then it checks the test fixtures, the login roles and the database size. It stops without changes if the schema or data is already there.
+## API
 
-## API (M2)
-Every stat endpoint takes the filters `?comp=IPL&from=2021&to=2024` (comp: T20I, IPL, SMAT, BBL, CPL, VB). No filter means all competitions and seasons. A rate is `null` when its divisor is 0; the UI shows "–".
+Every stat endpoint takes the filters `?comp=IPL&from=2021&to=2024`. No filter means all competitions and seasons.
+A rate is `null` when its divisor is 0; the page shows a dash.
 
-| Endpoint | Page |
+| Endpoint | For |
 | --- | --- |
-| `GET /api/meta` | Competitions and season ranges (filter chips) |
-| `GET /api/search?q=` | Players (names and nicknames), teams, venues |
-| `GET /api/home` | The 4 popular stat cards |
-| `GET /api/featured` | Featured players with one headline stat (SR or economy) |
-| `GET /api/players/{id}` | Player header: name, hand, style, teams, years |
-| `GET /api/players/{id}/batting` | Batter: summary, phases, bowling groups, weakest group, last 10 innings |
-| `GET /api/players/{id}/batting/wagon` | Wagon wheel: fours and sixes, runs by zone |
-| `GET /api/players/{id}/batting/pitch-map` | Batter strike rate by length and line |
-| `GET /api/players/{id}/bowling` | Bowler: summary, phases, vs left- and right-handers |
-| `GET /api/players/{id}/bowling/pitch-map?hand=R\|L` | Bowler economy by length and line, wickets by length |
-| `GET /api/players/{id}/bowling/vs-batters` | Bowler head to head vs batters |
-| `GET /api/matchups/{batter_id}` | Heat grid (group x phase), weakest spot, head to head vs bowlers |
-| `GET /api/venues` | Venues grouped by competition |
-| `GET /api/venues/{id}` | Venue: chase win %, first innings, pace vs spin, run rate by phase, faster/slower here |
+| `GET /api/meta`, `/api/search?q=`, `/api/home`, `/api/featured` | Filters, search, home cards |
+| `GET /api/players/{id}` and `/batting`, `/bowling`, `/batting/wagon`, `/batting/pitch-map`, `/bowling/pitch-map`, `/bowling/vs-batters` | Player pages |
+| `GET /api/matchups/{batter_id}` | Heat grid (bowling group by phase), weakest spot, head to head |
+| `GET /api/venues`, `/api/venues/{id}` | Venue pages |
+| `POST /api/ask`, `GET /api/ask/{id}/export.csv`, `POST /api/ask/{id}/flag` | Ask |
+| `POST /api/gameplan`, `POST /api/gameplan/player` | Team and player plans |
+| `/api/auction/*`, `/api/fantasy/*`, `/api/fixtures` | Mock auction, fantasy, fixtures |
+| `/api/auth/*`, `/api/admin/*` | Accounts, roles, quotas, spend, review |
+| `GET /api/health`, `/api/ready` | Health checks |
 
-## Ask (M4)
-`POST /api/ask {"question": "..."}` with the header `X-Requested-With: crease`. `POST /api/ask/{query_id}/flag` marks a wrong answer.
+## How Ask works
 
-1. **Free routes first:** a saved answer (`ask_cache`), then a template (`api/app/ask/templates_v2.py`). Guests get only these.
-2. **Model route:** a signed-in user with quota left (10 a day, reset at midnight New York time). Router (Haiku 5.5, `app/agents/router.py`) → stats agent (Sonnet 5.5, `app/agents/stats_agent.py`) with SQL tools, or the text agent for rules questions → every number checked against the SQL rows in code (`app/agents/answer_check.py`). SQL runs as `crease_ask`, read-only, 5 s.
-3. **Every request** is logged in `query_log`.
+1. **Free routes first:** a saved answer (`ask_cache`), then a template. Guests get only these.
+2. **Model route:** a signed-in user with quota left. The router (Haiku 5.5, `app/agents/router.py`) sends the
+   question to the stats agent (Sonnet 5.5, `app/agents/stats_agent.py`) or to the text agent for rules questions.
+3. **SQL guard:** one SELECT, allowed tables and functions only, a row limit, read only, 5 s.
+4. **Check:** code checks every number in the answer against the SQL rows (`app/agents/answer_check.py`).
+5. **Log:** every request is a row in `query_log`.
 
-The Phase 1 path (Gemini text-to-SQL, `prompt.py`, `model.py`, `templates.py`) is still in the code for its tests and `eval/run_eval.py`; production does not use it.
+## Roles
 
-## Accounts and admin (M5)
-1. **Accounts:** `POST /api/auth/signup`, `/signin`, `/signout` (all need `X-Requested-With: crease`), `GET /api/auth/me` (user and quota), `GET /api/auth/history` (my last 50 questions). Passwords use Argon2id. The session is a random token in an HttpOnly, SameSite=Lax cookie (`crease_session`); the database keeps only its sha256. Sessions last 30 days.
-2. **Limits per IP (in memory):** sign-up 5 an hour, sign-in 10 per 15 minutes, guest Ask 30 a minute. Restart the API to reset them.
-3. **Admin:** `GET /api/admin/health`, `GET /api/admin/review?kind=all|failed|no_rows|time_limit|flagged|refused`, `POST /api/admin/review/{id}/test|approve|dismiss`. Approving adds the SQL to `nl_sql_examples`, saves it in `ask_cache` (source `admin`) and marks the question fixed. Admin SQL passes the same `sqlcheck.py` and runs as `crease_ask`.
-4. **Pages:** `/signin`, `/signup`, `/account`, `/admin`.
-
-| Task | Command (repo root) |
+| Role | Can do |
 | --- | --- |
-| Make the first admin (asks for the password twice; uses `ADMIN_EMAIL` from `.env`) | `api/.venv/Scripts/python.exe api/scripts/create_admin.py` |
-| Reset a user's password | `api/.venv/Scripts/python.exe api/scripts/reset_password.py someone@example.com` |
+| guest | Stat pages, mock auction, fantasy, saved answers |
+| user | + new Ask questions, plans, the auction AI plan (daily quotas) |
+| analyst | + CSV export, higher quotas |
+| admin | + roles, quotas, the daily spend cap, review queue |
 
-The Playwright tests make their own `e2e-*@crease.test` accounts (`web/e2e/e2e_users.py`) and remove them at the end.
+The API checks the role on every request. Passwords use Argon2id. The session is a random token in an HttpOnly,
+SameSite=Lax cookie; the database keeps only its sha256.
 
-## PWA and deploy (M6)
-The web app installs on Android and iPhone (manifest, icons, service worker). Stat pages you opened work offline; Ask and sign-in need a connection. The service worker is off in `npm run dev`: run `npm run build` and `npm run preview` to try it.
+## Documentation
 
-| Task | Command |
-| --- | --- |
-| Offline test on the production build | `cd web && npx playwright test -c playwright.pwa.config.ts` |
-| Remake the icons | `cd web && node scripts/make-icons.mjs` |
-| Smoke test a running site | `api/.venv/Scripts/python.exe api/scripts/smoke_test.py https://YOUR-SITE.vercel.app` |
+- `docs/DATA_DICTIONARY.md`: all 126 warehouse tables, with row counts, and the app tables.
+- `docs/CRICKET_RULES.md`: the counting rules that the SQL and the tests use.
+- `phase3/pipeline/README.md`: the load pipeline.
+- `deploy/gcr/README.md`: the live deploy.
+- `eval/README.md`: the eval sets and scripts.
 
-Deploy: see `deploy/README.md` (one origin: Vercel serves the app and sends `/api/*` through `web/api/origin-proxy.js` to Render, so the session cookie works on iPhone Safari; data files from R2; production branch `master`). After a deploy, run the smoke test on the Vercel URL.
+Data licence: Cricsheet ball-by-ball data, Open Data Commons Attribution License (ODC-By).

@@ -1,4 +1,4 @@
-# Make the Azure / Cloud Run build folder OUTSIDE git: %LOCALAPPDATA%\crease\cloudrun_build (deploy/gcr/README.md).
+# Make the Azure build folder OUTSIDE git: %LOCALAPPDATA%\crease\cloudrun_build (deploy/gcr/README.md).
 # Copies the API code (no .venv, tests or caches), data v3 (checked by SHA-256) and the lean text index. No secret.
 # The Claude Code sessions run inside the Claude desktop app, so their %LOCALAPPDATA% files (text index, API copies)
 # are in the app's private copy: %LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Local\crease. Both places are searched.

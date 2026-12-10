@@ -1,4 +1,4 @@
-# Crease API on Google Cloud Run (9 Dec 2026, Pranav: $0 host). Built from the folder that make_context.ps1 makes
+# Crease API image for Azure Container Apps. Built from the folder that make_context.ps1 makes
 # (outside git): api/ (code) + data/crease/ (warehouse v3, text index, squads, auction pool). The data is in the
 # image, so a cold start does not download it. No secret is in this image: the 5 secrets are set on the service.
 FROM python:3.12-slim
@@ -23,5 +23,5 @@ ENV ORIGIN_ONLY=on \
     FANTASY_CACHE_DIR=/tmp/fantasy_cache \
     MODEL_PROVIDER=ANTHROPIC \
     LLM_REPLAY=off
-# One process (limits and run reservations are in memory); Cloud Run gives $PORT.
+# One process (limits and run reservations are in memory); the host gives $PORT.
 CMD exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080} --proxy-headers --forwarded-allow-ips '*'

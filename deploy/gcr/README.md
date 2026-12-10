@@ -28,7 +28,7 @@ managed identity: the app pulls from the registry with the registry admin user (
    DATABASE_URL_APP and DATABASE_URL_ASK = crease-v2 direct, not pooler; ANTHROPIC_API_KEY; ORIGIN_SECRET; VISITOR_SALT).
 2. Vercel: Add New → Project → import GitHub `Pranavimmaneni/crease-app` → Root Directory `web` → Environment
    Variables (Production): `CREASE_API_ORIGIN` = the API address above (no path), `ORIGIN_SECRET` = the same value
-   as on Azure → Deploy. Branch master (451cce9 has web/api/origin-proxy.js and web/vercel.json).
+   as on Azure → Deploy. Branch master.
 3. `powershell -ExecutionPolicy Bypass -File "deploy\gcr\host_tests.ps1" -Site https://<project>.vercel.app`
 4. Admin page (live site, signed in as admin): quotas for role user Ask 5, game plan 1, auction assistant 1;
    daily cap $10; switches on: agent_gameplan_analyst, agent_auction_assistant.
