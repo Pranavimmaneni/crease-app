@@ -30,7 +30,7 @@ from app.analyst import core
 from app.llm.base import Provider, Usage
 from app.tools.base import Tool, ToolContext
 
-CHAT_TURNS = {"user": 10, "analyst": 10, "admin": None}  # plan v4 X-5: 10 turns a day
+CHAT_TURNS = {"user": 5, "analyst": 5, "admin": None}  # Pranav 9 Dec: 5 turns a day (was 10, plan v4 X-5)
 CHAT_MAX_CHARS = 400
 CHAT_DEADLINE_S = 120
 CHAT_MAX_TURNS = 6  # model turns in one chat turn (tools, then answer or change)

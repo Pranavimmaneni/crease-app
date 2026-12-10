@@ -88,20 +88,20 @@ def test_expired_session_is_a_guest(tx_client):
                                                                               "game_plans": None}
 
 
-def test_sign_in_limit_is_10_per_15_minutes(tx_client):
-    for _ in range(10):
+def test_sign_in_limit_is_60_per_15_minutes(tx_client):
+    for _ in range(60):
         assert sign_in(tx_client, "nobody@crease.test", "wrong-password").status_code == 401
     assert sign_in(tx_client, "nobody@crease.test", "wrong-password").status_code == 429
 
 
-def test_sign_up_limit_is_5_per_hour(tx_client):
-    for n in range(5):
+def test_sign_up_limit_is_60_per_hour(tx_client):
+    for n in range(60):
         assert sign_up(tx_client, f"limit{n}@crease.test").status_code == 200
-    assert sign_up(tx_client, "limit5@crease.test").status_code == 429
+    assert sign_up(tx_client, "limit60@crease.test").status_code == 429
 
 
-def test_guest_ask_limit_is_30_per_minute(tx_client):
-    for _ in range(30):
+def test_guest_ask_limit_is_120_per_minute(tx_client):
+    for _ in range(120):
         accounts.GUEST_ASK_LIMIT.hit("testclient")
     r = tx_client.post("/api/ask", json={"question": "Chasing at Wankhede"}, headers=HEADERS)
     assert r.status_code == 429

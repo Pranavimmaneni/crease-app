@@ -84,7 +84,7 @@ def test_a_change_makes_version_2_and_the_diff_lists_targets_and_bids(chat_api, 
     assert [x["player_id"] for x in d["dropped"]] == [c["id"]] and d["added"] == [] and d["changed"]
     assert d["budget"]["first_choice_total_cr"] == {"from": old_bid, "to": new_bid}
     assert turn["plan"]["targets"][0]["max_bid_cr"] == new_bid  # the engine reads the new bids
-    assert turn["chat"] == {"used": 1, "limit": 10, "left": 9}
+    assert turn["chat"] == {"used": 1, "limit": 5, "left": 4}
     view = api.get(f"/api/auction/plan/{first['plan_id']}").json()
     assert view["version"] == 2 and [v["version"] for v in view["versions"]] == [1, 2]
     assert [v["parent"] for v in view["versions"]] == [None, 1] and [v["source"] for v in view["versions"]] == [
@@ -164,12 +164,12 @@ def test_ten_turns_a_day_then_429_but_a_saved_answer_still_works(chat_api, monke
             "evidence_ids": [a["source_id"]]}
     _script(monkeypatch, api, [[("answer_about_plan", good)]])
     _chat(api, first["plan_id"], "Why him first?")
-    for k in range(9):  # 9 more counted turns today on another plan of the same user
+    for k in range(4):  # 4 more counted turns today on another plan of the same user
         api.conn.execute("INSERT INTO auction_plan_chat (plan_id, turn, user_id, message, status, cached) VALUES "
                          "('other', %(t)s, 7, 'q', 'answer', false)", {"t": k + 1})
     _script(monkeypatch, api, [[("answer_about_plan", good)]])
     r, _ = _chat(api, first["plan_id"], "One more question?")
-    assert r.status_code == 429 and "10 plan chat turns" in r.json()["detail"]
+    assert r.status_code == 429 and "5 plan chat turns" in r.json()["detail"]
     r, events = _chat(api, first["plan_id"], "Why him first?")
     assert r.status_code == 200 and events[-1]["cached"] and events[-1]["chat"]["left"] == 0
 

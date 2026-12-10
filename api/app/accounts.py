@@ -172,9 +172,9 @@ class RateLimit:
             self._hits.clear()
 
 
-SIGN_UP_LIMIT = RateLimit(5, 60 * 60)      # 5 per hour per IP
-SIGN_IN_LIMIT = RateLimit(10, 15 * 60)     # 10 per 15 minutes per IP
-GUEST_ASK_LIMIT = RateLimit(30, 60)        # 30 per minute per IP
+SIGN_UP_LIMIT = RateLimit(60, 60 * 60)     # 60 per hour per IP (a class on one campus IP; was 5)
+SIGN_IN_LIMIT = RateLimit(60, 15 * 60)     # 60 per 15 minutes per IP (was 10)
+GUEST_ASK_LIMIT = RateLimit(120, 60)       # 120 per minute per IP (was 30)
 
 
 def _valid_ip(value: str | None) -> str | None:
