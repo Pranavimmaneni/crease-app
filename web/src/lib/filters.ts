@@ -10,9 +10,12 @@ export const COMPS: { comp: Comp | undefined; label: string }[] = [
   { comp: 'BBL', label: 'BBL' },
   { comp: 'CPL', label: 'CPL' },
   { comp: 'VB', label: 'T20 Blast' },
+  { comp: 'SA20', label: 'SA20' },
+  { comp: 'MLC', label: 'MLC' },
+  { comp: 'IT20', label: 'Non-official T20I' },
 ]
 
-const VALID = new Set(['T20I', 'IPL', 'SMAT', 'BBL', 'CPL', 'VB'])
+const VALID = new Set(['T20I', 'IPL', 'SMAT', 'BBL', 'CPL', 'VB', 'IT20', 'MLC', 'SA20'])
 
 export function useFilters(): [Filters, (next: Filters) => void] {
   const [params, setParams] = useSearchParams()

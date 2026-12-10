@@ -91,13 +91,14 @@ function DataHealth() {
   const passed = checks.filter((c) => c.result === 'PASS').length
   const noLocation = health.by_competition.filter((c) => c.with_location === 0).map((c) => c.comp)
   const today = health.ask_today
+  const warehouse = health.data_source === 'warehouse'
   return (
     <>
       <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Tile top="blue" label="Balls loaded" value={num(total.balls)}
           note={`${num(total.matches)} matches · ${health.competitions} competitions`} />
         <Tile top="green" label="Data checks" value={checks.length ? `${passed}/${checks.length}` : '–'}
-          note={checks.length === 0 ? 'No load recorded yet' : passed === checks.length ? 'All pass after the last load' : `${checks.length - passed} fail after the last load`} />
+          note={checks.length === 0 ? 'No load recorded yet' : warehouse ? 'Checks of the October load into Postgres' : passed === checks.length ? 'All pass after the last load' : `${checks.length - passed} fail after the last load`} />
         <Tile top="orange" label="Balls with location" value={`${num((total.with_location * 100) / Math.max(total.balls, 1), 1)}%`}
           note={`${num(total.with_location)} balls${noLocation.length ? ` · none for ${noLocation.join(', ')} yet` : ''}`} />
         <Tile top="volt" label="Ask questions today" value={num(today.asked)}
@@ -106,7 +107,7 @@ function DataHealth() {
 
       <div className="mt-12 flex flex-wrap items-end justify-between gap-2">
         <h2 className="display text-[24px] uppercase lg:text-[30px]">Balls by competition</h2>
-        <p className={`text-[13px] ${MUTED}`}>From deliveries · location from cricreadR</p>
+        <p className={`text-[13px] ${MUTED}`}>{warehouse ? 'From the DuckDB warehouse, the data of every page' : 'From deliveries'} · location from cricreadR</p>
       </div>
       <div className="card scroll-x mt-3">
         <table className="w-full min-w-[640px] text-left text-[14px]">
@@ -134,7 +135,7 @@ function DataHealth() {
       </div>
 
       <details className="card mt-6">
-        <summary className="label flex min-h-12 cursor-pointer items-center px-4 py-3 text-[12px] lg:px-[22px]">The {checks.length} checks from the last load</summary>
+        <summary className="label flex min-h-12 cursor-pointer items-center px-4 py-3 text-[12px] lg:px-[22px]">The {checks.length} checks {warehouse ? 'of the October load into Postgres' : 'from the last load'}</summary>
         <ol className="divide-y divide-line border-t border-line">
           {checks.map((c) => (
             <li key={c.check_no} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm lg:px-[22px]">
@@ -150,7 +151,9 @@ function DataHealth() {
         <div className="flex flex-wrap items-center gap-4">
           <h2 className="display text-[24px] uppercase lg:text-[30px]">Data loads</h2>
           <p className={`flex-1 text-[13px] ${MUTED}`}>
-            Loads run from the command line (db/load.py), not from this page.
+            {warehouse
+              ? 'This list is the log of the loads into Postgres (db/load.py). The live data is the warehouse inside the API image; new data needs a new image.'
+              : 'Loads run from the command line (db/load.py), not from this page.'}
           </p>
         </div>
         <ul className="mt-4 space-y-2">

@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from app.accounts import User, require_admin, require_csrf_header
 from app.ask import answer, pipeline
 from app.db import get_conn
+from app.stats.duck import pages, pages_backend
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(require_admin)])
 
@@ -72,13 +73,16 @@ def health(conn: Connection = Depends(get_conn)) -> dict:
         """
     ).fetchall()
     last_run = runs[0]["run_id"] if runs else None
+    # The counts are of the data that the stat pages read: the DuckDB warehouse (since 10 Dec) or the Phase 1 tables.
+    source = "warehouse" if pages_backend() == "duckdb" else "postgres"
+    key = (source, last_run)
     with _health_lock:
-        counts = _health_cache.get(last_run)
+        counts = _health_cache.get(key)
     if counts is None:
-        counts = _data_counts(conn)
+        counts = _data_counts(pages() if source == "warehouse" else conn)
         with _health_lock:
             _health_cache.clear()
-            _health_cache[last_run] = counts
+            _health_cache[key] = counts
     today = conn.execute(
         """
         SELECT COUNT(*) AS asked,
@@ -94,6 +98,7 @@ def health(conn: Connection = Depends(get_conn)) -> dict:
     ).fetchone()
     return {
         **counts,
+        "data_source": source,  # the checks and the runs below are always the log of the loads into Postgres
         "checks": _checks(runs[0]["log_text"]) if runs else [],
         "last_run": {k: v for k, v in runs[0].items() if k != "log_text"} if runs else None,
         "runs": [{k: v for k, v in r.items() if k != "log_text"} for r in runs],

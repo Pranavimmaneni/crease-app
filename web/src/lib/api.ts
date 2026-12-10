@@ -1,7 +1,7 @@
 // Small fetch helper and the shapes the API returns (see README "API (M2)").
 import { useEffect, useState } from 'react'
 
-export type Comp = 'T20I' | 'IPL' | 'SMAT' | 'BBL' | 'CPL' | 'VB'
+export type Comp = 'T20I' | 'IPL' | 'SMAT' | 'BBL' | 'CPL' | 'VB' | 'IT20' | 'MLC' | 'SA20'
 
 export interface Filters {
   comp?: Comp
@@ -415,6 +415,7 @@ export interface PipelineRun {
 }
 
 export interface Health {
+  data_source?: 'warehouse' | 'postgres' // what the counts are of; the checks and runs are the Postgres load log
   by_competition: CompHealth[]
   total: { matches: number; balls: number; with_location: number }
   competitions: number
