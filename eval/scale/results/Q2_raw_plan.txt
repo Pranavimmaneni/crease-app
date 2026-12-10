@@ -1,0 +1,56 @@
+╭─ Summary ───────────╮
+│ Total Time: 0.0116s │
+╰─────────────────────╯
+╭─ Projection ──────────────────────╮
+│ Projections: CAST(#0 AS BIGINT),  │
+│              #1,                  │
+│              CAST(#2 AS HUGEINT), │
+│              CAST(#3 AS HUGEINT)  │
+│ 19 rows                       0µs │
+╰─────────────────┬─────────────────╯
+╭─ Order By ──────┴─────────────────╮
+│ Order By: phase ASC,              │
+│           bowl_kind ASC           │
+│ 19 rows                       0µs │
+╰─────────────────┬─────────────────╯
+╭─ Projection ────┴─────────────────╮
+│ Projections: CAST(#0 AS TINYINT), │
+│              #1,                  │
+│              CAST(#2 AS INTEGER), │
+│              CAST(#3 AS INTEGER)  │
+│ 19 rows                       0µs │
+╰─────────────────┬─────────────────╯
+╭─ Projection ────┴─────────────────╮
+│ Projections: CAST(#0 AS BIGINT),  │
+│              #1, #2, #3           │
+│ 19 rows                       0µs │
+╰─────────────────┬─────────────────╯
+╭─ Hash Group By ─┴─────────────────╮
+│ Groups: #0, #1                    │
+│ Aggregates: sum(#2),              │
+│             sum_no_overflow(#3)   │
+│ 19 rows                       0µs │
+╰─────────────────┒┎────────────────╯
+╭─ Projection ────┚┖────────────────╮
+│ Projections: phase, bowl_kind,    │
+│              is_ball_faced,       │
+│              runs_batter          │
+│ 10,128 rows                   0µs │
+╰─────────────────┒┎────────────────╯
+╭─ Projection ────┚┖────────────────╮
+│ Projections: #0,                  │
+│              CAST(#1 AS TINYINT), │
+│              #2, #3               │
+│ 10,128 rows                   0µs │
+╰─────────────────┒┎────────────────╯
+╭─ Table Scan ────┚┖────────────────╮
+│ Table: crease.main.core_ball      │
+│ Type: Sequential Scan             │
+│ Projections: bowl_kind, phase,    │
+│              is_ball_faced,       │
+│              runs_batter          │
+│ Filters: batter_id = 4196,        │
+│          NOT is_super_over        │
+│ Row Groups Scanned: 18 / 18       │
+│ 10,128 rows                10.0ms │
+╰───────────────────────────────────╯

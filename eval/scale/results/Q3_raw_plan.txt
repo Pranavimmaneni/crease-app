@@ -1,0 +1,50 @@
+╭─ Summary ───────────╮
+│ Total Time: 0.0573s │
+╰─────────────────────╯
+╭─ Ungrouped Aggregate ──────────────╮
+│ Aggregates: count_star(), sum(#0)  │
+│ 1 row                          0µs │
+╰──────────────────┬─────────────────╯
+╭─ Projection ─────┴─────────────────╮
+│ Projections: balls                 │
+│ 280,056 rows                   0µs │
+╰──────────────────┬─────────────────╯
+╭─ Projection ─────┴─────────────────╮
+│ Projections: #2                    │
+│ 280,056 rows                   0µs │
+╰──────────────────┬─────────────────╯
+╭─ Filter ─────────┴─────────────────╮
+│ Expression: sum(is_ball_faced) > 0 │
+│ 280,056 rows                   0µs │
+╰──────────────────┬─────────────────╯
+╭─ Projection ─────┴─────────────────╮
+│ Projections: CAST(#0 AS BIGINT),   │
+│              CAST(#1 AS BIGINT),   │
+│              #2                    │
+│ 280,178 rows                   0µs │
+╰──────────────────┬─────────────────╯
+╭─ Hash Group By ──┴─────────────────╮
+│ Groups: #0, #1                     │
+│ Aggregates: sum(#2)                │
+│ 280,178 rows                40.0ms │
+╰──────────────────┒┎────────────────╯
+╭─ Projection ─────┚┖────────────────╮
+│ Projections: batter_id, bowler_id, │
+│              is_ball_faced         │
+│ 2,032,945 rows                 0µs │
+╰──────────────────┒┎────────────────╯
+╭─ Projection ─────┚┖────────────────╮
+│ Projections: #0,                   │
+│              CAST(#1 AS SMALLINT), │
+│              CAST(#2 AS SMALLINT)  │
+│ 2,032,945 rows                 0µs │
+╰──────────────────┒┎────────────────╯
+╭─ Table Scan ─────┚┖────────────────╮
+│ Table: crease.main.core_ball       │
+│ Type: Sequential Scan              │
+│ Projections: is_ball_faced,        │
+│              batter_id, bowler_id  │
+│ Filters: NOT is_super_over         │
+│ Row Groups Scanned: 18 / 18        │
+│ 2,032,945 rows              10.0ms │
+╰────────────────────────────────────╯

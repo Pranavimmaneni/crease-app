@@ -1,0 +1,20 @@
+╭─ Summary ───────────╮
+│ Total Time: 0.0014s │
+╰─────────────────────╯
+╭─ Ungrouped Aggregate ────────────────────╮
+│ Aggregates: count_star(),                │
+│             sum_no_overflow(#0)          │
+│ 1 row                                0µs │
+╰─────────────────────┒┎───────────────────╯
+╭─ Projection ────────┚┖───────────────────╮
+│ Projections: balls                       │
+│ 280,056 rows                         0µs │
+╰─────────────────────┒┎───────────────────╯
+╭─ Table Scan ────────┚┖───────────────────╮
+│ Table: crease.main.mart_batter_vs_bowler │
+│ Type: Sequential Scan                    │
+│ Projections: balls                       │
+│ Filters: balls > 0                       │
+│ Row Groups Scanned: 3 / 3                │
+│ 280,056 rows                         0µs │
+╰──────────────────────────────────────────╯

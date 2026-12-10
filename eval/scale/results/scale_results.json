@@ -1,0 +1,279 @@
+{
+  "warehouse": "crease.duckdb",
+  "duckdb": "2.0.0",
+  "threads": 1,
+  "runs": 7,
+  "params": {
+    "bat": 1117,
+    "bowl": 3772,
+    "top": 4196
+  },
+  "cases": [
+    {
+      "name": "Q1 head-to-head (batter v bowler)",
+      "raw_ms": 7.0,
+      "mart_ms": 0.79,
+      "speedup": 8.9,
+      "same_result": true,
+      "raw_rows": [
+        [
+          "201",
+          "278",
+          "5"
+        ]
+      ],
+      "mart_rows": [
+        [
+          "201",
+          "278",
+          "5"
+        ]
+      ]
+    },
+    {
+      "name": "Q2 batter v bowling style by phase",
+      "raw_ms": 8.6,
+      "mart_ms": 2.55,
+      "speedup": 3.4,
+      "same_result": true,
+      "raw_rows": [
+        [
+          "1",
+          "left-arm orthodox",
+          "257",
+          "309"
+        ],
+        [
+          "1",
+          "left-arm pace",
+          "764",
+          "944"
+        ],
+        [
+          "1",
+          "left-arm wrist-spin",
+          "24",
+          "25"
+        ],
+        [
+          "1",
+          "leg-spin",
+          "179",
+          "246"
+        ],
+        [
+          "1",
+          "off-spin",
+          "238",
+          "214"
+        ],
+        [
+          "1",
+          "right-arm pace",
+          "2091",
+          "2780"
+        ],
+        [
+          "1",
+          "unknown",
+          "2",
+          "2"
+        ],
+        [
+          "2",
+          "left-arm orthodox",
+          "903",
+          "1026"
+        ],
+        [
+          "2",
+          "left-arm pace",
+          "367",
+          "490"
+        ],
+        [
+          "2",
+          "left-arm wrist-spin",
+          "157",
+          "214"
+        ],
+        [
+          "2",
+          "leg-spin",
+          "1066",
+          "1376"
+        ],
+        [
+          "2",
+          "off-spin",
+          "655",
+          "793"
+        ]
+      ],
+      "mart_rows": [
+        [
+          "1",
+          "left-arm orthodox",
+          "257",
+          "309"
+        ],
+        [
+          "1",
+          "left-arm pace",
+          "764",
+          "944"
+        ],
+        [
+          "1",
+          "left-arm wrist-spin",
+          "24",
+          "25"
+        ],
+        [
+          "1",
+          "leg-spin",
+          "179",
+          "246"
+        ],
+        [
+          "1",
+          "off-spin",
+          "238",
+          "214"
+        ],
+        [
+          "1",
+          "right-arm pace",
+          "2091",
+          "2780"
+        ],
+        [
+          "1",
+          "unknown",
+          "2",
+          "2"
+        ],
+        [
+          "2",
+          "left-arm orthodox",
+          "903",
+          "1026"
+        ],
+        [
+          "2",
+          "left-arm pace",
+          "367",
+          "490"
+        ],
+        [
+          "2",
+          "left-arm wrist-spin",
+          "157",
+          "214"
+        ],
+        [
+          "2",
+          "leg-spin",
+          "1066",
+          "1376"
+        ],
+        [
+          "2",
+          "off-spin",
+          "655",
+          "793"
+        ]
+      ]
+    },
+    {
+      "name": "Q3 all batter-bowler pairs (whole table)",
+      "raw_ms": 57.36,
+      "mart_ms": 1.18,
+      "speedup": 48.8,
+      "same_result": true,
+      "raw_rows": [
+        [
+          "280056",
+          "1963992"
+        ]
+      ],
+      "mart_rows": [
+        [
+          "280056",
+          "1963992"
+        ]
+      ]
+    },
+    {
+      "name": "S1 count the primary table",
+      "ms": 0.35,
+      "rows": [
+        [
+          "2033648"
+        ]
+      ]
+    },
+    {
+      "name": "S2 death-over (phase 3) strike rates, top 10 (full scan + group)",
+      "ms": 11.94,
+      "rows": [
+        [
+          "4427",
+          "214.6167557932264",
+          "1122"
+        ],
+        [
+          "4915",
+          "204.09683426443203",
+          "537"
+        ],
+        [
+          "474",
+          "201.46443514644352",
+          "478"
+        ],
+        [
+          "3467",
+          "199.53125",
+          "640"
+        ],
+        [
+          "207",
+          "196.7251461988304",
+          "855"
+        ],
+        [
+          "3972",
+          "196.01910828025478",
+          "628"
+        ],
+        [
+          "817",
+          "196.0",
+          "375"
+        ],
+        [
+          "1784",
+          "194.78991596638656",
+          "595"
+        ],
+        [
+          "5393",
+          "194.67849223946786",
+          "451"
+        ],
+        [
+          "2842",
+          "194.21487603305786",
+          "363"
+        ]
+      ]
+    }
+  ],
+  "table_rows": {
+    "core_ball": 2033648,
+    "mart_batter_vs_bowler": 280178,
+    "mart_matchup_style_phase": 277726,
+    "mart_player_form": 196272
+  }
+}

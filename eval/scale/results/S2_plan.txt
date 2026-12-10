@@ -1,0 +1,48 @@
+╭─ Summary ───────────╮
+│ Total Time: 0.0119s │
+╰─────────────────────╯
+╭─ Top N ───────────────────────────────╮
+│ Top: 10                               │
+│ Order By: sr DESC                     │
+│ 10 rows                           0µs │
+╰───────────────────┬───────────────────╯
+╭─ Projection ──────┴───────────────────╮
+│ Projections: 0, sr, balls             │
+│ 280 rows                          0µs │
+╰───────────────────┬───────────────────╯
+╭─ Filter ──────────┴───────────────────╮
+│ Expression: sum(is_ball_faced) >= 300 │
+│ 280 rows                          0µs │
+╰───────────────────┬───────────────────╯
+╭─ Projection ──────┴───────────────────╮
+│ Projections: CAST(#0 AS BIGINT), #1,  │
+│              #2                       │
+│ 6,378 rows                        0µs │
+╰───────────────────┬───────────────────╯
+╭─ Hash Group By ───┴───────────────────╮
+│ Groups: #0                            │
+│ Aggregates: sum(#1),                  │
+│             sum_no_overflow(#2)       │
+│ 6,378 rows                        0µs │
+╰───────────────────┒┎──────────────────╯
+╭─ Projection ──────┚┖──────────────────╮
+│ Projections: batter_id,               │
+│              is_ball_faced,           │
+│              runs_batter              │
+│ 433,996 rows                      0µs │
+╰───────────────────┒┎──────────────────╯
+╭─ Projection ──────┚┖──────────────────╮
+│ Projections: CAST(#0 AS SMALLINT),    │
+│              #1, #2                   │
+│ 433,996 rows                      0µs │
+╰───────────────────┒┎──────────────────╯
+╭─ Table Scan ──────┚┖──────────────────╮
+│ Table: crease.main.core_ball          │
+│ Type: Sequential Scan                 │
+│ Projections: batter_id,               │
+│              is_ball_faced,           │
+│              runs_batter              │
+│ Filters: phase = 3                    │
+│ Row Groups Scanned: 18 / 18           │
+│ 433,996 rows                   10.0ms │
+╰───────────────────────────────────────╯

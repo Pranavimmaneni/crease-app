@@ -1,0 +1,46 @@
+╭─ Summary ───────────╮
+│ Total Time: 0.0040s │
+╰─────────────────────╯
+╭─ Projection ────────────────────────────────╮
+│ Projections: CAST(#0 AS BIGINT), #1,        │
+│              CAST(#2 AS HUGEINT),           │
+│              CAST(#3 AS HUGEINT)            │
+│ 19 rows                                 0µs │
+╰──────────────────────┬──────────────────────╯
+╭─ Order By ───────────┴──────────────────────╮
+│ Order By: phase ASC, bowl_kind ASC          │
+│ 19 rows                                 0µs │
+╰──────────────────────┬──────────────────────╯
+╭─ Projection ─────────┴──────────────────────╮
+│ Projections: CAST(#0 AS TINYINT), #1,       │
+│              CAST(#2 AS INTEGER),           │
+│              CAST(#3 AS INTEGER)            │
+│ 19 rows                                 0µs │
+╰──────────────────────┬──────────────────────╯
+╭─ Projection ─────────┴──────────────────────╮
+│ Projections: CAST(#0 AS BIGINT), #1, #2, #3 │
+│ 19 rows                                 0µs │
+╰──────────────────────┬──────────────────────╯
+╭─ Hash Group By ──────┴──────────────────────╮
+│ Groups: #0, #1                              │
+│ Aggregates: sum_no_overflow(#2),            │
+│             sum_no_overflow(#3)             │
+│ 19 rows                                 0µs │
+╰──────────────────────┒┎─────────────────────╯
+╭─ Projection ─────────┚┖─────────────────────╮
+│ Projections: phase, bowl_kind, balls, runs  │
+│ 416 rows                                0µs │
+╰──────────────────────┒┎─────────────────────╯
+╭─ Projection ─────────┚┖─────────────────────╮
+│ Projections: CAST(#0 AS TINYINT), #1, #2,   │
+│              #3                             │
+│ 416 rows                                0µs │
+╰──────────────────────┒┎─────────────────────╯
+╭─ Table Scan ─────────┚┖─────────────────────╮
+│ Table: crease.main.mart_matchup_style_phase │
+│ Type: Sequential Scan                       │
+│ Projections: phase, bowl_kind, balls, runs  │
+│ Filters: batter_id = 4196, phase > 0        │
+│ Row Groups Scanned: 2 / 3                   │
+│ 416 rows                                0µs │
+╰─────────────────────────────────────────────╯

@@ -1,0 +1,21 @@
+╭─ Summary ───────────╮
+│ Total Time: 0.0068s │
+╰─────────────────────╯
+╭─ Ungrouped Aggregate ──────────────────────────────────────────────────────────────────────────────────╮
+│ Aggregates: sum(#0), sum_no_overflow(#1), sum_no_overflow(#2)                                          │
+│ 1 row                                                                                              0µs │
+╰────────────────────────────────────────────────────┒┎──────────────────────────────────────────────────╯
+╭─ Projection ───────────────────────────────────────┚┖──────────────────────────────────────────────────╮
+│ Projections:                                                                                           │
+│ is_ball_faced, runs_batter,                                                                            │
+│ CASE  WHEN ((is_wicket AND (bowler_wickets > 0) AND (player_out_id = batter_id))) THEN (1) ELSE 0 END  │
+│ 205 rows                                                                                           0µs │
+╰────────────────────────────────────────────────────┒┎──────────────────────────────────────────────────╯
+╭─ Table Scan ───────────────────────────────────────┚┖──────────────────────────────────────────────────╮
+│ Table: crease.main.core_ball                                                                           │
+│ Type: Sequential Scan                                                                                  │
+│ Projections: batter_id, is_ball_faced, runs_batter, is_wicket, player_out_id, bowler_wickets           │
+│ Filters: batter_id = 1117, bowler_id = 3772, NOT is_super_over                                         │
+│ Row Groups Scanned: 18 / 18                                                                            │
+│ 205 rows                                                                                        10.0ms │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────╯
