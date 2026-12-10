@@ -30,7 +30,9 @@ export default function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
     e.preventDefault()
     setError('')
     // Checked here too, so a typo does not use one of the 5 sign-ups an hour.
+    if (isSignUp && !/^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$/.test(email.trim())) return setError('Enter a valid email address.')
     if (isSignUp && password.length < 8) return setError('Use at least 8 characters.')
+    if (isSignUp && !(/[A-Za-z]/.test(password) && /[0-9]/.test(password))) return setError('Use at least 1 letter and 1 number.')
     setBusy(true)
     try {
       if (isSignUp) await signUp(email, password, code.trim())
@@ -103,7 +105,7 @@ export default function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
               />
               {isSignUp && (
                 <span id="password-rule" className="mt-1 block text-xs text-muted">
-                  At least 8 characters.
+                  At least 8 characters, with a letter and a number.
                 </span>
               )}
             </label>

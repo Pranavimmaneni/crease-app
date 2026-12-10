@@ -7,6 +7,8 @@ python-dotenv==1.2.4
 sqlglot==30.25.0
 google-genai==2.33.0
 argon2-cffi==25.1.0
+# Sign-up: does the email domain have a mail server (MX record)? app/emailcheck.py
+dnspython==2.8.0
 anthropic==2.14.0
 # Warehouse: DuckDB in dev and as the offline fallback (PRD v2 section 5)
 duckdb==2.0.0

@@ -25,6 +25,7 @@ LOCAL = {
     "DATABASE_URL_ADMIN": f"postgresql://postgres@{HOST}",
     "ASK_DATABASE_URL": "", "WAREHOUSE_URL": "", "WAREHOUSE_BACKEND": "duckdb",
     "MODEL_PROVIDER": "OFF", "GEMINI_API_KEY": "", "ANTHROPIC_API_KEY": "", "VISITOR_SALT": "local-only",
+    "EMAIL_DOMAIN_CHECK": "off",  # the local server and the e2e tests sign up with addresses at crease.test
 }
 
 

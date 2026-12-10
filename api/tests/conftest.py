@@ -10,6 +10,8 @@ os.environ["MODEL_PROVIDER"] = os.environ.get("TEST_MODEL_PROVIDER", "OFF")
 os.environ.setdefault("INVITE_REQUIRED", "off")
 # The older page tests use the player IDs of the midterm copy on Postgres. test_pages_duck.py tests the warehouse path.
 os.environ.setdefault("PAGES_BACKEND", "postgres")
+# Tests sign up with addresses at crease.test and must not use DNS. test_emailcheck.py tests the domain check.
+os.environ.setdefault("EMAIL_DOMAIN_CHECK", "off")
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

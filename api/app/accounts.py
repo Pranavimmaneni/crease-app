@@ -69,12 +69,12 @@ def clean_email(email: str) -> str | None:
     return email if len(email) <= 254 and EMAIL.match(email) else None
 
 
-def password_problem(password: str) -> str | None:
-    if len(password) < PASSWORD_MIN:
-        return f"Use at least {PASSWORD_MIN} characters."
-    if len(password) > PASSWORD_MAX:
-        return f"Use at most {PASSWORD_MAX} characters."
-    return None
+def password_problem(password: str, email: str | None = None) -> str | None:
+    """None when the password is accepted. Rules (app/emailcheck.py): 8 to 128 characters, at least 1 letter and
+    1 number, not the email name, not a very common password."""
+    from app import emailcheck
+
+    return emailcheck.password_problem(password, email)
 
 
 # ---------------------------------------------------------------- sessions

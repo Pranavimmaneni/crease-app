@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from psycopg import Connection
 from pydantic import BaseModel, Field
 
-from app import accounts
+from app import accounts, emailcheck
 from app.accounts import User, current_user, require_csrf_header, require_user
 from app.ask import pipeline
 from app.config import settings
@@ -58,7 +58,8 @@ def sign_up(body: SignUp, request: Request, response: Response, conn: Connection
     email = accounts.clean_email(body.email)
     if email is None:
         raise HTTPException(status_code=422, detail="Enter a valid email address.")
-    problem = accounts.password_problem(body.password)
+    # 10 Dec: a stricter form check, and the domain must be able to receive mail (app/emailcheck.py). No mail is sent.
+    problem = emailcheck.email_problem(email) or accounts.password_problem(body.password, email)
     if problem:
         raise HTTPException(status_code=422, detail=problem)
     need_code = invite_required()
