@@ -123,7 +123,7 @@ export default function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
             </Link>
           </p>
           <p className="mt-3 text-xs text-muted">
-            Sessions last 30 days. Forgot your password? Ask the person who gave you your invite code: they can have it reset.
+            Sessions last 30 days. Forgot your password? Ask the Crease team: an admin can reset it.
           </p>
         </main>
       </div>

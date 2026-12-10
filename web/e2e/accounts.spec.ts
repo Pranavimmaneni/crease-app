@@ -39,15 +39,15 @@ test('sign up shows the quota bar and the account page', async ({ page }) => {
   test.skip(test.info().project.name !== 'desktop', 'sign-up is limited to 5 an hour per IP')
   test.skip(!process.env.E2E_INVITE_CODE, 'no invite_codes table in this database (run db/migrate.py)')
   const email = `e2e-new-${Date.now()}@crease.test`
+  // 10 Dec: the invite field is optional and shows only when the link carries a code.
   await page.goto('/signup')
+  await expect(page.getByLabel('Invite code')).toHaveCount(0)
+  await page.goto('/signup?code=ZZZZ-ZZZZ-ZZZZ')
   await page.getByLabel('Email').fill(email)
   await page.getByLabel('Password').fill('short')
   await page.getByRole('button', { name: 'Create account' }).click()
   await expect(page.getByRole('alert')).toContainText('at least 8 characters')
   await page.getByLabel('Password').fill(`e2e-${Date.now()}-pass`)
-  await page.getByRole('button', { name: 'Create account' }).click()
-  await expect(page.getByRole('alert')).toHaveText('Enter your invite code.')
-  await page.getByLabel('Invite code').fill('ZZZZ-ZZZZ-ZZZZ')
   await page.getByRole('button', { name: 'Create account' }).click()
   await expect(page.getByRole('alert')).toHaveText('This invite code is not valid.')
   await page.getByLabel('Invite code').fill(process.env.E2E_INVITE_CODE!)
