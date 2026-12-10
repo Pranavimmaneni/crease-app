@@ -1,5 +1,7 @@
 # Crease – Claude Code rules
 
+> **Status on 10 Dec 2026.** The live app reads warehouse v3: 8,887 matches, 2,033,648 balls, 9 competitions (one DuckDB file, 126 tables, built by the pipeline in `crease-data/phase3/pipeline`). The stat pages (players, venues, matchups, search), Ask, plans and fantasy all read that file. The stat pages run the page SQL through `api/app/stats/duck.py`, which builds the 6 views of `db/views.sql` as temporary tables. Postgres (Neon `crease-v2`) holds the app tables; the midterm cricket tables are still there, but no page reads them. Player and venue IDs in the warehouse are not the IDs of the midterm load.
+
 Crease is a men's T20 cricket stats app. Phase 1 = a mobile-first web app (PWA) with stat pages and a text-to-SQL "Ask" feature. Rutgers class project, Fall 2026. Owner: Pranav Immaneni.
 
 Read these first, in this order:

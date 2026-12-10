@@ -1,5 +1,7 @@
 # Crease – Phase 1 PRD
 
+> **Status on 10 Dec 2026.** The live app reads warehouse v3: 8,887 matches, 2,033,648 balls, 9 competitions (one DuckDB file, 126 tables, built by the pipeline in `crease-data/phase3/pipeline`). The stat pages (players, venues, matchups, search), Ask, plans and fantasy all read that file. The stat pages run the page SQL through `api/app/stats/duck.py`, which builds the 6 views of `db/views.sql` as temporary tables. Postgres (Neon `crease-v2`) holds the app tables; the midterm cricket tables are still there, but no page reads them. Player and venue IDs in the warehouse are not the IDs of the midterm load. This PRD describes Phase 1 (October). Where it says that pages and Ask read Postgres, read: the DuckDB warehouse.
+
 25 Oct 2026 (review 1 applied) · Pranav Immaneni. Live copy with drawn diagrams: https://claude.ai/artifact/Q4t2M2s7WTKpLMLaNo1b7X (Claude Code cannot open it; this file is the source of truth).
 
 ## Summary

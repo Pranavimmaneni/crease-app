@@ -1,5 +1,7 @@
 # Crease · Phase 1 master datasets · data dictionary
 
+> **Status on 10 Dec 2026.** The live app reads warehouse v3: 8,887 matches, 2,033,648 balls, 9 competitions (one DuckDB file, 126 tables, built by the pipeline in `crease-data/phase3/pipeline`). The stat pages (players, venues, matchups, search), Ask, plans and fantasy all read that file. The stat pages run the page SQL through `api/app/stats/duck.py`, which builds the 6 views of `db/views.sql` as temporary tables. Postgres (Neon `crease-v2`) holds the app tables; the midterm cricket tables are still there, but no page reads them. Player and venue IDs in the warehouse are not the IDs of the midterm load. The row counts below are those of the midterm load (22 Oct, 5,282 matches). The warehouse has the same base tables and columns (without `commentary`), with more rows; its counts are in the `etl_table_catalog` table.
+
 Built 22 Oct 2026 by `src/build_master.py` from Cricsheet (JSON), the Cricsheet register (`people.csv`) and cricreadR (ESPNcricinfo).
 Files: `master/csv/<table>.csv` (for PostgreSQL `COPY`) and `master/parquet/<table>.parquet` (for pandas).
 

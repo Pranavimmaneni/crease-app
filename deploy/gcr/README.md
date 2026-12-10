@@ -4,6 +4,8 @@ Browser → Vercel (web/, free Hobby) → `web/api/origin-proxy.js` adds `x-orig
 Azure Container App `crease-api` (Azure for Students, canadacentral, express environment `crease-api-env`,
 1 CPU, 2 GiB, 1 replica min and max) → Neon `crease-v2` (app tables) + data v3 inside the image (DuckDB + text index).
 
+Since image v3.2 (10 Dec) the stat pages read the DuckDB warehouse too (`api/app/stats/duck.py`); Neon holds only the app tables that the app uses. To go back: `PAGES_BACKEND=postgres` on the app, or image v3.1.
+
 API address: https://crease-api.grayrock-2b4900cd.canadacentral.azurecontainerapps.io
 Without the origin secret every /api path gives 403; /api/health and /api/ready stay open.
 
