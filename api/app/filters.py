@@ -8,7 +8,7 @@ from typing import Literal
 
 from fastapi import HTTPException, Query
 
-Competition = Literal["T20I", "IPL", "SMAT", "BBL", "CPL", "VB"]
+Competition = Literal["T20I", "IPL", "SMAT", "BBL", "CPL", "VB", "IT20", "MLC", "SA20"]
 FIRST_SEASON, LAST_SEASON = 2000, 2100
 
 
@@ -39,7 +39,7 @@ class Filters:
 
 
 def get_filters(
-    comp: Competition | None = Query(None, description="T20I, IPL, SMAT, BBL, CPL or VB (T20 Blast)"),
+    comp: Competition | None = Query(None, description="T20I, IPL, SMAT, BBL, CPL, VB (T20 Blast), IT20, MLC or SA20"),
     season_from: int | None = Query(None, alias="from", ge=FIRST_SEASON, le=LAST_SEASON),
     season_to: int | None = Query(None, alias="to", ge=FIRST_SEASON, le=LAST_SEASON),
 ) -> Filters:

@@ -19,7 +19,8 @@ request's connection closes when the response starts.
 
 Read-only helpers for the page (Day 3): GET /api/gameplan/options (IPL teams, IPL grounds and squad seasons from the
 warehouse, for the pickers) and GET /api/gameplan/page-ids (warehouse player IDs -> the player IDs of the stat
-pages, matched on cricsheet_key; the two databases number players differently).
+pages, matched on cricsheet_key; the midterm copy on Neon numbers players differently. With PAGES_BACKEND=duckdb
+the stat pages read the warehouse, and each ID maps to itself).
 """
 from __future__ import annotations
 
@@ -41,6 +42,7 @@ from app.accounts import User, require_csrf_header, require_user
 from app.ask import pipeline
 from app.ask.agent_step import log_agent_run, set_mode
 from app.db import connection, get_conn
+from app.stats.duck import get_pages_conn
 from app.data.warehouse import ask_warehouse
 from app.gameplan import context, plan_charts
 from app.gameplan.agent import ANALYST_DEADLINE_S, MODEL_DEADLINE_S, PlanResult, make_plan
@@ -742,7 +744,7 @@ _IDS = re.compile(r"^\d{1,7}(,\d{1,7}){0,39}$")
 
 
 @router.get("/page-ids")
-def page_ids(ids: str = Query(..., max_length=400), conn: Connection = Depends(get_conn)) -> dict:
+def page_ids(ids: str = Query(..., max_length=400), conn: Connection = Depends(get_pages_conn)) -> dict:
     """Warehouse player IDs -> stat-page player IDs, matched on cricsheet_key (at most 40 IDs). A player who is not
     on the stat pages is left out, and the page shows no link for him."""
     if not _IDS.match(ids):

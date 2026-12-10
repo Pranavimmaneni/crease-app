@@ -3,14 +3,34 @@
 The players and stats are the 4 cards in docs/mockups/DesktopHome.png. Raw numbers, never "adjusted".
 A card has value None when the filter leaves too little data. The UI then shows an empty state.
 """
+from typing import NamedTuple
+
 from psycopg import Connection
 
 from app.filters import Filters
 from app.stats import players, rates, venues
+from app.stats.duck import pages_backend
 from app.stats.rates import VENUE_MIN_BALLS, WEAKEST_GROUP_MIN_BALLS
 
-ABHISHEK_SHARMA, VIRAT_KOHLI, KL_RAHUL, KAGISO_RABADA, SURYAKUMAR_YADAV = 4393, 3374, 3225, 4168, 669
-WANKHEDE = 64
+# The two data stores number players and venues differently, so each has its own IDs (checked by name on 10 Dec).
+class _Ids(NamedTuple):
+    abhishek_sharma: int
+    virat_kohli: int
+    kl_rahul: int
+    kagiso_rabada: int
+    suryakumar_yadav: int
+    wankhede: int
+    featured: list[int]  # Suryakumar, Kohli, Dhoni, Bumrah, Rashid Khan, Russell
+
+
+_IDS = {
+    "postgres": _Ids(4393, 3374, 3225, 4168, 669, 64, [669, 3374, 1323, 1238, 1677, 3410]),
+    "duckdb": _Ids(5441, 4196, 4004, 5163, 838, 70, [838, 4196, 1649, 1546, 2089, 4232]),
+}
+
+
+def ids() -> _Ids:
+    return _IDS[pages_backend()]
 
 
 def _name(conn: Connection, player_id: int) -> str:
@@ -20,13 +40,13 @@ def _name(conn: Connection, player_id: int) -> str:
 
 def form_card(conn: Connection, f: Filters) -> dict:
     """Strike rate in the last 10 innings vs all innings before them."""
-    inns = players.innings_list(conn, ABHISHEK_SHARMA, f)
+    inns = players.innings_list(conn, ids().abhishek_sharma, f)
     last, before = inns[:10], inns[10:]
     last_runs, last_balls = sum(i["runs"] for i in last), sum(i["balls"] for i in last)
     before_runs, before_balls = sum(i["runs"] for i in before), sum(i["balls"] for i in before)
     enough = len(last) == 10 and before_balls > 0
     return {
-        "kind": "form", "player_id": ABHISHEK_SHARMA, "player": _name(conn, ABHISHEK_SHARMA),
+        "kind": "form", "player_id": ids().abhishek_sharma, "player": _name(conn, ids().abhishek_sharma),
         "label": "strike rate in his last 10 innings",
         "value": rates.strike_rate(last_runs, last_balls) if enough else None,
         "balls": last_balls,
@@ -38,11 +58,11 @@ def form_card(conn: Connection, f: Filters) -> dict:
 
 def weak_spot_card(conn: Connection, f: Filters) -> dict:
     """Strike rate against his weakest bowling group (60+ balls) vs his overall strike rate."""
-    cells = players._batting_cells(conn, VIRAT_KOHLI, f)
+    cells = players._batting_cells(conn, ids().virat_kohli, f)
     overall = players._sum(cells, "runs", "balls")
     weakest = players.weakest(players.batting_groups(cells), WEAKEST_GROUP_MIN_BALLS)
     return {
-        "kind": "weak_spot", "player_id": VIRAT_KOHLI, "player": _name(conn, VIRAT_KOHLI),
+        "kind": "weak_spot", "player_id": ids().virat_kohli, "player": _name(conn, ids().virat_kohli),
         "label": f"against {weakest['bowling_group'].lower()}, all overs" if weakest else None,
         "value": weakest["strike_rate"] if weakest else None,
         "balls": weakest["balls"] if weakest else 0,
@@ -54,13 +74,13 @@ def weak_spot_card(conn: Connection, f: Filters) -> dict:
 
 def bowler_edge_card(conn: Connection, f: Filters) -> dict:
     """Balls per dismissal against one bowler vs against everyone."""
-    h2h = players.head_to_head(conn, f, batter_id=KL_RAHUL, limit=10_000)
-    vs = next((r for r in h2h if r["player_id"] == KAGISO_RABADA), None)
-    cells = players._batting_cells(conn, KL_RAHUL, f)
+    h2h = players.head_to_head(conn, f, batter_id=ids().kl_rahul, limit=10_000)
+    vs = next((r for r in h2h if r["player_id"] == ids().kagiso_rabada), None)
+    cells = players._batting_cells(conn, ids().kl_rahul, f)
     overall = players._sum(cells, "balls", "outs")
     return {
-        "kind": "bowler_edge", "player_id": KL_RAHUL, "player": _name(conn, KL_RAHUL),
-        "bowler_id": KAGISO_RABADA, "bowler": _name(conn, KAGISO_RABADA),
+        "kind": "bowler_edge", "player_id": ids().kl_rahul, "player": _name(conn, ids().kl_rahul),
+        "bowler_id": ids().kagiso_rabada, "bowler": _name(conn, ids().kagiso_rabada),
         "label": "balls per dismissal against Rabada",
         "value": vs["balls_per_out"] if vs else None,
         "balls": vs["balls"] if vs else 0,
@@ -81,14 +101,14 @@ def venue_card(conn: Connection, f: Filters) -> dict:
                SUM(runs) FILTER (WHERE venue_id <> %(vid)s) AS runs_else
         FROM mv_batter_venue WHERE batter_id = %(pid)s AND {Filters.where()}
         """,
-        {"pid": SURYAKUMAR_YADAV, "vid": WANKHEDE, **f.params()},
+        {"pid": ids().suryakumar_yadav, "vid": ids().wankhede, **f.params()},
     ).fetchone()
     row = {k: v or 0 for k, v in row.items()}
     enough = row["balls_here"] >= VENUE_MIN_BALLS and row["balls_else"] >= VENUE_MIN_BALLS
-    venue_name = venues.venue_name(conn, WANKHEDE)
+    venue_name = venues.venue_name(conn, ids().wankhede)
     return {
-        "kind": "venue", "player_id": SURYAKUMAR_YADAV, "player": _name(conn, SURYAKUMAR_YADAV),
-        "venue_id": WANKHEDE, "venue": venue_name,
+        "kind": "venue", "player_id": ids().suryakumar_yadav, "player": _name(conn, ids().suryakumar_yadav),
+        "venue_id": ids().wankhede, "venue": venue_name,
         "label": f"strike rate at {venue_name}",
         "value": rates.strike_rate(row["runs_here"], row["balls_here"]) if enough else None,
         "balls": row["balls_here"],
@@ -98,8 +118,7 @@ def venue_card(conn: Connection, f: Filters) -> dict:
     }
 
 
-# Featured players for Home and the Players tab (PRD default list, approved by Pranav for M3).
-FEATURED = [669, 3374, 1323, 1238, 1677, 3410]  # Suryakumar, Kohli, Dhoni, Bumrah, Rashid Khan, Russell
+# Featured players for Home and the Players tab (PRD default list, approved by Pranav for M3): `featured` in _IDS above.
 
 
 def featured(conn: Connection, f: Filters) -> dict:
@@ -126,11 +145,11 @@ def featured(conn: Connection, f: Filters) -> dict:
                 WHERE bowler_id = p.player_id AND {Filters.where()}) AS legal_balls
         FROM players p WHERE p.player_id = ANY(%(ids)s)
         """,
-        {"ids": FEATURED, **f.params()},
+        {"ids": ids().featured, **f.params()},
     ).fetchall()
     by_id = {r["player_id"]: r for r in rows}
     out = []
-    for pid in FEATURED:
+    for pid in ids().featured:
         r = by_id[pid]
         faced, bowled = r["career_faced"], r["career_bowled"]
         allround = min(faced, bowled) * 2 >= max(faced, bowled) > 0

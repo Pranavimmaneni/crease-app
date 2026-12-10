@@ -26,7 +26,7 @@ import SignIn from './pages/SignIn'
 import Venue from './pages/Venue'
 import Venues from './pages/Venues'
 
-const DEFAULT_MATCHUP = 3374 // Virat Kohli, the first featured batter with the most balls
+const DEFAULT_MATCHUP = 4196 // Virat Kohli (warehouse ID; 3374 on the midterm copy), the first featured batter with the most balls
 
 function MatchupsHome() {
   const { search } = useLocation()

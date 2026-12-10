@@ -6,7 +6,7 @@ $ErrorActionPreference = "Continue"
 $log  = Join-Path $PSScriptRoot "deploy_log.txt"
 $ctx  = Join-Path $env:LOCALAPPDATA "crease\cloudrun_build"
 $acr  = "caf2485937b4acr"; $rg = "crease-rg"; $envName = "crease-api-env"; $app = "crease-api"; $loc = "canadacentral"
-$img  = "$acr.azurecr.io/crease-api:v3.1"   # v3.1: quota lines (plan chat 5, sign-up/sign-in/guest limits)
+$img  = "$acr.azurecr.io/crease-api:v3.2"   # v3.2: stat pages read the DuckDB warehouse (v3.1: quota lines). Roll back: set v3.1 here and run again
 "" | Set-Content $log
 function Log($m) { $line = "$(Get-Date -Format 'HH:mm:ss') $m"; Write-Host $line; Add-Content $log $line }
 function Run($label, [scriptblock]$b) {

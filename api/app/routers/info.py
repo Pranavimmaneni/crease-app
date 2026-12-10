@@ -10,6 +10,7 @@ from fastapi import APIRouter, Query
 
 from app.data.warehouse import page_warehouse
 from app.db import connection
+from app.stats.duck import pages_backend
 
 router = APIRouter(prefix="/api")
 
@@ -22,7 +23,12 @@ def _site(url: str | None) -> str | None:
 
 def _page_venues() -> dict[int, int]:
     """Warehouse venue_id -> venue_id of the stat pages, by name. The two databases number venues differently.
-    Empty when the app database is down: the list then shows no venue links."""
+    Empty when the app database is down: the list then shows no venue links.
+    With PAGES_BACKEND=duckdb the stat pages read the warehouse, so each venue ID maps to itself."""
+    if pages_backend() == "duckdb":
+        rows = page_warehouse().query(
+            "SELECT venue_id FROM venues WHERE venue_id IN (SELECT venue_id FROM ref_fixtures)", max_rows=None).rows
+        return {int(r[0]): int(r[0]) for r in rows}
     try:
         with connection(timeout=5) as conn:
             pages = {r["n"]: int(r["venue_id"]) for r in conn.execute(
@@ -182,7 +188,10 @@ def _app_numbers() -> dict:
 def about_numbers() -> dict:
     from app.routers.pages import _ask_data
 
-    return {"warehouse": warehouse_numbers(), "ask": _ask_data(), **_app_numbers()}
+    n = {"warehouse": warehouse_numbers(), "ask": _ask_data(), **_app_numbers()}
+    if pages_backend() == "duckdb" and n.get("ask"):
+        n["pages"] = dict(n["ask"])  # the stat pages read the warehouse: the same matches as Ask
+    return n
 
 
 def limits(n: dict) -> list[str]:
@@ -203,7 +212,7 @@ def limits(n: dict) -> list[str]:
         if smat:
             out.append(smat)
     pages, ask = n.get("pages"), n.get("ask")
-    if pages and ask:
+    if pages and ask and pages != ask:
         out.append(f"The stat pages use {pages['matches']:,} matches up to {pages['last_date']}. Ask and the game "
                    f"plan use a newer copy: {ask['matches']:,} matches up to {ask['last_date']}.")
     pool = n.get("pool")

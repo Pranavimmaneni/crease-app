@@ -3,7 +3,7 @@
 import { expect, test } from '@playwright/test'
 
 test('the app installs and opens a page you saw before when offline', async ({ page, context }) => {
-  await page.goto('/players/669?comp=IPL&from=2021&to=2024')
+  await page.goto('/players/838?comp=IPL&from=2021&to=2024')
   await expect(page.locator('dl')).toContainText('162.0')
   await page.evaluate(() => navigator.serviceWorker.ready)
   const manifest = await page.evaluate(async () => {
@@ -20,7 +20,7 @@ test('the app installs and opens a page you saw before when offline', async ({ p
   await page.reload()
   await expect(page.locator('dl')).toContainText('162.0')
   await expect(page.getByText("You're offline. Pages you opened before still work.")).toBeVisible()
-  await page.goto('/venues/64')
+  await page.goto('/venues/70')
   await expect(page.getByRole('alert')).toContainText("You're offline, and this page was not saved")
   await context.setOffline(false)
 })

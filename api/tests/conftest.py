@@ -8,6 +8,8 @@ import os
 os.environ["MODEL_PROVIDER"] = os.environ.get("TEST_MODEL_PROVIDER", "OFF")
 # Sign-up needs an invite code in the app (W-24b). Most tests sign up freely; test_invites.py turns the rule on.
 os.environ.setdefault("INVITE_REQUIRED", "off")
+# The older page tests use the player IDs of the midterm copy on Postgres. test_pages_duck.py tests the warehouse path.
+os.environ.setdefault("PAGES_BACKEND", "postgres")
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

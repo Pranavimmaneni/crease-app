@@ -24,7 +24,7 @@ test('home shows the ask box, 4 stat cards and featured players', async ({ page 
 })
 
 test('batter page shows the Suryakumar fixture', async ({ page }) => {
-  await page.goto(`/players/669?${IPL}`)
+  await page.goto(`/players/838?${IPL}`)
   const strip = page.locator('dl')
   await expect(strip).toContainText('162.0')
   await expect(strip).toContainText('1,570')
@@ -40,7 +40,7 @@ test('batter page shows the Suryakumar fixture', async ({ page }) => {
 })
 
 test('bowler page shows the Bumrah fixture and the pitch map', async ({ page }) => {
-  await page.goto(`/players/1238?${IPL}`)
+  await page.goto(`/players/1546?${IPL}`)
   const strip = page.locator('dl')
   await expect(strip).toContainText('7.05')
   await expect(strip).toContainText('961')
@@ -52,12 +52,12 @@ test('bowler page shows the Bumrah fixture and the pitch map', async ({ page }) 
 })
 
 test('bowler pitch map shows an empty state where there is no location data', async ({ page }) => {
-  await page.goto('/players/1238?comp=SMAT')
+  await page.goto('/players/1546?comp=SMAT')
   await expect(page.getByText(/No (bowling|length and line data) under/).first()).toBeVisible()
 })
 
 test('matchups show the heat grid and the weakest spot', async ({ page }) => {
-  await page.goto(`/matchups/3374?${IPL}`)
+  await page.goto(`/matchups/4196?${IPL}`)
   await expect(page.getByRole('table', { name: /Strike rate by bowling type and phase/ })).toBeVisible()
   await expect(page.getByText('BOWL HERE', { exact: true })).toBeVisible()
   await expect(page.getByText('Weakest spot')).toBeVisible()
@@ -66,7 +66,7 @@ test('matchups show the heat grid and the weakest spot', async ({ page }) => {
 })
 
 test('venue page shows the Wankhede fixture', async ({ page }) => {
-  await page.goto(`/venues/64?${IPL}`)
+  await page.goto(`/venues/70?${IPL}`)
   await expect(page.getByText(/27 of 45 results/).filter({ visible: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Run rate by phase' })).toBeVisible()
   await noSidewaysScroll(page)
@@ -94,7 +94,7 @@ test('search finds a player by nickname and tells same-name players apart', asyn
 })
 
 test('filters live in the URL so a link can be shared', async ({ page }) => {
-  await page.goto('/players/669')
+  await page.goto('/players/838')
   await page.getByRole('button', { name: 'IPL', exact: true }).click()
   await expect(page).toHaveURL(/comp=IPL/)
   await page.reload()

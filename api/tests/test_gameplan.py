@@ -874,8 +874,8 @@ def test_data_only_gives_the_rules_plan_without_quota_or_a_model_call(fake_plan_
 def test_page_ids_match_players_on_cricsheet_key():
     from fastapi.testclient import TestClient
 
-    from app.db import get_conn
     from app.main import app
+    from app.stats.duck import get_pages_conn
 
     key = warehouse().query("SELECT cricsheet_key FROM core_player WHERE player_id = 4196", {}).scalar()
 
@@ -888,13 +888,13 @@ def test_page_ids_match_players_on_cricsheet_key():
                     return [{"player_id": 3374, "cricsheet_key": key}]
             return R()
 
-    app.dependency_overrides[get_conn] = lambda: PagesConn()
+    app.dependency_overrides[get_pages_conn] = lambda: PagesConn()
     try:
         c = TestClient(app)
         assert c.get("/api/gameplan/page-ids?ids=4196").json() == {"ids": {"4196": 3374}}
         assert c.get("/api/gameplan/page-ids?ids=4196;DROP").status_code == 400
     finally:
-        app.dependency_overrides.pop(get_conn, None)
+        app.dependency_overrides.pop(get_pages_conn, None)
 
 
 def _phase_cell(pid, kind, phase, balls, delta):
